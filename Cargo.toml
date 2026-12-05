@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["vendor/**"]
+
+# Unified development: the split Torcular crates are git submodules.  Their
+# published manifests pin each other by git revision; these patches redirect
+# those revisions to the local checkouts, so one clone builds them together.
+# A crates.io release would use the same manifests without the patches.
+
+[patch."https://github.com/typographia/torcular-layout.git"]
+torcular-layout = { path = "crates/torcular-layout" }
+
+[patch."https://github.com/typographia/torcular-syntax.git"]
+torcular-syntax = { path = "crates/torcular-syntax" }
+
+[patch."https://github.com/typographia/torcular-display.git"]
+torcular-display = { path = "crates/torcular-display" }
+
+[patch."https://github.com/typographia/torcular-docmodel.git"]
+torcular-docmodel = { path = "crates/torcular-docmodel" }
+
+[patch."https://github.com/typographia/torcular-typeset.git"]
+torcular-typeset = { path = "crates/torcular-typeset" }
+
+[patch."https://github.com/typographia/lopdf.git"]
+lopdf = { path = "vendor/lopdf" }

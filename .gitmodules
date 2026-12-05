@@ -1,0 +1,56 @@
+[submodule "crates/torcular-layout"]
+	path = crates/torcular-layout
+	url = https://github.com/typographia/torcular-layout.git
+	branch = main
+[submodule "crates/torcular-syntax"]
+	path = crates/torcular-syntax
+	url = https://github.com/typographia/torcular-syntax.git
+	branch = main
+[submodule "crates/torcular-display"]
+	path = crates/torcular-display
+	url = https://github.com/typographia/torcular-display.git
+	branch = main
+[submodule "crates/torcular-docmodel"]
+	path = crates/torcular-docmodel
+	url = https://github.com/typographia/torcular-docmodel.git
+	branch = main
+[submodule "crates/torcular-typeset"]
+	path = crates/torcular-typeset
+	url = https://github.com/typographia/torcular-typeset.git
+	branch = main
+[submodule "vendor/lopdf"]
+	path = vendor/lopdf
+	url = https://github.com/typographia/lopdf.git
+	branch = torcular
+[submodule "vendor/hayro"]
+	path = vendor/hayro
+	url = https://github.com/typographia/hayro.git
+	branch = torcular
+[submodule "vendor/tiny-skia"]
+	path = vendor/tiny-skia
+	url = https://github.com/typographia/tiny-skia.git
+	branch = torcular
+[submodule "vendor/gif"]
+	path = vendor/gif
+	url = https://github.com/typographia/gif.git
+	branch = torcular
+[submodule "vendor/tiff"]
+	path = vendor/tiff
+	url = https://github.com/typographia/tiff.git
+	branch = torcular
+[submodule "vendor/image"]
+	path = vendor/image
+	url = https://github.com/typographia/image.git
+	branch = torcular
+[submodule "vendor/fax"]
+	path = vendor/fax
+	url = https://github.com/typographia/fax.git
+	branch = torcular
+[submodule "vendor/pdf417"]
+	path = vendor/pdf417
+	url = https://github.com/typographia/pdf417.git
+	branch = torcular
+[submodule "vendor/datamatrix"]
+	path = vendor/datamatrix
+	url = https://github.com/typographia/datamatrix.git
+	branch = torcular
