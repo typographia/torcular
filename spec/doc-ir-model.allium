@@ -451,6 +451,7 @@ value TransUnit {
   regions: List<Integer>
   node: Integer?
   kind: UnitKind
+  size_micro: Integer
   source: TaggedText
   target: TaggedText?
   style: CharStyle

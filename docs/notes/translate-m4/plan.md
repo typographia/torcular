@@ -71,9 +71,13 @@
   Table/Figure/Opaque 的投影（3 个测试；table row/cell 与 figure
   caption/children 已进结构化节点，`walk`/`walk_blocks`/`walk_inlines` 可遍历）。
   2026-12-05：`TransDoc::from_semantic` 已把可翻译 block（含 table cell、figure
-  caption）投影成 unit，保留 NodeId/region/tagged text/placeholders/constraints。
-  下一步：DisplayList 的 graphics/image region 和 write-back 消费 unit placement，
-  仍不改 reader 输出。
+  caption）投影成 unit，保留 NodeId/region/tagged text/placeholders/constraints；
+  `PandocProjection` 行为 block/inline 给出 Pandoc kind、semantic kind、region 和
+  source；table row 的 raw_label 区分 head/body/foot。
+  DisplayList 的 `display-adapter` 已把非文本 op 投到 Image/Drawing/Background
+  region；`torcular-write` 的 `docmodel_overlay` 已能消费 TransDoc + UnitPlacement
+  并走 surgical writer。下一步：把 translation-facing `layout::doc_ir` 移出 core
+  layout，仍不改 reader 输出。
 - M4 region 排版内核 PoC：Started — `crates/torcular-typeset` 用 Prelum
   `break_lines` + `HList::packed` + `visit_positions`，输入 region/style/items，
   输出 PlacedGlyph/PlacedLine/overflow；Natural 默认、Faithful 与分层验收待做。
