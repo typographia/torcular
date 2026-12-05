@@ -90,3 +90,18 @@
 	path = crates/torcular-gpu
 	url = https://github.com/typographia/torcular-gpu.git
 	branch = main
+[submodule "crates/torcular-cli"]
+	path = crates/torcular-cli
+	url = https://github.com/typographia/torcular-cli.git
+	branch = main
+[submodule "crates/torcular-gui"]
+	path = crates/torcular-gui
+	url = https://github.com/typographia/torcular-gui.git
+	branch = main
+[submodule "crates/torcular-web"]
+	path = crates/torcular-web
+	url = https://github.com/typographia/torcular-web.git
+	branch = main
+[submodule "tools/rust-perf-lint"]
+	path = tools/rust-perf-lint
+	url = https://github.com/coreseekdev/rust-perf-lint.git

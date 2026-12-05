@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  perf-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Performance lint (ratcheted)
+        # tools/perf-lint.sh runs the shared core: strict tier (parse /
+        # interpret / layout / raster) against perf-lint-baseline.json.
+        run: tools/perf-lint.sh
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libharfbuzz-dev fonts-dejavu-core
+
+      - name: Workspace tests
+        env:
+          TORCULAR_FORCE_ULIMIT: "1"
+          TORCULAR_MEMORY_MAX: 4G
+          TORCULAR_RUNTIME_MAX: 2400
+        run: tools/with-memory-limit.sh cargo test --workspace
+
+      - name: HarfBuzz feature tests
+        env:
+          TORCULAR_FORCE_ULIMIT: "1"
+          TORCULAR_MEMORY_MAX: 4G
+          TORCULAR_RUNTIME_MAX: 2400
+        run: tools/with-memory-limit.sh cargo test -p torcular-content --features harfbuzz
+
+      - name: Build the feature CLI
+        # Compilation needs more address space than a test run; the limiter is
+        # for tests, where a damaged fixture can allocate without bound.
+        run: cargo build --release -p torcular-cli --features harfbuzz
+
+      - name: Python oracle dependencies
+        run: python3 -m pip install --upgrade pip pillow numpy pymupdf
+
+      - name: Cache pdfium oracle
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/torcular/pdfium-8125
+          key: pdfium-8125-${{ runner.os }}
+
+      - name: Build pdfium oracle
+        run: tools/oracle/build-pdfium-dump.sh
+
+      - name: Node oracle dependencies
+        run: npm --prefix tools/oracle install --no-audit --no-fund
+
+      - name: Reference corpora
+        run: tools/refresh-refs.sh engines/pdfium engines/pdf.js
+
+      - name: Full corpus gates (encrypted PDFs included)
+        # Symmetric encryption is supported; the gate does not skip /Encrypt
+        # files, so an unsupported security handler fails the build.
+        env:
+          TORCULAR_FORCE_ULIMIT: "1"
+          TORCULAR_MEMORY_MAX: 4G
+          TORCULAR_RUNTIME_MAX: 2400
+        run: tools/full-corpus-gate.sh
+
+      - name: RTL FreeText pixel oracle
+        run: tools/rtl-freetext-oracle.py --torcular target/release/torcular
+
+      - name: Mixed-direction FreeText pixel oracle
+        run: tools/mixed-rtl-oracle.py --torcular target/release/torcular

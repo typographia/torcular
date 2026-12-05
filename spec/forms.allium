@@ -1,0 +1,345 @@
+-- allium: 3
+-- Torcular L3 — AcroForm fields, widgets, appearances, field scripts and XFA.
+--
+-- Extracted 2026-11-08 from pdfium `core/fpdfdoc` / `fpdfsdk`, pdf.js
+-- `src/core/annotation.js` and `src/scripting_api`, plus the R6/R7 first
+-- slices in this tree.  Field-level extension of reference-parity.allium.
+--
+-- Oracle precedence: pdf.js for field semantics and scripts; pdfium for
+-- appearance geometry and flattening.  Disagreements are stated.
+
+rule ChoiceSelectionIndicesOutrankValue {
+    when: ChoiceFieldValueRead(field)
+    requires:
+        -- /Opt entries may be [export display] pairs and /I is a zero-based
+        -- index list into /Opt.
+        ChoiceWithIndices(field)
+    ensures:
+        -- Selection = /V only when /I is absent or consistent with /V.
+        -- Writing a choice writes /V and /I together, or removes /I.
+        SelectedValue(field) = ValueConsistentWithIndices(field)
+        -- evidence: pdfium cpdf_formfield.cpp:894-975,611-618,436-440;
+        -- pdf.js annotation.js:3950-3985,4047-4065.
+        -- [implemented] 2026-11-09: FormField reads /I as a number or array,
+        -- keeps only in-range entries and derives the value from them when
+        -- present; filling a choice writes /V and /I together.  Regression
+        -- tests choice_indices_outrank_value_and_keep_display_labels and
+        -- choice_fill_writes_v_and_i_and_paints_the_display_label.
+}
+
+rule AppearanceStateFallsBackThroughValue {
+    when: WidgetAppearanceSelected(widget)
+    requires:
+        -- /AP /N is a state dictionary.
+        StateDictionary(widget)
+    ensures:
+        -- State = non-empty /AS, else /V (own dict then /Parent /V), else
+        -- Off.  A state dictionary without /AS uses /V in pdfium; pdf.js
+        -- requires /AS and otherwise paints nothing (registered
+        -- disagreement).
+        SelectedState(widget) = ASThenVThenOff(widget)
+        -- [implemented] 2026-11-08: AS -> V (own/Parent) -> Off; the previous
+        -- AS -> Off -> first-entry order painted Off (regression test
+        -- widget_without_as_uses_its_value_state).  Previous note:
+        -- /AS paints Off (gap M2, fixed with this extraction).
+}
+
+rule ZeroFontSizeMeansAutoSize {
+    when: TextAppearanceGenerated(field)
+    requires:
+        -- The merged /DA has a Tf size of 0.
+        ZeroFontSize(field)
+    ensures:
+        -- The emitted size is computed from the field box and is never
+        -- written as 0 Tf.
+        EmittedFontSize(field) > 0
+        -- [implemented] 2026-11-08: a 0 Tf size is replaced by a positive
+        -- size fitted to the box (height and average advance); regression
+        -- test zero_da_size_is_auto_sized.
+}
+
+rule CombMultilineAndPasswordShapeTheAppearance {
+    when: TextFieldAppearanceGenerated(field)
+    requires:
+        -- /Ff has multiline, comb, password or file-select bits.
+        ShapedFlags(field)
+    ensures:
+        -- Multiline splits lines and wraps inside the box; comb is valid only
+        -- with the comb bit and without multiline/password/file-select and
+        -- /MaxLen != 0; password substitutes a mask character; characters
+        -- are limited to /MaxLen; comb cell width = rect.width/MaxLen.
+        AppearanceLayout(field) = FlagDrivenLayout(field)
+        -- [implemented] 2026-11-08: password masks with '*', multiline wraps
+        -- on word boundaries and fits the box, comb is gated on COMB and
+        -- /MaxLen and places one character per cell.  Regression tests
+        -- password_fields_mask_the_appearance,
+        -- multiline_fields_wrap_and_fit_the_box and
+        -- comb_fields_place_one_character_per_cell.
+}
+
+rule ButtonValueIsExportValueAndAsSelectsWidget {
+    when: ButtonFieldFilled(field, value)
+    requires:
+        -- /Btn field, possibly with several widget kids.
+        ButtonField(field)
+    ensures:
+        -- Control export value = /Opt[control index], else its /AP /N
+        -- non-Off state, else Yes.  /V is that value; exactly the matching
+        -- control gets its own on-state in /AS and every other control is
+        -- Off; push buttons are never value targets.
+        ValueOf(field) = ExportValue(field, value)
+        SelectedWidgets(field) = ExactlyMatchingControl(field, value)
+        -- evidence: pdfium cpdf_formcontrol.cpp:91-111,
+        -- cpdf_formfield.cpp:789-810,409-414,476; pdf.js
+        -- annotation.js:3760-3810,3410-3420.
+        -- [implemented] 2026-11-08: each control's export value comes from
+        -- /Opt[index] else its on-state; /V is the selected export value and
+        -- only the matching control is on.  Push buttons are refused.
+        -- Regression test radio_export_values_select_exactly_one_widget.
+}
+
+rule FlattenDropsOnlyPaintedWidgets {
+    when: FieldAppearanceFlattened(page)
+    requires:
+        -- Annotations with /AP streams and visibility flags.
+        WidgetsOn(page)
+    ensures:
+        -- Only annotations that paint in the requested mode are composited:
+        -- hidden always skipped, invisible skipped for display, non-Print
+        -- skipped for print.  Unselected widgets stay in /Annots; flattened
+        -- widgets are pruned from /AcroForm /Fields recursively, and an
+        -- empty AcroForm without /XFA is dropped.
+        FlattenedSet(page) = PaintedWidgets(page)
+        FieldsPruned(field_tree)
+        -- [implemented] 2026-11-08: only widgets that paint in display mode
+        -- are composited (hidden/invisible/NoView stay in /Annots); state
+        -- dictionaries select /AS -> /V -> Off; flattened controls are
+        -- pruned from /Fields and an empty AcroForm is removed.  Print-mode
+        -- flattening is not exposed yet.  Regression tests
+        -- hidden_widgets_survive_flattening and
+        -- filling_and_flattening_bake_the_value_into_the_page.
+}
+
+rule DefaultAppearanceResolvesWidgetThenFieldThenForm {
+    when: FieldAppearanceFontResolved(field)
+    requires:
+        -- /DA and the Tf alias may live on the widget, field chain or
+        -- AcroForm; /DR may live on widget/field or AcroForm; page
+        -- /Resources /Font is the last resort.
+        AppearanceFontLookup(field)
+    ensures:
+        -- /DA is sought widget -> /Parent chain -> AcroForm; the alias is
+        -- resolved through widget/field /DR, then AcroForm /DR, then page
+        -- /Resources /Font.  An unresolvable font defers to
+        -- /NeedAppearances instead of inventing a face.
+        FontOf(field) = FirstResolvableDAAndDR(field)
+        -- [implemented] 2026-11-09: /DA resolves widget -> field chain ->
+        -- AcroForm; /DR resolves widget/field -> AcroForm -> page resources
+        -- (regression test field_da_and_dr_override_acroform_defaults).  An
+        -- absent /DA or an unresolvable alias no longer invents Helvetica:
+        -- the value is stored and /NeedAppearances is set instead
+        -- (unresolvable_da_font_defers_to_need_appearances).
+}
+
+rule FieldAndWidgetsAreOneFieldNotMany {
+    when: FieldTreeEnumerated(document)
+    requires:
+        -- A field dict has /FT and widget kids; /V lives on the nearest
+        -- ancestor carrying /T.
+        FieldWithWidgetKids(field)
+    ensures:
+        -- Exactly one FormField per fully qualified name; /V is written on
+        -- the ancestor, /AS on each widget.
+        CountOf(field) = 1
+        ValueStoredOn(ValueAncestor(field))
+        -- [implemented] 2026-11-08: widget kids of a terminal field are no
+        -- longer enumerated as fields (regression test
+        -- field_with_widget_kids_lists_once).
+}
+
+rule FlattenMapsAppearanceMatrixToRect {
+    when: AppearanceCompositedIntoPage(annotation)
+    requires:
+        -- Appearance stream has /BBox and /Matrix; annotation has /Rect.
+        AppearanceStream(annotation)
+    ensures:
+        -- Placement is scale+translate only: a = rect.w/aabb.w (1 if
+        -- degenerate), e = rect.left - aabb.left*a; /Rect is preferred over
+        -- /BBox; the appearance /Resources travel with the form.
+        PlacementMatrix(annotation) = ScaleTranslateToRect(annotation)
+        -- [implemented] 2026-11-09: flattening transforms /BBox by the form
+        -- /Matrix, takes the resulting AABB, normalizes a reversed /Rect and
+        -- emits scale+translate; a degenerate box uses scale 1 at the rect
+        -- origin.  Regression tests
+        -- flatten_maps_the_matrix_transformed_bbox_to_a_normalized_rect and
+        -- flatten_draws_a_degenerate_appearance_box_with_scale_one.
+}
+
+rule CalculateRunsCoThenValidateThenFormat {
+    when: FieldChangeCommitted(field)
+    requires:
+        -- AcroForm has /CO (calculation order).
+        CalculationOrderPresent(document)
+    ensures:
+        -- Every /CO target runs in array order after the trigger; each
+        -- successful calculate is followed by validate then format; only
+        -- text/combobox targets calculate (list boxes only on selection
+        -- change); a rejected validate leaves /V unchanged.
+        ActionOrder(commit) = COThenValidateThenFormat
+        -- [implemented] 2026-11-09: calculate_form_fields walks AcroForm /CO
+        -- in array order, calculates only text/combo targets (list boxes on
+        -- a selection change), then runs validate and format; a rejected
+        -- validate restores the saved /V.  Regression tests
+        -- calculation_runs_co_then_validate_then_format and
+        -- calculation_marks_a_list_box_as_a_target_on_selection_change.
+}
+
+rule EveryFieldAttributeInheritsThroughParent {
+    when: FieldAttributeRead(field, key)
+    requires:
+        -- key in {FT, Ff, DA, Q, MaxLen, Opt, V, DV}.
+        InheritableKey(key)
+    ensures:
+        -- Local value, else the nearest ancestor with the key (bounded
+        -- depth).  /MaxLen may also live on a widget kid.
+        ValueOf(field, key) = LocalThenParent(field, key)
+        -- [implemented] 2026-11-09: FT, Ff, DA, Q, MaxLen, Opt, V and DV are
+        -- captured from the nearest ancestor that carries them; MaxLen also
+        -- falls back to a widget kid.  Regression test
+        -- every_field_attribute_inherits_through_parent.
+}
+
+rule AfHelpersCoercePerFieldType {
+    when: AfHelperEvaluated(script)
+    requires:
+        -- AFSimple_Calculate, AFMakeNumber, AFMakeArrayFromList or
+        -- AFMergeChange.
+        AfHelper(script)
+    ensures:
+        -- Comma-separated names are trimmed; numeric coercion accepts a
+        -- comma decimal mark; text/combobox contribute /V, buttons the
+        -- checked export value, list boxes only one selection, push buttons
+        -- nothing; SUM/AVG/PRD/MIN/MAX round to 1e-6.
+        HelperResult(script) = FieldTypeAwareCoercion(script)
+        -- [implemented] 2026-11-09: names are split on comma/space and
+        -- trimmed; AFMakeNumber trims and accepts a comma decimal mark with
+        -- parseFloat; push buttons contribute nothing and list boxes one
+        -- selection; AFMergeChange is defined; SUM/AVG/PRD/MIN/MAX round to
+        -- 1e-6.  Regression tests af_helpers_emit_field_kinds_and_coercion,
+        -- af_simple_calculate_accepts_comma_decimals_and_trims_names,
+        -- af_simple_calculate_skips_push_buttons and
+        -- af_merge_change_merges_inserted_text.
+}
+
+rule NeedAppearancesDefersGeneration {
+    when: WidgetWithStoredAppearanceOpened(widget)
+    requires:
+        -- AcroForm /NeedAppearances is true.
+        NeedAppearances(document)
+    ensures:
+        -- The stored /AP may not reflect /V; the reader regenerates from
+        -- /DA + /DR.  A writer that cannot encode the value sets the flag
+        -- true rather than emitting a wrong /AP; baking clears it.
+        AppearanceAuthority(widget) = GeneratedFromValue(widget)
+        -- [implemented] 2026-11-09: the flag is read (FormInfo); the reader's
+        -- run_annotations synthesises a single-line Tx/Ch appearance from
+        -- /V + inherited /DA + AcroForm /DR before falling back to the
+        -- stored /AP; the writer's bake_form_appearances regenerates every
+        -- widget and clears the flag only when all succeed, and an
+        -- unencodable value sets the flag instead of a wrong /AP.
+        -- Regression tests need_appearances_generates_a_text_widget_on_the_read_path,
+        -- need_appearances_rebakes_stale_appearances_and_clears_the_flag,
+        -- unencodable_value_defers_with_need_appearances and
+        -- bake_keeps_need_appearances_when_a_font_cannot_be_resolved.
+        -- Auto-size/multiline alignment stays on the writer's generator.
+}
+
+rule ChoiceOptionsAreExportDisplayPairs {
+    when: ChoiceOptionsRead(options)
+    requires:
+        -- /Opt items are strings or [export display] arrays; /I selects
+        -- rows and /TI the first visible row.
+        ChoiceOptions(options)
+    ensures:
+        -- Value matching compares export values; the appearance shows the
+        -- display value; list rows start at /TI.
+        MatchValue(options, value) = ExportValue(options, value)
+        DisplayedLabel(options, value) = DisplayValue(options, value)
+        -- [implemented] 2026-11-09: /Opt pairs keep export and display
+        -- separately (options/option_labels); matching compares exports and
+        -- the generated appearance paints the display label; a list box
+        -- paints rows from /TI.  Regression tests
+        -- choice_fill_writes_v_and_i_and_paints_the_display_label and
+        -- list_box_appearance_starts_at_ti.
+}
+
+rule FieldValueFallsBackToDvThenXfaDatasets {
+    when: FieldValueRead(field)
+    requires:
+        -- /V absent.
+        NoV(field)
+    ensures:
+        -- /DV supplies the value; when both are absent an XFA datasets node
+        -- matching the field path supplies a non-authoritative value.
+        ValueOf(field) = DVOrXfaDataset(field)
+        -- [implemented] 2026-11-09: /V -> /DV -> XFA datasets node matching
+        -- the fully qualified field path (exact, then shortest suffix).  The
+        -- order is DV before datasets by rule; pdf.js annotation.js:1975-2005
+        -- checks datasets first (registered disagreement).  Regression test
+        -- field_value_falls_back_to_dv_then_xfa_datasets.
+}
+
+rule XfaModelChosenByNeedsRenderingAndFields {
+    when: DocumentFormModelChosen(document)
+    requires:
+        -- Catalog AcroForm has /XFA.
+        HasXfa(document)
+    ensures:
+        -- XFA is the form model only when Catalog /NeedsRendering is true
+        -- and /Fields has no non-signature fields; otherwise widgets are the
+        -- model and XFA is data-only or a foreground overlay.
+        FormModel(document) = XfaWhenNeedsRenderingAndNoFields(document)
+        -- [implemented] 2026-11-09: torcular-xfa::form_model returns Xfa only
+        -- when /XFA exists, Catalog /NeedsRendering is true and /Fields has
+        -- no non-signature field (inherited /FT); otherwise AcroForm.
+        -- Regression test xfa_model_requires_needs_rendering_and_no_value_fields.
+}
+
+rule AnnotationAppearanceMapsBboxToRect {
+    when: AnnotationAppearanceDrawn(annotation)
+    requires:
+        -- Normalized /Rect, /BBox transformed by the form /Matrix, and a
+        -- non-empty clip.
+        AnnotationWithAppearance(annotation)
+    ensures:
+        -- scale = rect/aabb(bbox); translate = rect.left - aabb.left*scale;
+        -- a degenerate box still draws with scale 1 at rect[0],rect[1];
+        -- /F NoRotate compensates page rotation about the rect top-left.
+        AppearancePlacement(annotation) = ScaleTranslateToRect(annotation)
+        -- evidence: ISO 32000-1 12.5.5; pdfium cpdf_annot.cpp:52-77
+        -- (GetRect normalizes /Rect, CFX_Matrix::MatchRect maps the
+        -- transformed /BBox, then /F NoRotate rotates about the rect's
+        -- top-left); pdf.js annotation.js:689-710 getTransformMatrix.
+        -- [implemented] 2026-11-09: the paint path normalizes /Rect, maps the
+        -- appearance /BBox through the form /Matrix with MatchRect semantics
+        -- (scale 1 on a degenerate axis) and applies /F NoRotate about the
+        -- rect top-left.  Regression tests
+        -- annotation_rect_is_normalized_before_mapping_the_appearance,
+        -- a_degenerate_appearance_bbox_maps_with_scale_one and
+        -- no_rotate_counter_rotates_the_appearance_about_the_rect_top_left.
+}
+
+rule ReadOnlyAndPermissionsGateEditing {
+    when: FieldEditRequested(field)
+    requires:
+        -- /Ff bit 1 (ReadOnly) or document permissions restrict changes.
+        ReadOnly(field) or PermissionsRestrict(document)
+    ensures:
+        -- The field is left untouched; push buttons never receive /V.
+        EditApplied(field) = false
+        -- [implemented] 2026-11-09: inherited /Ff bit 1 blocks the edit;
+        -- direct fill_text_field reports read-only and the batch writer
+        -- skips that assignment while filling the rest.  Encrypted input is
+        -- refused entirely, which is stricter than /P bit 9.  Regression
+        -- test read_only_fields_are_left_untouched.
+}

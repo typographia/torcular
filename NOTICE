@@ -1,0 +1,65 @@
+NOTICE
+
+Torcular
+Copyright 2026 the Torcular authors
+
+This product includes software developed by third parties.  Every entry below
+is a fragment that was *adapted* (not merely read); references that are only
+read for behaviour are listed in docs/03-licensing.md and do not appear here.
+
+lopdf
+Copyright (c) 2016 Junfeng Liu
+MIT License
+Vendored at vendor/lopdf; see vendor/README.md and docs/03-licensing.md.
+The first local change will be recorded in vendor/lopdf/CHANGELOG.torcular.md.
+
+Adobe CMap data
+Copyright 1990-2009 Adobe Systems Incorporated
+BSD-style licence; see crates/torcular-content/data/cmaps/LICENSE
+The binary CMaps `UniGB-UTF16-H/V`, `90ms-RKSJ-H/V`, `90pv-RKSJ-H/V`,
+`GBK-EUC-H` and the `Adobe-{Japan1,GB1,CNS1,Korea1}-UCS2` reverse maps are
+vendored from pdf.js `external/bcmaps` and parsed by `torcular-content`.
+
+pdf.js standard-font CID map
+Copyright 2012 Mozilla Foundation
+Apache License 2.0
+The CID-to-Unicode table used for non-embedded Identity-H standard-font
+Type0 fonts is adapted from `getGlyphMapForStandardFonts` in pdf.js
+`src/core/standard_fonts.js`; see crates/torcular-content/src/standard_font_cid.rs.
+
+Noto Sans SC test subset
+Copyright 2018 The Noto Project Authors
+SIL Open Font License 1.1; see
+crates/torcular-content/data/fonts/LICENSE_NOTO
+`NotoSansSC-CID.subset.otf` is an 11-glyph subset copied from pdfium's
+third_party/NotoSansCJK test data for the CID-keyed CFF regression test.
+
+Liberation fonts
+Copyright (c) 2010 Google Corporation
+Copyright (c) 2012 Red Hat, Inc.
+SIL Open Font License 1.1; see
+crates/torcular-content/data/fonts/LICENSE_LIBERATION
+Liberation Sans, Serif and Mono 2.1.5 are bundled from the pinned Hayro test
+assets and used as deterministic substitutes for non-embedded fonts.  The
+engine does not use them to replace standard-14 PDF metrics.
+
+---
+
+Reference trees consulted for behaviour only, not incorporated:
+
+  PDFium (BSD-3-Clause)
+  pdf.js (Apache-2.0)
+  Hayro (Apache-2.0 OR MIT)
+  PdfCraft (MIT OR Apache-2.0)
+  pdf_oxide (MIT OR Apache-2.0)
+  lopdf (MIT)
+  Krilla (MIT OR Apache-2.0)
+  Harumi (MIT OR Apache-2.0)
+  LiteParse (Apache-2.0)
+  pdf-inspector (MIT)
+  AnyDoc (MIT)
+  RetainPDF (MIT)
+  pdfium-render (MIT OR Apache-2.0)
+  veraPDF (GPL-3.0 / MPL-2.0)
+  BabelDOC (AGPL-3.0)
+  PDFMathTranslate-next (AGPL-3.0)

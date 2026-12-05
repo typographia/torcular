@@ -1,0 +1,75 @@
+# 生产化差距任务清单（2026-11-15 基线）
+
+评估基线：T1 836 语料 0 fail；T3 扩展 822/9、resources 392/8（17 条
+fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；wasm 10.0MB
+（gzip ~5.3MB）；tracemonkey 144dpi 渲染 171ms（pdfium 58ms）。
+
+结论：只读浏览器阅读器形态无架构级阻塞。剩余差距按生产影响排序如下；
+性能并行化由专职 agent 在 main 上进行（本清单不重复计列，仅保留与之
+协同的接口项）。
+
+## P0 — 渲染吞吐（与性能 agent 协同）
+
+- [ ] **瓦片级并行**：单线程 CPU 光栅是 vs pdfium 的唯一硬差距
+  （compute ~3-5×）。优先做瓦片间并行（`render` 内按 tile 分派），
+  与性能 agent 的单算子优化互补；分工边界=他们改算子/缓存，并行
+  调度留在本项。
+- [ ] **瓦片内取消**：单瓦片内 34s 巨图不可中断（`render_cancelled`
+  只在算子间检查）。大图解码内部需可分段查询取消标志；影响
+  translate-m4 的 verify_dual 门禁时长上限。
+- [ ] **WebGL2 瓦片合成器**（M5 遗留）：CPU 瓦片够用，高倍缩放滚动
+  的帧率兜底。优先级低于前两项。
+
+## P1 — 注释：只读 → 可写
+
+- [ ] **注释创建/编辑 API**（writer 侧）：pdfium 有完整
+  annotation-creation API、pdf.js 有 editor family。当前 torcular
+  只有读+渲染（含外观流）。最小面：FreeText/Text(Sticky)/Highlight/
+  Square/Circle 的创建 + /AP 生成（复用
+  `generated_annotation_appearance` 已有的 NeedAppearances 管线）。
+- [ ] **viewer 注释 UI**：sidebar 编辑器族（freetext/ink/stamp），
+  依赖上条 API。
+- [ ] XFDF 导入/导出（注释往返互操作，pdf.js 生态兼容面）。
+
+## P1 — 持续安全时长
+
+- [ ] **常驻 fuzz campaign**：`fuzz/campaign.sh` 就绪未挂载。挂
+  cron/systemd timer 每日跑，语料目录持续增长；生产发布前至少
+  累计 ≥100 小时（当前 4.5h）。
+- [ ] 语料回流管道：线上失败文档脱敏后进 fuzz/corpus（工具缺失，
+  需要一个 sanitize-then-add 脚本）。
+
+## P2 — 正确性残差（登记在案，均非阻塞）
+
+- 已关闭（决策记录）：JPX level-1 HL/LH（三方共识在 torc 侧）、
+  bug_867501 最后一 MQ 位（pdfium 损坏恢复语义）、glyph-AA 指纹
+  （统计标准达标）、RTL 行分区（语义口径）。
+- [ ] **exceeds-oracle 4 条的出口**：Brotli×3 + shading 描边——我们
+  比 pdfium 渲染得更多。决定：保持现状（超集无害）或在 viewer 层
+  提供 `compat: pdfium` 开关。低优先。
+- [ ] >32M 像素图像拒绝解码 → 白块（内存安全的产品决策）。可选：
+  viewer 层把"图像超限"暴露为可提示事件而非静默空白（wasm API
+  加一个 diagnostics 计数）。
+
+## P2 — 功能边缘
+
+- [ ] 动态 XFA（静态包读取已有；pdf.js 同样不完整，按需评估）。
+- [ ] 签名验证（pdf.js 无、pdfium 有基础 API；阅读器场景可缓）。
+- [ ] 长尾 PDF 2.0 特性：靠常驻 fuzz + 线上回流兜底（见 P1）。
+
+## P3 — 分发与平台
+
+- [ ] npm 发布（结构就绪：sdk/package.json + 一致性检查器；发布到
+  私有 registry 一步之遥）。
+- [ ] Windows/macOS native 构建验证（浏览器场景被 wasm 绕过；
+  native 嵌入才需要）。iOS/Android 同理更后。
+- [ ] wasm 体积：10.0MB 偏大（pdf.js 核心 ~2-4MB）。可选项：
+  freetype-hinting/cjk-bundled-fonts 已是 feature 关闭默认；
+  进一步可做 wasm-opt LTO + 按需拆分 worker 包。
+
+## 协同约定（与性能 agent）
+
+- 性能 agent 在 main 直接提交（当前 HEAD `0d214d6` 起 perf:* 系列；
+  工作区尚有其未提交的 4 文件）。本清单的 P0 并行项**不动单算子代码**，
+  只做调度层，避免冲突；实施前先与 main rebase。
+- auto/* worktree 分支已全部合入 main（0 ahead），无遗留。

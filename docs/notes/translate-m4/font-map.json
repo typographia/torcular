@@ -1,0 +1,14 @@
+{
+  "schema": "torcular.font-map.v1",
+  "script": "zh",
+  "families": [
+    { "match": ["Arial", "Helvetica", "Verdana", "Tahoma", "sans"], "target": "Noto Sans CJK SC", "size_factor": 1.0 },
+    { "match": ["Times", "Georgia", "Caslon", "Garamond", "Minion", "serif"], "target": "Noto Serif CJK SC", "size_factor": 1.0 },
+    { "match": ["Courier", "Consolas", "Mono"], "target": "Noto Sans Mono CJK SC", "size_factor": 0.95 }
+  ],
+  "default": { "target": "Noto Sans CJK SC", "size_factor": 1.0 },
+  "notes": [
+    "CJK glyphs are square, so the source point size is a good first cut; only monospace needs a small shrink.",
+    "Titles keep their source size; body text may later use a reading-size floor (e.g. 8 pt)."
+  ]
+}

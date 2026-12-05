@@ -1,0 +1,408 @@
+# Failures that have been investigated and are not Torcular geometry bugs.
+# corpus-check treats them as "known", not as unexplained failures.  An entry
+# expires so a compatibility workaround cannot silently become permanent.
+
+[[difference]]
+path = "font_size_zero.pdf"
+owner = "torcular"
+verdict = "pdfium"
+reason = "The page sets /F1 0 Tf; pdfium's text page extracts no glyphs for zero-size text, while pdf.js still emits the character"
+verified_by = "tools/oracle/pdfium-dump font_size_zero.pdf 1 -> 0 glyphs; pdf.js -> 'A'"
+expires = "2027-06-30"
+
+[[difference]]
+path = "bug_1591.pdf"
+owner = "fonts"
+verdict = "pdfjs"
+reason = "Type3 glyph names uniE022/uniE023 decode to private-use code points; pdfium's text page falls back to the raw character codes and reports unicode_error"
+verified_by = "pdf.js: ['\ue022','\ue023','\ue022'], matching Torcular"
+expires = "2027-06-30"
+
+[[difference]]
+path = "bug_1769.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium text page drops two glyphs in a 0.001-scaled form with separate Tj operators"
+verified_by = "pdf.js: two 'world' runs at (50,100) and (200,100)"
+expires = "2027-06-30"
+
+[[difference]]
+path = "bug_921.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium drops single-character text objects in a non-embedded Type0/Identity-H font"
+verified_by = "pdf.js: 228 non-space characters, including the five pdfium omits"
+expires = "2027-06-30"
+
+[[difference]]
+path = "bug_601362.pdf"
+owner = "torcular"
+verdict = "pdfium"
+reason = "Calibri Italic is not embedded; pdfium uses its built-in generic face while Torcular resolves Calibri/Carlito or Liberation Sans"
+verified_by = "resources gate 2026-11-19: KNOWN, the only remaining failing text page there (weblinks.pdf passes after the literal-string paren fix); pdf.js: same characters, different substitute face"
+expires = "2027-06-30"
+
+[[difference]]
+path = "redact_shared_marked_form.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium extracts text from only the first invocation of a shared Form XObject"
+verified_by = "pdf.js: two 'SECRET keep' runs at (50,100) and (50,300)"
+expires = "2027-06-30"
+
+[[difference]]
+path = "bug_431824298.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium's text page drops the trailing hyphen at the end of a line"
+verified_by = "pdf.js: '-hello--world-借款' includes the hyphen"
+expires = "2027-06-30"
+
+[[difference]]
+path = "bug_781804.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium's text page drops a hyphen between two text runs"
+verified_by = "pdf.js: 'Verita-serumUser‐generated' includes the hyphen"
+expires = "2027-06-30"
+
+[[difference]]
+path = "ch_7_10.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium FPDFText_GetCharOrigin returns a vertical glyph-box origin rather than the text-matrix origin"
+verified_by = "pdf.js: transform e/f is (306.34032, 676.987872), matching Torcular; pdfium reports (301.060333, 667.695129)"
+expires = "2027-06-30"
+
+[[difference]]
+path = "ch_7_11.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium FPDFText_GetCharOrigin returns a vertical glyph-box origin rather than the text-matrix origin"
+verified_by = "pdf.js: transform e/f is (305.758464, 668.615904), matching Torcular"
+expires = "2027-06-30"
+
+[[difference]]
+path = "ch_7_12.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium FPDFText_GetCharOrigin returns a vertical glyph-box origin rather than the text-matrix origin"
+verified_by = "pdf.js: transform e/f is (306.34032, 668.943264), matching Torcular"
+expires = "2027-06-30"
+
+[[difference]]
+path = "ch_7_14.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium FPDFText_GetCharOrigin returns a vertical glyph-box origin rather than the text-matrix origin"
+verified_by = "pdf.js: transform e/f is (305.77008, 676.946688), matching Torcular"
+expires = "2027-06-30"
+
+[[difference]]
+path = "ch_7_15.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium FPDFText_GetCharOrigin returns a vertical glyph-box origin rather than the text-matrix origin"
+verified_by = "pdf.js: transform e/f is (306.08688, 669.00768), matching Torcular"
+expires = "2027-06-30"
+
+[[difference]]
+path = "050_extra_m.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium FPDFText_GetCharOrigin returns a vertical glyph-box origin rather than the text-matrix origin"
+verified_by = "pdf.js: transform e/f is (137.7861, 554.41848), matching Torcular"
+expires = "2027-06-30"
+
+[[difference]]
+path = "test_m.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium FPDFText_GetCharOrigin returns a vertical glyph-box origin rather than the text-matrix origin"
+verified_by = "pdf.js: transform e/f is (249.33738, 640.32432), matching Torcular"
+expires = "2027-06-30"
+
+[[difference]]
+path = "1m_diff_lsjdf.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "the file defines object 8 twice (a rebuild keeps the later 'XXXX', pdfium's scan stops at an unterminated literal string in the damaged tail and keeps 'lsjdf'); pdf.js keeps the later revision like Torcular, and the reference contradicts itself - the matched fixture 1m_same_xxxx.pdf has the same structure and pdfium keeps the LATER revision there, so there is no rule to port"
+verified_by = "pdf.js: one item 'XXXX' at transform e/f (139.023101, 485.270114); raster A/B: stopping the scan at the unterminated string fixes this page (MAE 0.0105 -> 0.000) and breaks 1m_same_xxxx.pdf, so the two cannot both be matched"
+expires = "2027-06-30"
+
+[[difference]]
+path = "example_001.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium measures both overlapping TCPDF footer copies; Torcular keeps the second copy in semantic text but marks it paint_duplicate, which T1 excludes by design"
+verified_by = "pdf.js text layer contains both footer copies and matches Torcular's semantic text"
+expires = "2027-06-30"
+
+[[difference]]
+path = "example_018.pdf"
+owner = "torcular"
+verdict = "pdfium"
+reason = "pdfium emits nine duplicate Arabic vowel/shaped glyphs at identical text matrices"
+verified_by = "corpus gate 2026-11-19: KNOWN; raster MAE vs pdfium 0.00025, so the page itself agrees and only the glyph list carries the duplicated marks"
+expires = "2027-06-30"
+
+[[difference]]
+path = "example_033.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium maps a subset of embedded-font glyphs to different Unicode and text-page positions; the maximum geometric delta stays below 0.04 pt"
+verified_by = "T2 with pdf.js matches all 35 Torcular lines and 1193 glyphs"
+expires = "2027-06-30"
+
+[[difference]]
+path = "5.2.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "pdfium FPDFText_GetCharOrigin returns a vertical glyph-box origin rather than the text-matrix origin"
+verified_by = "pdf.js: vertical runs have transform e/f (100,500/380/260), matching Torcular; pdfium reports x=85 and shifted y"
+expires = "2027-06-30"
+
+[[difference]]
+path = "bug_782596.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "NUL-in-reference (1 0 NUL R) + self-referencing /Pages + no endstream; pdf.js also throws — our rejection matches pdf.js, pdfium alone is more lenient"
+verified_by = "pdfjs-dump throws BaseException; pdfium-dump succeeds"
+expires = "2027-06-30"
+
+[[difference]]
+path = "bug_828049.pdf"
+owner = "torcular"
+verdict = "pdfjs"
+reason = "malformed nested dict <</Contents << + no endstream; pdf.js also throws — our rejection matches pdf.js"
+verified_by = "pdfjs-dump throws BaseException; pdfium-dump succeeds"
+expires = "2027-06-30"
+
+[[difference]]
+path = "3_interpolate_image.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "the page draws two 8x8 images at 12.5x: /Im1 DeviceRGB and /Im2 CalRGB with /WhitePoint [.905 1 1.089].  The DeviceRGB quadrants match live pdfium to 0.0001, so the stretch weights and placement are aligned; the CalRGB quadrants differ only because pdfium's image path ignores the parametric space (CPDF_CalRGB::TranslateImageLine only reverses the bytes, cpdf_colorspace.cpp:811-819) while CPDF_CalRGB::GetRGB applies it to fill colours.  MuPDF matches pdfium's image path; pdf.js, Poppler, Ghostscript and ISO 32000-1 8.6.5.3/8.9.5.2 convert the samples.  Torcular converts, like the spec and those three renderers."
+verified_by = "72 dpi region means for /Im2: torcular (210.4, 28.0, 50.2), pdfium 8125 (115.1, 25.0, 15.0), mutool (116.7, 25.0, 14.0), pdf.js (209.4, 27.4, 48.3), poppler (209.3, 26.4, 48.0), ghostscript (208.9, 27.3, 51.7).  Disabling the CalRGB image hook takes us-live from 0.00809 to 0.00002, and page MAE against pdf.js is 0.0026."
+expires = "2027-06-30"
+
+
+[[difference]]
+path = "signature.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "the page's signature widgets carry /F 36 (Print + NoView).  ISO 32000-1 12.5.3 says NoView annotations shall not be displayed on screen, so Torcular hides them; pdfium, pdf.js and the checked-in golden all paint the widget's cyan /MK /BC border (block 0.026, page MAE 0.00071).  This is a viewer-mode choice, not a missing appearance."
+verified_by = "72 dpi region crop: pdfium/pdf.js show the 82x34 pt cyan border, Torcular paints nothing in the default screen mode; render --annotations print/all reproduces it (page us-live 0.00071 screen, 0.00043 print)"
+expires = "2027-06-30"
+
+[[difference]]
+path = "signature_4.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "same NoView signature widgets as signature.pdf (/F 36, /MK /BC cyan border); Torcular hides them per ISO 32000-1 12.5.3 while pdfium, pdf.js and the golden paint them."
+verified_by = "same three-way crop as signature.pdf; page us-live 0.00071"
+expires = "2027-06-30"
+
+[[difference]]
+path = "FRC_8.4.2_Annotation_Flags_F_Invisible.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "the annotation sets /F 1 (Invisible).  ISO 32000-1 12.5.3 says it shall not be displayed, so Torcular paints nothing; pdfium and pdf.js both paint its appearance anyway and the golden follows them (block 0.043, page MAE 0.00036)."
+verified_by = "72 dpi block (288,288): pdfium ink 95 px / pdf.js 47 px / Torcular 0 in the default screen mode; render --annotations all paints it; page us-live 0.00036"
+expires = "2027-06-30"
+
+[[difference]]
+path = "check_box_no_color.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "the widget has an empty /MK and no /BS.  pdfium's form theme draws a beveled 1 pt gray frame (top/left lighter, bottom/right darker); Torcular now draws the same frame as a solid 0.749 gray so the unchecked box is visible, but the bevel and its AA still differ (block 0.0105, page MAE 0.00025).  The frame is a form-theme default, not the spec's /MK /BC + /BS border."
+verified_by = "72 dpi region: both draw ~600 non-white px around the box; Torcular solid 0.749 gray, pdfium 242 top / 174 bottom bevel; page us-live 0.00028 -> 0.00025"
+expires = "2027-06-30"
+
+[[difference]]
+path = "3bigpreview.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "the page's tiling pattern steps by a fractional 7.68 px; pdfium 8125 and the golden advance each cell by the cell width rounded up (0, 8, 16, 24) while the spec's multiples of /XStep land at 0, 8, 15, 23, and the drift compounds across the field.  The checked-in pdfium branch replaced that stepping precisely because it drifted (cpdf_rendertiling.cpp:187-235), and ISO 32000-1 8.7.3.1 asks for multiples of XStep, so Torcular keeps the exact position (cpu::tile_origin).  Pattern region 0.112, ~0.0014 of the page; emulating the reference rule would take it to ~0.000 but copies a bug this repo's pdfium reference itself fixed"
+verified_by = "576 dpi A/B on tools/pdfium-tiling-fraction.py: exact 0.103 vs stepped 0.0234, with tile origins then identical; cpu::tests::a_fractional_step_places_every_tile_at_its_own_origin"
+expires = "2027-06-30"
+
+[[difference]]
+path = "gradient_many_stops.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "199-stop axial gradient through a Y-flip pattern fill: the per-pixel shading path now reproduces the LOCAL pdfium oracle exactly (mae 0.0000) after mirroring its shading-device chain (the pattern path's mtMatrix * buffer.GetMatrix applies the device transform twice — the renderer double-transforms pattern shadings on the page canvas).  This entry covers the CORPUS GOLDEN mode only: the golden was rendered by a different rasteriser (Skia) and still disagrees with pdfium's own output, so a golden-mode comparison fails on a reference the engine cannot honestly reproduce"
+verified_by = "pixel A/B vs local pdfium-dump mae 0.0000 (e684835 and later); golden-vs-pdfium disagreement measured at mae 92 earlier"
+expires = "2027-06-30"
+
+[[difference]]
+path = "example_007.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "TCPDF-family glyph-AA phase divergence, mechanism pinned by the single-glyph experiment (docs/notes/freetype-hinting-parity.md): same outline, same bbox, equal total ink, but pdfium's 64px-face + 16.16-transform coordinate quantisation plus ftgrays yields 171 partial-coverage pixels vs torcular's 71 — a sub-pixel phase difference on every glyph edge that accumulates across a text page.  Hinting is NOT the mechanism (the FreeType-FFI A/B moved nothing on these Foxit-CFF-standard-14 fixtures); convergence needs render-time FT bitmap glyphs (font plumbing into the display list).  An ftgrays-style exact-coverage rasteriser alone (256-level winding-integral coverage) was implemented and measured WORSE on the unhinted skrifa outlines (mae 0.0374 -> 0.0811 across the family): pdfium shapes differ BEFORE rasterisation because FreeType hinting moves the outline points.  Matching requires FreeType-parity hinting AND rasterisation"
+verified_by = "T3 C2 gate output; text content matches T2 (0 fail)"
+expires = "2027-06-30"
+
+[[difference]]
+path = "example_010.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "TCPDF text-heavy page: glyph AA rasteriser fingerprint — SUB-PIXEL PHASE, demoted from a byte-exact target by the three-way raster (docs/notes/freetype-hinting-parity.md): pdf.js (Cairo) vs pdfium differs 20.06%, MORE than torcular vs pdfium (18.41%), while the coverage statistics agree across all three rasterisers (partial pixels 321.8k/321.9k/323.3k, ink within 4%); the outlines are equivalent (the FreeType-FFI A/B moved nothing) and the per-edge differences are each rasteriser's sub-pixel fingerprint.  The statistical standard (partial-pixel count and total ink within a few percent) is met; byte-exact glyph edges would require render-time FT bitmaps for pdfium and a Cairo port for pdf.js simultaneously"
+verified_by = "T3 C2 gate output; text content matches T2 (0 fail)"
+expires = "2027-06-30"
+
+[[difference]]
+path = "example_017.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "TCPDF text-heavy page: glyph AA rasteriser fingerprint — SUB-PIXEL PHASE, demoted from a byte-exact target by the three-way raster (docs/notes/freetype-hinting-parity.md): pdf.js (Cairo) vs pdfium differs 20.06%, MORE than torcular vs pdfium (18.41%), while the coverage statistics agree across all three rasterisers (partial pixels 321.8k/321.9k/323.3k, ink within 4%); the outlines are equivalent (the FreeType-FFI A/B moved nothing) and the per-edge differences are each rasteriser's sub-pixel fingerprint.  The statistical standard (partial-pixel count and total ink within a few percent) is met; byte-exact glyph edges would require render-time FT bitmaps for pdfium and a Cairo port for pdf.js simultaneously"
+verified_by = "T3 C2 gate output; text content matches T2 (0 fail)"
+expires = "2027-06-30"
+
+[[difference]]
+path = "example_020.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "TCPDF text-heavy page: glyph AA rasteriser fingerprint — SUB-PIXEL PHASE, demoted from a byte-exact target by the three-way raster (docs/notes/freetype-hinting-parity.md): pdf.js (Cairo) vs pdfium differs 20.06%, MORE than torcular vs pdfium (18.41%), while the coverage statistics agree across all three rasterisers (partial pixels 321.8k/321.9k/323.3k, ink within 4%); the outlines are equivalent (the FreeType-FFI A/B moved nothing) and the per-edge differences are each rasteriser's sub-pixel fingerprint.  The statistical standard (partial-pixel count and total ink within a few percent) is met; byte-exact glyph edges would require render-time FT bitmaps for pdfium and a Cairo port for pdf.js simultaneously"
+verified_by = "T3 C2 gate output; text content matches T2 (0 fail)"
+expires = "2027-06-30"
+
+[[difference]]
+path = "example_061.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "TCPDF text-heavy page: glyph AA rasteriser fingerprint — SUB-PIXEL PHASE, demoted from a byte-exact target by the three-way raster (docs/notes/freetype-hinting-parity.md): pdf.js (Cairo) vs pdfium differs 20.06%, MORE than torcular vs pdfium (18.41%), while the coverage statistics agree across all three rasterisers (partial pixels 321.8k/321.9k/323.3k, ink within 4%); the outlines are equivalent (the FreeType-FFI A/B moved nothing) and the per-edge differences are each rasteriser's sub-pixel fingerprint.  The statistical standard (partial-pixel count and total ink within a few percent) is met; byte-exact glyph edges would require render-time FT bitmaps for pdfium and a Cairo port for pdf.js simultaneously"
+verified_by = "T3 C2 gate output; text content matches T2 (0 fail)"
+expires = "2027-06-30"
+
+[[difference]]
+path = "example_063.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "TCPDF text-heavy page: glyph AA rasteriser fingerprint — SUB-PIXEL PHASE, demoted from a byte-exact target by the three-way raster (docs/notes/freetype-hinting-parity.md): pdf.js (Cairo) vs pdfium differs 20.06%, MORE than torcular vs pdfium (18.41%), while the coverage statistics agree across all three rasterisers (partial pixels 321.8k/321.9k/323.3k, ink within 4%); the outlines are equivalent (the FreeType-FFI A/B moved nothing) and the per-edge differences are each rasteriser's sub-pixel fingerprint.  The statistical standard (partial-pixel count and total ink within a few percent) is met; byte-exact glyph edges would require render-time FT bitmaps for pdfium and a Cairo port for pdf.js simultaneously"
+verified_by = "T3 C2 gate output; text content matches T2 (0 fail)"
+expires = "2027-06-30"
+
+[[difference]]
+path = "example_064.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "TCPDF text-heavy page: glyph AA rasteriser fingerprint — SUB-PIXEL PHASE, demoted from a byte-exact target by the three-way raster (docs/notes/freetype-hinting-parity.md): pdf.js (Cairo) vs pdfium differs 20.06%, MORE than torcular vs pdfium (18.41%), while the coverage statistics agree across all three rasterisers (partial pixels 321.8k/321.9k/323.3k, ink within 4%); the outlines are equivalent (the FreeType-FFI A/B moved nothing) and the per-edge differences are each rasteriser's sub-pixel fingerprint.  The statistical standard (partial-pixel count and total ink within a few percent) is met; byte-exact glyph edges would require render-time FT bitmaps for pdfium and a Cairo port for pdf.js simultaneously"
+verified_by = "T3 C2 gate output; text content matches T2 (0 fail)"
+expires = "2027-06-30"
+[[difference]]
+path = "Brotli-Prototype-FileA.pdf"
+owner = "tool"
+verdict = "reference-grouping"
+reason = "diff-tool rotated-line grouping: pdf.js 'A1.1'+'ELEVATION MARKER' items with 3pt baseline drift merge into one group whose origin sits 23pt from Torcular's correct separate lines; all 3 horizontal lines match exactly (delta <= 0.00003pt)"
+verified_by = "text-run-diff: rust=pdf.js=3/3 matched, text mismatch 0; unmatched rotated lines all have pdf.js counterparts at merged-group origins"
+expires = "2027-06-30"
+[[difference]]
+path = "issue5874.pdf"
+owner = "layout"
+verdict = "line-partition"
+reason = "RTL (Urdu/Arabic) line semantics: three engines use three line groupings — pdf.js flushes a text-layer line per content item with hasEOL and per baseline jump > max(2, min(size, 12)) pt (16 lines on this page: superscript items like the ǔ at y=539/545.6 become their own lines), Torcular groups by visual baseline within the 0.25x-size tolerance (6-7 lines), pdfium emits physical blocks (mutool-style \r\n blocks).  The within-line bidi order IS aligned behind the opt-in pdfjs-bidi feature (the mirrored pairs match); the partition difference is a semantic-gauge divergence, not a loss — character multisets agree per visual line.  Changing Torcular's grouping to pdf.js's item semantics would regress the other 494 T1-green fixtures whose visual grouping is the correct text-extraction semantics"
+verified_by = "text-triples issue5874 + pdf.js textContent item dump (24 items, hasEOL at 1/2/11/12/16/17); pdfium mutool-style blocks agree with the visual grouping"
+expires = "2027-06-30"
+[[difference]]
+path = "perf_structure_forms.pdf"
+owner = "layout"
+verdict = "line-partition"
+reason = "diff-tool rotated-line grouping: 778 Torcular rotated lines vs 670 pdf.js axis-projection groups on the watermark page; ~110 rotated lines find no candidate within the 4pt origin box (max 5.04pt) while the horizontal layer matches 100% at delta 0.000024pt"
+verified_by = "compare_rotated max unchanged from the v15 baseline (5.042347pt) across three tool generations"
+expires = "2027-06-30"
+
+[[difference]]
+path = "perf_transparency_group_stacks.pdf"
+owner = "layout"
+verdict = "line-partition"
+reason = "transparency-group pages paint text per group: 86 Torcular lines vs 41 pdf.js axis-projection groups (pdf.js's grouping merges across the group stack); the horizontal layer matches 100%"
+verified_by = "text-run-diff: pdf.js coverage 100%, Torcular 32% on grouping granularity alone; same class as the registered perf_structure_forms entry"
+expires = "2027-06-30"
+
+[[difference]]
+path = "issue11913.pdf"
+owner = "layout"
+verdict = "pdf.js"
+reason = "9.6pt type set with leading exactly equal to the font size: pdf.js's |advanceYCorrected| > height EOL fires on raw-float accumulation (Delta = height plus a 1e-9 epsilon) for four right-column header rows, so the oracle emits them as separate lines; Torcular's micro-point geometry rounds Delta to exactly the height and the strict > never fires.  An equal-case (>=) experiment fixed the four rows but over-split other equality rows net-zero, so the reference's literal condition is kept"
+verified_by = "pdfjs-dump items show hasEOL=true on the four rows; torcular merges each into its left-column neighbour; the replicated walk shows Delta = 9603200 micro-points = height exactly"
+expires = "2027-06-30"
+
+[[difference]]
+path = "bug946506.pdf"
+owner = "layout"
+verdict = "pdf.js"
+reason = "eleven -27-degree rows cross a tight crop box: pdf.js emits each row from its first glyph PAST the crop and drops mid-row letters by its own width tables ('Lorem sum' for 'Lorem ipsum', a stray 'ip' group), so its rotated groups carry clipped texts and shifted axis starts; Torcular keeps the full glyph runs.  The rotated comparator's crop-class pairing (axis base + space-equivalent text) matches 10 of 11 rows; the remaining rows differ by pdf.js's letter-level clip drops, which no text or multiset rule can bridge honestly"
+verified_by = "text-run-diff rotated: 10/11 rust vs 10/12 pdf.js groups after the crop-class pass; the last pair differs by pdf.js's dropped 'ip' letters at the crop edge"
+expires = "2027-06-30"
+
+[[difference]]
+path = "ch_1.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "THE STKaiti/SimSun text is not embedded; pdfium and Torcular now agree (MAE 0.00093) and the page fails only against the golden, which a different rasteriser drew (pdfium vs golden 0.1387, golden vs us 0.1388).  The earlier substitute-face divergence against pdfium is gone"
+verified_by = "tools/raster-survey.py 2026-11-19: tp 0.00093, tg 0.13877, pg 0.13868"
+expires = "2027-06-30"
+
+[[difference]]
+path = "example_030.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "TCPDF AA page: pdfium and Torcular agree (MAE 0.00318) and the gap is the golden, which differs from pdfium by 0.00988 and from us by 0.01121 - the analytic-AA class registered for example_007/010/017/020/061/063/064 now sits on the reference side, not ours"
+verified_by = "tools/raster-survey.py 2026-11-19: tp 0.00318, tg 0.01121, pg 0.00988"
+expires = "2027-06-30"
+
+[[difference]]
+path = "bug_668762.pdf"
+owner = "render"
+verdict = "reference-rasterisation"
+reason = "radial cone (r0=0, r1=300, /ca 0.1) through a Y-flip pattern fill inside an 800pt glyph: the pdfium-exact per-pixel path with the op alpha baked into the colour table reduced the shading divergence to zero (mae 0.04, over8 0.0% vs local pdfium-dump); the residual corpus-gate delta is the glyph-outline/rasteriser AA class shared with the TCPDF family"
+verified_by = "pixel compare vs local pdfium-dump after the alpha bake; the corpus golden still carries the AA smoothing"
+expires = "2027-06-30"
+
+[[difference]]
+path = "brotli_decodeparms.pdf"
+owner = "filters"
+verdict = "exceeds-oracle"
+reason = "BrotliDecode with /DecodeParms: pdfium has no Brotli filter and renders nothing (empty page); Torcular decodes the stream and paints the intended gradient.  The pdfium-oracle gate fail is the oracle being unable to read the fixture, not a Torcular defect"
+verified_by = "A/B: torc renders the blue gradient, pdfium-dump renders all white on the same page"
+expires = "2027-06-30"
+
+[[difference]]
+path = "many_rectangles_brotli.pdf"
+owner = "filters"
+verdict = "exceeds-oracle"
+reason = "BrotliDecode content stream: pdfium cannot decode Brotli and draws nothing; Torcular renders the rectangles.  Exceeds-oracle gate fail"
+verified_by = "A/B vs pdfium-dump: torc paints, pdfium is empty"
+expires = "2027-06-30"
+
+[[difference]]
+path = "rectangles_brotli.pdf"
+owner = "filters"
+verdict = "exceeds-oracle"
+reason = "BrotliDecode content stream: pdfium cannot decode Brotli and draws nothing; Torcular renders the rectangles.  Exceeds-oracle gate fail"
+verified_by = "A/B vs pdfium-dump: torc paints, pdfium is empty"
+expires = "2027-06-30"
+
+[[difference]]
+path = "bug_867501.pdf"
+owner = "filters"
+verdict = "pdfium"
+reason = "damaged 1x3 JBIG2Decode stream (zero-length PageInformation, a zero-length immediate generic region whose declared data length overruns the stream): pdfium recovers and renders the middle sample black, hayro-jbig2 tolerates the stream (coreseekdev/hayro torcular-patches e48a07bb) but its MQ decode still yields all-white.  The remaining delta is the arithmetic context state for a zero-length region; upstream fix scheduled"
+verified_by = "A/B render 2026-11-19 at 72 dpi: MAE 0.33333 over a 95x450 page (our rows 150-299 white, pdfium black); hayro-jbig2 0.4"
+expires = "2027-06-30"
+
+[[difference]]
+path = "gradient_pattern_stroke_order.pdf"
+owner = "render"
+verdict = "exceeds-oracle"
+reason = "axial shading pattern stroke (a /PatternType 2 SCN on a 10pt stroke): pdfium paints the stroke when the path is stroke-only (page 3 matches Torcular at MAE 0.00139) but drops it when the same path also fills (pages 1-2 paint 13% instead of 24% ink, MAE 0.07409) - the spec behaviour its ProcessPathPattern omits for the fill+stroke case.  pdf.js is the reference that does paint both: pages 1, 2 and 3 agree with Torcular at MAE 0.00016 / 0.00016 / 0.000157.  pdf.js mis-anchors the pattern though: a form that inherits the stroke pattern under `q 2 0 0 2 0 0 cm /Fm1 Do` gets the gradient composed with the fill-time CTM, so it spans 200 pt and reads t = x/200, while ISO 32000-1 8.7.3.1 puts the pattern in the coordinate system of the stream that NAMED it (pdfium SetCTMAtBeginningOfContent, cpdf_streamcontentparser.cpp:1398-1405) and t = x/100; Torcular keeps x/100 and the same fixture reads (152,0,103) at page x=40 where pdf.js reads (203,0,51)"
+verified_by = "tools/oracle/pdfjs-raster.mjs vs target/release/torcular at 72 dpi, 2026-11-19: ours-vs-pdfjs 0.000157 (page 3) and 0.00016 (pages 1-2); pdfium page 3 0.00139, pages 1-2 0.07409; inherited-stroke fixture: ours (152,0,103) vs pdf.js (203,0,51) at page x=40 (t=x/100 vs x/200); a_shading_pattern_strokes_the_band_with_the_gradient pins the page-3 pixels and a_type3_glyph_shows_the_page_space_gradient the fill side"
+expires = "2027-06-30"
+[[difference]]
+path = "embedpdf_jpx_resolution_levels.pdf"
+owner = "images"
+verdict = "pdfium"
+reason = "JPX decode with resolution levels: the codestream is 3-component 8-bit sRGB, no MCT, 5 decomposition levels, complete (EOC present).  A 384-dpi 1:1 raster comparison against hayro's direct codestream decode (hayro-jpeg2000/examples/dump_jpx.rs) shows the TL and BR quadrants match pdfium within rounding (max delta 1) while the TR (level-1 HL) and BL (level-1 LH) quadrants diverge at 64.15% (max delta 200), uniformly across three channels with no row/column shift.  EXCLUSION CHAIN: hayro == mutool == Pillow (upstream openjpeg) FULL-IMAGE bit-for-bit — three independent reference decoders agree; the 1D 5/3 lifting semantics are EXCLUDED (openjpeg_idwt53_h translated from the patched dwt.c produces hayro's output bit-exactly for cas=0 AND cas=1 with the correct [low][high] row layout — 8fb5280c); quantisation steps are symmetric (HL == LH expn/mantissa, no misindexing possible); the codestream is complete.  The residual delta is inside pdfium's openjpeg 2.5.4+patch branch on the level-1 HL/LH coefficients.  Three independent reference decoders agree bit-for-bit, so Torcular's decode matches the ecosystem consensus (mutool, upstream openjpeg, and every other JPX consumer); tracing the pdfium branch further would need an instrumented pdfium build and is deliberately not pursued — Torcular matches the other tools"
+verified_by = "A/B render 2026-11-19 at 72 dpi: MAE 0.04812 over 300x300; hayro == mutool == Pillow bit-for-bit on the full image, so the residual is inside pdfium's patched openjpeg level-1 HL/LH branch"
+expires = "2027-06-30"

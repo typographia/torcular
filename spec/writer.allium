@@ -1,0 +1,64 @@
+-- allium: 3
+-- Torcular W — the writer contract.
+--
+-- Reference: docs/06-writer.md and docs/07-spec.md §7.  The writer edits the
+-- object graph; it never consumes the renderer's display list.
+
+rule IncrementalPreservesThePrefix {
+    when: IncrementalWrite(input, output)
+    requires:
+        -- The original bytes are the prefix of the output.
+        true
+    ensures:
+        PrefixOf(output, LengthOf(input)) = input
+}
+
+rule NewXrefReachesEveryObjectOnce {
+    when: IncrementalWrite(input, output)
+    requires:
+        -- Every changed or new object has an entry in the appended xref.
+        true
+    ensures:
+        EveryObjectHasOneXrefEntry(output)
+        XrefChainReachesTheOriginal(input, output)
+}
+
+rule FullWritePreservesSemantics {
+    when: FullWrite(input, output)
+    requires:
+        -- Object numbers may change; page semantics may not.
+        true
+    ensures:
+        PageTreeEquivalent(input, output)
+        TextGeometryEquivalent(input, output)
+        AnnotationGeometryEquivalent(input, output)
+        MetadataEquivalent(input, output)
+}
+
+rule SignatureByteRangeIsUntouched {
+    when: IncrementalWrite(input, output)
+    requires:
+        -- A signature covers a byte range in the original file.
+        HasSignature(input)
+    ensures:
+        SignedRangeIsByteIdentical(input, output)
+}
+
+rule SignatureRewriteIsRefused {
+    when: FullWrite(signed_input, output)
+    requires:
+        -- A full rewrite cannot preserve the signed byte range.
+        HasSignature(signed_input)
+    ensures:
+        WriteRefused(signed_input)
+}
+
+rule EditedTextIsExtractable {
+    when: TextRunReplaced(page, run, new_text)
+    requires:
+        -- The font resource, widths and ToUnicode map are updated together.
+        true
+    ensures:
+        ExtractedText(page) = new_text
+        RenderedText(page) = new_text
+}

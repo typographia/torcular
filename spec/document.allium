@@ -1,0 +1,335 @@
+-- allium: 3
+-- Torcular L1 — document model, page tree, navigation and tagged structure.
+--
+-- Extracted 2026-11-08 from pdfium `core/fpdfapi/page`, `core/fpdftext`,
+-- `core/fpdfdoc` and pdf.js `src/core/document.js`, `catalog.js`,
+-- `struct_tree.js`, `optional_content_config.js`.
+--
+-- Oracle precedence: pdf.js for text order and reading semantics; pdfium for
+-- page geometry and structure traversal.  Disagreements are noted.
+
+rule StructureMcidComesFromKidsNotElement {
+    when: StructureElementJoinedToPageContent(element, page)
+    requires:
+        -- The element's /K children carry the association: integer kids are
+        -- page MCIDs; /Type /MCR dicts carry /MCID.
+        StructureElement(element)
+    ensures:
+        -- Element MCIDs come from /K, not from an element-level /MCID (which
+        -- is not a StructElem entry).  A standard element with no
+        -- element-level /MCID still resolves its glyphs.
+        McidsOf(element) = McidsFromKids(element)
+        -- evidence: pdfium cpdf_structelement.cpp:120-186; pdf.js
+        -- struct_tree.js:850-860.
+        -- [implemented] 2026-11-08: page_marked_content now prefers kid
+        -- MCIDs; the fixture was moved to the standard /K integer form.
+}
+
+rule DestinationsAreZeroBasedAndNameTreeFirst {
+    when: DestinationResolved(destination)
+    requires:
+        -- /Dest or an action destination: integer page index, name/string
+        -- lookup, or a destination dictionary with /D.
+        DestinationPresent(destination)
+    ensures:
+        -- An integer dest[0] is a zero-based page index (display page =
+        -- index + 1).  A name/string is looked up in /Names /Dests before
+        -- catalog /Dests.  A malformed array or name-tree node yields no
+        -- target instead of aborting.
+        PageOf(destination) = ZeroBasedIndexPlusOne(destination)
+        NameTreeBeforeOldDests(destination)
+        -- evidence: pdfium cpdf_dest.cpp:42-77,
+        -- cpdf_nametree.cpp:592-606; pdf.js catalog.js:92-102,751-778,
+        -- pdf_link_service.js:175-176.
+        -- [implemented] 2026-11-08: integer destinations are zero-based;
+        -- /Names /Dests is resolved before the legacy catalog /Dests, direct
+        -- name-tree arrays and destination dictionaries with /D are accepted,
+        -- and outlines resolve named destinations too.  Regression tests
+        -- reads_uri_and_internal_links, resolves_named_destinations_name_tree_first
+        -- and resolves_a_named_outline_destination.
+}
+
+rule OutlineChainsUseAVisitedSet {
+    when: OutlineTreeWalked(document)
+    requires:
+        -- /First and /Next chains may be cyclic.
+        OutlineTreePresent(document)
+    ensures:
+        -- Every item reached through /First or /Next is visited at most once,
+        -- independent of the recursion-depth limit; a repeated edge is
+        -- skipped and the walk terminates.
+        VisitedAtMostOnce(item)
+        -- evidence: pdfium cpdf_bookmarktree.cpp:38-52; pdf.js
+        -- catalog.js:394-460.
+        -- [implemented] 2026-11-08: the /Next walk keeps a visited object-id
+        -- set and stops on a repeated edge (regression test
+        -- cyclic_next_chain_terminates).
+}
+
+rule PageTreeRecoveryKeepsEveryLeaf {
+    when: PageListDerived(document)
+    requires:
+        -- /Pages may be damaged: missing /Type, inline page dictionaries,
+        -- self-referencing kids, or a wrong /Count.
+        PageTreeMayBeDamaged(document)
+    ensures:
+        -- A leaf is "no /Kids" (missing or wrong /Type tolerated); inline
+        -- page dicts are accepted; a /Pages node without /Kids is one page;
+        -- self-referencing kids are skipped; /Count is trusted only within
+        -- a bounded range.  Page count = reachable leaves.
+        PageCount(document) = ReachableLeaves(document)
+        -- evidence: pdfium cpdf_document.cpp:83-84,246-253,356-397; pdf.js
+        -- document.js:1334,1389-1395,1776-1830.
+        -- [implemented] 2026-11-09: typeless leaves, /Pages without /Kids
+        -- and self-referencing /Pages kids are kept; missing kids stay as
+        -- blank stand-in slots.  Inline page dictionaries (and inline nested
+        -- /Pages nodes) are materialised as indirect objects at load, so the
+        -- iterator yields an id for every leaf (regression tests
+        -- page_tree_keeps_typeless_leaves_and_kidless_pages,
+        -- page_tree_skips_a_self_referencing_pages_node and
+        -- inline_page_dictionaries_become_pages).
+}
+
+rule CropBoxIntersectsMediaBoxAndUserUnitIsLocal {
+    when: PageGeometryNormalized(page)
+    requires:
+        -- /MediaBox, /CropBox, /Rotate, /UserUnit.
+        PageBoxesPresent(page)
+    ensures:
+        -- Empty MediaBox -> 612x792; empty CropBox -> MediaBox; visible area
+        -- = CropBox intersect MediaBox; /Rotate is a multiple of 90; a
+        -- degenerate four-element box is rejected; /UserUnit is read
+        -- page-local and applied once to the viewport.
+        VisibleBox(page) = Intersect(CropBox(page), MediaBox(page))
+        Rotation(page) = MultipleOf90(Rotate(page))
+        -- evidence: pdfium cpdf_page.cpp:276-284,383-389,436-470; pdf.js
+        -- document.js:189-268.
+        -- [implemented] 2026-11-08: CropBox is intersected with MediaBox,
+        -- zero-area boxes are rejected and UserUnit is page-local; the
+        -- viewport applies it once.  Regression tests
+        -- crop_box_is_intersected_with_media_box and
+        -- user_unit_scales_the_viewport_once.
+}
+
+rule OptionalContentVisibilityFollowsObjectIdentity {
+    when: OptionalContentLayerPainted(layer)
+    requires:
+        -- BDC names an OCG or OCMD; AcroForm /OCProperties may override.
+        OptionalContentPresent(document)
+    ensures:
+        -- Groups are matched by indirect object identity and must be listed
+        -- in /OCProperties /OCGs.  /Configs /Intent /View precedes /D;
+        -- BaseState -> ON -> OFF -> AS are applied in order; Usage View/Print
+        -- is considered; an OCMD evaluates /VE or /P (default AnyOn).
+        Hidden(layer) = PolicyAndIdentity(layer)
+        -- evidence: pdfium cpdf_occontext.cpp:39-184,253-296; pdf.js
+        -- catalog.js:519-700, optional_content_config.js:186-260.
+        -- [implemented] 2026-11-09: OCGs match by object identity, the View
+        -- /Configs entry is preferred, BaseState->ON->OFF->AS is applied in
+        -- order, OCMD /VE /And//Or//Not expressions are evaluated before
+        -- /P, AnyOn/AllOn/AnyOff/AllOff policies are honoured, and state
+        -- mutations inside a hidden span survive (C15).  Regression tests
+        -- ocg_visibility_uses_identity_and_ocmd_policies and
+        -- ocmd_ve_expressions_follow_boolean_operators.
+}
+
+rule PageLabelNumberingFollowsStyleState {
+    when: PageLabelsExpanded(document)
+    requires:
+        -- /PageLabels entries with /St, /S, /P.
+        PageLabelsPresent(document)
+    ensures:
+        -- Number = page - entryPage + /St (default 1); /S selects D/R/r/A/a;
+        -- letters repeat the same letter per 26-block (27 -> aa, 28 -> bb);
+        -- an unknown /S leaves the number empty (pdfium) or fails the label
+        -- list (pdf.js); /P alone is prefix-only.
+        LabelOf(page) = PrefixPlusStyleNumber(page)
+        -- [implemented] 2026-11-09: letters repeat the same character per
+        -- 26-block (27 -> aa, 28 -> bb) as pdf.js does, and an unknown /S
+        -- leaves the number empty as pdfium does.  Regression test
+        -- alpha_labels_repeat_per_26_block_and_unknown_styles_are_empty.
+}
+
+rule OutlineItemKeepsCountStyleAndAction {
+    when: OutlineItemRead(item)
+    requires:
+        -- /Count, /F, /C or a non-GoTo /A.
+        OutlineItemPresent(item)
+    ensures:
+        -- /Count is surfaced (negative = collapsed, positive = open);
+        -- /F and /C are kept; URI/Launch/JavaScript/Named/GoToE items are
+        -- listed rather than dropped because the action is not GoTo.
+        FieldsOf(item) = [Title, DestOrAction, Count, Style, Colour]
+        -- [implemented] 2026-11-09: non-GoTo actions are kept as an Action
+        -- (URI/Launch/JavaScript/Named) instead of dropping the bookmark,
+        -- and /Count, /F and /C are surfaced on every item.  Regression test
+        -- keeps_non_goto_actions_and_presentation_attributes.
+}
+
+rule StructureAssociationUsesParentTree {
+    when: StructureElementContentAssociated(element, page)
+    requires:
+        -- Page /StructParents and /StructTreeRoot /ParentTree.
+        ParentTreePresent(document)
+    ensures:
+        -- Membership is driven by /StructParents -> ParentTree entries,
+        -- walked up /P with a depth cap and a dedupe map; /Pg inherits to
+        -- kids; RoleMap resolves one level; Alt falls back to ActualText.
+        ElementFor(mcid, page) = ParentTreeLookup(mcid, page)
+        -- evidence: pdfium cpdf_structtree.cpp:60-118,137-188; pdf.js
+        -- struct_tree.js:943-1085,1088-1142.
+        -- [implemented] 2026-11-09: page_marked_content reads the page
+        -- /StructParents key through the /ParentTree number tree, treats the
+        -- array index as the MCID (null slots keep their position), walks
+        -- /P with a depth cap and a visited set, inherits /Pg to MCR/OBJR
+        -- kids, resolves /RoleMap exactly one level and falls back
+        -- Alt -> ActualText.  The /K down-walk is used only when the
+        -- document has no ParentTree.  Regression tests:
+        -- parent_tree_drives_membership_when_k_has_no_mcid,
+        -- parent_tree_keeps_null_slots_as_mcid_gaps,
+        -- page_marked_content_falls_back_to_k_without_a_parent_tree,
+        -- alt_text_falls_back_to_actual_text,
+        -- role_map_resolves_exactly_one_level,
+        -- cyclic_parent_chains_terminate,
+        -- mcr_page_inherits_from_its_element.
+}
+
+rule LinkAnnotationsCoverActionForms {
+    when: LinkAnnotationsEnumerated(page)
+    requires:
+        -- Link annots with /A, /Dest or /AA.
+        LinkAnnotationsPresent(page)
+    ensures:
+        -- /A types URI, GoTo, GoToR, Launch, Named, JavaScript, GoToE and
+        -- SetOCGState are represented; without /A, /Dest then /AA /D|/U are
+        -- used; a destination dict with /D is dereferenced.  No Link annot
+        -- silently becomes None.
+        TargetOf(link) = TypedActionOrDest(link)
+        -- evidence: pdf.js catalog.js:1806-2020 parseDestDictionary; pdfium
+        -- cpdf_action.cpp:20-44,77-96,132-186,228.
+        -- [implemented] 2026-11-09: /A URI, GoTo, GoToR, Launch, GoToE,
+        -- Named, JavaScript and SetOCGState each map to a typed LinkTarget;
+        -- a JavaScript stream is decoded with a 1 MiB bound; /Dest (including
+        -- a destination dictionary's /D) is the fallback and /AA /D then /U
+        -- the last resort.  Remote integer destinations are not bounded by
+        -- the local page count.  Regression tests:
+        -- covers_named_javascript_gotoe_and_ocg_state_actions and
+        -- action_precedence_prefers_a_then_dest_then_aa.
+}
+
+rule AttachmentResolutionPrefersUfThenF {
+    when: EmbeddedFileEnumerated(document)
+    requires:
+        -- /Names /EmbeddedFiles file specification with /EF.
+        EmbeddedFilesPresent(document)
+    ensures:
+        -- Display name prefers /UF then /F (then DOS/Mac/Unix); the stream
+        -- comes from /EF in order UF -> F -> DOS -> Mac -> Unix; paths are
+        -- stripped from the display name.
+        DisplayName(attachment) = UFThenFThenPlatformName(spec)
+        StreamOf(attachment) = FirstResolvableEF(spec)
+        -- evidence: pdfium cpdf_filespec.cpp:95-155; pdf.js
+        -- file_spec.js:53-128.
+        -- [implemented] 2026-11-09: the display name and stream try
+        -- UF, F, DOS, Mac, Unix in order, the stream skips references that
+        -- do not resolve to a stream, and paths are stripped from the name.
+        -- Regression test filespec_names_and_ef_entries_fall_back_in_order.
+}
+
+rule MetadataInfoAndXmpAreSeparateSources {
+    when: DocumentMetadataExposed(document)
+    requires:
+        -- Trailer /Info and catalog /Metadata may both exist.
+        MetadataPresent(document)
+    ensures:
+        -- /Info is read from the trailer and XMP from the catalog stream
+        -- independently (no key merge).  Non-BOM /Info strings decode as
+        -- PDFDocEncoding (pdfium) or Latin-1 (pdf.js); XMP is accepted only
+        -- with /Type /Metadata and /Subtype /XML.
+        TextMetadata(document) = InfoDictionary(document)
+        XmpPacket(document) = CatalogMetadataStream(document)
+        -- [implemented] 2026-11-09: /Info and catalog /Metadata are read
+        -- independently, the XMP stream may be direct or indirect, and it is
+        -- accepted only with /Type /Metadata and /Subtype /XML (pdfium
+        -- IsMetaDataStreamDictionary).  Non-BOM strings follow pdf.js's
+        -- Latin-1 reading; regression test
+        -- xmp_requires_metadata_and_xml_and_supports_direct_streams.
+}
+
+rule ResourcesAreInheritedAsAWholeDictionary {
+    when: PageResourceResolved(page, category, name)
+    requires:
+        -- /Resources may appear on the page or any /Pages ancestor.
+        ResourceInheritance(page)
+    ensures:
+        -- The nearest dictionary carrying /Resources wins as a whole;
+        -- merging per name across ancestors is a repair behaviour, not the
+        -- inheritance contract.  pdf.js merges per key (registered
+        -- disagreement; pdfium replaces the whole dictionary).
+        ResourceOf(page, name) = NearestWholeResourceDictionary(page)
+        -- [implemented] 2026-11-09: page_resource_dicts returns only the
+        -- nearest /Resources dictionary, matching pdfium; pdf.js's per-name
+        -- merge is a registered disagreement.  Regression test
+        -- nearest_resources_replace_the_parent_dictionary.
+}
+
+rule ReadingOrderIsPaintOrderWithLocalSort {
+    when: LinesAndBlocksAssembled(page)
+    requires:
+        -- Text objects are painted in content-stream order.
+        PageHasTextObjects(page)
+    ensures:
+        -- Reading order follows paint order; only same-baseline runs inside
+        -- one text object are locally sorted along the writing axis.  A
+        -- globally geometric sort is a Torcular extension, not reference
+        -- behaviour.
+        ReadingOrder(page) = PaintOrderWithLocalSort(page)
+        -- evidence: pdfium cpdf_textpage.cpp:1050-1120 (text objects kept in
+        -- content order, locally inserted by x when they share a baseline);
+        -- pdf.js evaluator.js text items are emitted in operator order.
+        -- [implemented] 2026-11-09: build_lines keeps the paint order of the
+        -- first run; only same-baseline runs are sorted locally along the
+        -- writing axis.  Regression tests:
+        -- reading_order_follows_paint_order_not_visual_order and
+        -- same_baseline_runs_are_sorted_locally_by_writing_axis.
+}
+
+rule DuplicatePaintIsFlaggedNotCollapsed {
+    when: SameTextPaintedTwice(page)
+    requires:
+        -- Two glyphs share font, size and text at almost the same origin.
+        DuplicatePaint(page)
+    ensures:
+        -- Both copies remain in semantic text and glyph geometry; a duplicate
+        -- flag may only drive an explicitly documented geometry collapse.
+        GlyphsKept(page)
+        DuplicateFlagged(page)
+        -- [implemented] 2026-11-09: flag_overlapping_duplicates marks the
+        -- later copy of a same-font/size/text glyph within 0.7 pt but keeps
+        -- both glyphs in the geometry, runs and line text; /ActualText
+        -- synthetics and whitespace are never flagged.  The flag is read only
+        -- by tools/layout-diff.py's documented T1 glyph-geometry comparison,
+        -- not by the layout output itself.  Regression tests:
+        -- duplicate_paint_is_flagged_but_both_copies_stay and
+        -- actual_text_synthetics_are_not_flagged_as_duplicates.
+}
+
+rule RepeatedPageLeavesOccupyOneSlotPerKid {
+    when: PageTreeWalked(document)
+    requires:
+        -- The same page object appears more than once in a /Kids array (a
+        -- malformed or intentionally repeated page; pdfium bug_680376).
+        DuplicatePageReference(document)
+    ensures:
+        -- Each /Kids slot yields one page entry, in order.  The walk bound
+        -- counts slots, not document objects: a shell document holds only the
+        -- page tree, so its object count can be smaller than the number of
+        -- leaf slots.
+        PageCount(document) = LeafSlots(document)
+        PageCount(document) = PageCount(EagerLoad(document))
+        -- evidence: vendor/lopdf/src/document.rs PageTreeIter; pdfium
+        -- bug_680376 fixture and pdfium's page iterator.
+        -- [implemented] 2026-11-09: the iteration limit is max(objects * 8,
+        -- 1024), so shell and eager loading agree.  Regression test
+        -- repeated_page_leaves_survive_shell_loading.
+}

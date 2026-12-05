@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Oracle tooling for Torcular; not part of the engine.",
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
+  }
+}

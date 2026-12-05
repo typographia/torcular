@@ -1,0 +1,15 @@
+{
+  "data_binding": 0.0016556294069750433,
+  "Test_CheckBox": 0.002258075112265808,
+  "Test_DateField_locale_en_CA": 0.0020830420700662915,
+  "Test_DateField_locale_en_GB": 0.0021913272802353925,
+  "Test_DateField_locale_en_US": 0.002209701137997947,
+  "Test_DateField_locale_fr_CA": 0.002079247556948441,
+  "Test_DateField_locale_fr_FR": 0.0020331713262316878,
+  "Test_DateField_locale_nl_NL": 0.0022024276469682085,
+  "Test_DateField_locale_zh_CN": 0.002072475685989719,
+  "Test_DateField_locale_zh_HK": 0.002436449591389999,
+  "Test_Drop_downList": 0.0015798281417274112,
+  "Test_NumericField": 0.0010158453689787792,
+  "Test_TextField": 0.0007706340607147989
+}

@@ -1,1 +1,21 @@
+# Build output and local noise.  Reference trees, local build material and
+# datasets live one level above this repository and are not tracked here.
 target/
+__pycache__/
+*.pyc
+*.tmp
+.DS_Store
+
+# Vendored crate test lock (the workspace lock is authoritative)
+/vendor/pdf417/Cargo.lock
+/vendor/datamatrix/Cargo.lock
+
+# Oracle tooling
+**/node_modules/
+
+# Locally built oracle binary
+/tools/oracle/pdfium-dump
+crates/torcular-web/examples/pkg/
+/tools/oracle/pdfium-wasi-dump.wasm
+/tools/oracle/pdfium-wasi-dump.o
+/tools/oracle/pdfium-dump-fork

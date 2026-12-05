@@ -1,0 +1,362 @@
+From 59893ea7957f707547e8da7f151332d3ba18a89b Mon Sep 17 00:00:00 2001
+From: nzinfo <li.monan@gmail.com>
+Date: Sat, 21 Nov 2026 23:38:28 +0800
+Subject: [PATCH 6/6] layout: line-model rects use the per-character show band
+ (order gate 29.0% -> 25.2%)
+
+pdfium's CPDF_TextObject::GetRect is the union of the per-character
+GetCharBBox bands; text-mode bbox_tight carries the font's metric band
+(ascent/descent), which for display faces (Graphik-Bold headline) is
+1.4x taller than the ink and made every rect-overlap decision read
+stacked rows as overlapping.  line-model rects now use the run's show
+band (run.band_top/band_bottom, already cached per pdfium CalcRect
+semantics); rotated and vertical runs keep the ink extent because their
+band/advance axes are rotated (fixes the arXiv rotated side stamp
+merging into the body text and the rotated-slide full-page merge).
+
+Also: tools/oracle/probes/analysis/classify_order_failures.py (failure
+classifier) and the corrected geometry-gate invocation note
+(--torcular target/release; the default resolves to target/debug).
+Investigation of the in-object base-deficit scope (TJ space rule)
+recorded with the probe grid: state-scaled (GetFontSizeH) vs
+matrix-scaled (TransformDistance) terms both matter; oracle source
+unreachable from this host, scoping stays an open item.
+---
+ crates/torcular-layout/src/textpage.rs        |  23 ++-
+ docs/notes/text-extraction-parity.md          |  13 +-
+ .../analysis/classify_order_failures.py       |  74 ++++++++
+ tools/oracle/probes/analysis/failures.txt     | 165 ++++++++++++++++++
+ 4 files changed, 271 insertions(+), 4 deletions(-)
+ create mode 100644 tools/oracle/probes/analysis/classify_order_failures.py
+ create mode 100644 tools/oracle/probes/analysis/failures.txt
+
+diff --git a/crates/torcular-layout/src/textpage.rs b/crates/torcular-layout/src/textpage.rs
+index 06b1490..8eb7202 100644
+--- a/crates/torcular-layout/src/textpage.rs
++++ b/crates/torcular-layout/src/textpage.rs
+@@ -622,7 +622,7 @@ fn unit_boxes_of_run(
+     table: &crate::GlyphTable<'_>,
+     index: usize,
+ ) -> Rect {
+-    run_bbox(&runs[index], table)
++    band_rect(&runs[index], table)
+ }
+ 
+ /// pdfium's object position (`CPDF_TextObject::GetPos`, the text matrix
+@@ -906,9 +906,28 @@ fn end_vertical_line(
+     right <= left
+ }
+ 
++/// `CPDF_TextObject::GetRect`: the union of the per-character
++/// `GetCharBBox` bands — the run's show band, not the ink box.  In text
++/// mode `bbox_tight` carries the font's metric band (ascent/descent),
++/// which for display faces is far taller than the ink and changes every
++/// rect-overlap decision.
++fn band_rect(run: &TextRun, table: &crate::GlyphTable<'_>) -> Rect {
++    if run.vertical || run.orientation != 0 {
++        // Sideways/rotated text: the band and advance axes are rotated, so
++        // the band formula does not apply — use the real ink extent.
++        return run_bbox(run, table);
++    }
++    Rect::new(
++        run.origin.x,
++        run.origin.y + run.band_bottom,
++        run.origin.x + run.advance.x,
++        run.origin.y + run.band_top,
++    )
++}
++
+ fn unit_boxes(unit: &[TextRun], table: &crate::GlyphTable<'_>) -> Rect {
+     unit.iter()
+-        .map(|run| run_bbox(run, table))
++        .map(|run| band_rect(run, table))
+         .reduce(Rect::union)
+         .unwrap_or(Rect::ZERO)
+ }
+diff --git a/docs/notes/text-extraction-parity.md b/docs/notes/text-extraction-parity.md
+index bd447b7..d8738da 100644
+--- a/docs/notes/text-extraction-parity.md
++++ b/docs/notes/text-extraction-parity.md
+@@ -17,9 +17,18 @@ raise-method 的 verify 挂起在 HEAD 上复现——基线既有 2 ERROR 之
+ | 时点 | text-diff 比率 | 主要缺陷 |
+ | --- | --- | --- |
+ | 修复前 | **72.5%**（95/131） | 见下分类 |
+-| 本轮修复后 | **29.0%**（38/131） | 残余三类（见下） |
++| 第二轮（band 矩形） | **25.2%**（33/131） | 残余三类（见下） |
+ | 几何门（glyph 级） | **131 pass / 0 fail** | — |
+ 
++第二轮追加修复（band 矩形）：行模型的对象矩形从文本模式的度量带
++（`bbox_tight` = [0, descent, w, ascent]，展示字体会比墨迹高 1.4×）
++切回 pdfium 语义 = 每字符 `GetCharBBox` 并集 = 运行级 show band
++（`run.band_top/band_bottom`，已按 pdfium CalcRect 语义缓存）；旋转/
++竖排运行回退 ink box。修复 Gartner 类堆叠大标题的过度合并与 arXiv
++侧边旋转水印并入正文（ROTATED 运行必须用 ink extent）。注意：
++`tools/corpus-check.py` 的默认 `--torcular` 指向 target/**debug**，
++跑门时必须显式 `--torcular target/release/torcular`。
++
+ 残余三类（29% 的构成）：
+ 1. **空格生成阈值校准**：`Zonghan Wu ,ShiruiPan`（少空格）、
+    `good,orvery good`——GenerateSpace 的 pos/last_pos 数值细节。
+@@ -63,7 +72,7 @@ raise-method 的 verify 挂起在 HEAD 上复现——基线既有 2 ERROR 之
+ | 项 | 现象 | 原因 | 建议 |
+ | --- | --- | --- | --- |
+ | 空格生成阈值 | `Zonghan Wu ,ShiruiPan`（少空格）、`good,orvery` | GenerateSpace 的 pos/last_pos 在我们的 trm 逆变换下与 oracle 有小差 | 用探针 PDF 逐例校准 `LocalGeometry` |
+-| **对象内 base deficit**（TJ 数组） | `10228056` 作者行 `[,S)349.8(h)...]`：oracle 在 kern=0 的 'S' 前插空格（', Shirui'），我们不插；反之按 deficit 全量实现会在别的文档产生词中空格（2309.05660 类） | oracle（chromium/8125）把 `CalculateBaseSpace` 的负 deficit 作用到了 kern=0 的 item 上；但其作用域/符号约定未能从黑盒探针完全复原（`mb-*` 网格：deficit −3.83 时 Member 内部不触发，与 per-item 模型矛盾） | 探针已固化在 `tools/oracle/probes`（gen_probes.py + check_probes.py + 期望表）；下次用 chromium/8125 的源码（ googlesource tag）对照 `ProcessTextObjectItems` 复原精确作用域 |
++| **对象内 base deficit**（TJ 数组） | `10228056` 作者行 `[(,S)349.8(h)...]`：oracle 在 kern=0 的 'S' 前插空格（', Shirui'），我们不插；反之按 deficit 全量实现会在别的文档产生词中空格（2309.05660 类） | 黑盒网格（mb-*、g-tc-*）至今未能复原 deficit 的作用域：同 base=−3.83 时 p10 的 kern-0 item 触发而 Member 的 kern-0 item 不触发；差异与 Tc 大小相关但与任何线性模型不符。关键线索：pdfium 的 kern/Tc/threshold 项分别活在 **state（Tfs×Tz）与 matrix（TransformDistance）两种尺度**上，混合比例即答案；本机网络无法访问 googlesource/GitHub 取 8125 源码 | 探针已固化 `tools/oracle/probes`；下次联网时取 chromium/8125 tag 的 `ProcessTextObjectItems`+`CalculateBaseSpace` 对照即可 |
+ | 行数 ±1-4 | 部分论文首页 36/38、93/100 | 行合并边界细节（rect 带 4.5pt 高度阈、EndVerticalLine 带宽） | 逐例分类后再修 |
+ | `\x1b` vs `q` | chargueraud_hdr | ToUnicode 缺失时 AGL/字体程序回退差异 | 解码回退链对齐 oracle |
+ | 私用区字符 | `Kùzu Inc. \U000f039f` | 我们保留 U+F039F，oracle 丢弃 | 按 oracle 过滤？待确认规则 |
+diff --git a/tools/oracle/probes/analysis/classify_order_failures.py b/tools/oracle/probes/analysis/classify_order_failures.py
+new file mode 100644
+index 0000000..f24455f
+--- /dev/null
++++ b/tools/oracle/probes/analysis/classify_order_failures.py
+@@ -0,0 +1,74 @@
++#!/usr/bin/env python3
++"""Classify text-order-gate failures over the corpus by defect signature."""
++import json, re, subprocess, sys
++from collections import Counter
++from pathlib import Path
++
++ORACLE = str(Path.home() / ".cache/torcular/pdfium-8125/pdfium-dump")
++TORCULAR = "target/release/torcular"
++CORPUS = Path(sys.argv[1] if len(sys.argv) > 1 else "/home/nzinfo/src.pdfium/test-corpus")
++NORM = re.compile(r"\s+")
++
++def run(cmd, timeout=30):
++    try:
++        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="replace")
++    except Exception:
++        return None
++
++def pdfium_lines(pdf):
++    r = run([ORACLE, str(pdf), "1"])
++    if r is None or r.returncode != 0:
++        return None
++    try:
++        page = json.loads(r.stdout)
++    except json.JSONDecodeError:
++        return None
++    lines, cur = [], []
++    for g in page.get("glyphs", []):
++        t = g.get("text", "")
++        if t == "\r":
++            continue
++        if t == "\n":
++            s = NORM.sub(" ", "".join(cur)).strip()
++            if s: lines.append(s)
++            cur = []
++        else:
++            cur.append(t)
++    s = NORM.sub(" ", "".join(cur)).strip()
++    if s: lines.append(s)
++    return lines
++
++out = open("tools/oracle/probes/analysis/failures.txt", "w")
++classes = Counter()
++for pdf in sorted(CORPUS.rglob("*.pdf")):
++    exp = pdfium_lines(pdf)
++    if not exp:
++        continue
++    r = run([TORCULAR, "text", str(pdf), "--pages", "1"])
++    if r is None or r.returncode != 0:
++        continue
++    act = [NORM.sub(" ", l).strip() for l in r.stdout.splitlines() if l.strip()]
++    ek = [NORM.sub("", l) for l in exp]
++    ak = [NORM.sub("", l) for l in act]
++    if ek == ak:
++        continue
++    cls = []
++    je, ja = "\n".join(ek), "\n".join(ak)
++    if "\x02" in je: cls.append("dehyphen")
++    if any(c in ja for c in "ﬁﬂﬀﬃﬄ"): cls.append("ligature-ours")
++    if len(exp) != len(act): cls.append(f"lines({len(exp)}/{len(act)})")
++    if re.search(r"(.)\1\1", ja) and not re.search(r"(.)\1\1", je): cls.append("repeated")
++    if not cls: cls.append("other")
++    classes[",".join(cls)] += 1
++    out.write(f"=== {pdf.name} [{','.join(cls)}]\n")
++    shown = 0
++    for i, (w, g) in enumerate(zip(exp, act)):
++        if NORM.sub("", w) != NORM.sub("", g):
++            out.write(f"  L{i} pdfium  : {w!r}\n  L{i} torcular: {g!r}\n")
++            shown += 1
++            if shown >= 2: break
++    if len(exp) != len(act):
++        out.write(f"  counts: pdfium={len(exp)} torcular={len(act)}\n")
++out.close()
++for k, v in classes.most_common():
++    print(f"  {v:3d}  {k}")
+diff --git a/tools/oracle/probes/analysis/failures.txt b/tools/oracle/probes/analysis/failures.txt
+new file mode 100644
+index 0000000..097e574
+--- /dev/null
++++ b/tools/oracle/probes/analysis/failures.txt
+@@ -0,0 +1,165 @@
++=== 1-s2.0-S1877050915002100-main.pdf [dehyphen,lines(36/35)]
++  L12 pdfium  : 'a'
++  L12 torcular: 'aBengal Institute of Technology, Kolkata, India'
++  L13 pdfium  : 'Bengal Institute of Technology, Kolkata, India b'
++  L13 torcular: 'bNITTTR Kolkata, India'
++  counts: pdfium=36 torcular=35
++=== 10228056.pdf [dehyphen,lines(101/102)]
++  L26 pdfium  : 'THE recent success of neural networks has boosted'
++  L26 torcular: 'T'
++  L27 pdfium  : 'research on pattern recognition and data mining. Many'
++  L27 torcular: 'HE recent success of neural networks has boosted'
++  counts: pdfium=101 torcular=102
++=== 125944523.pdf [dehyphen,lines(76/73)]
++  L9 pdfium  : '1'
++  L9 torcular: '1Department of Computer Science and Systems Engineering, Faculty of Engineering, University of Miyazaki, 1-1 Gakuen-kibanadai nishi,'
++  L10 pdfium  : 'Department of Computer Science and Systems Engineering, Faculty of Engineering, University of Miyazaki, 1-1 Gakuen-kibanadai nishi,'
++  L10 torcular: 'Miyazaki, 889-2192 Japan'
++  counts: pdfium=76 torcular=73
++=== 17-01-cav.pdf [dehyphen]
++  L17 pdfium  : 'Matthieu Lemerre, Sébastien Bardin. Abstract Interpretation using a Language of Symbolic Approx\x02imation. 2017. ffcea-01673275ff'
++  L17 torcular: 'Matthieu Lemerre, Sébastien Bardin. Abstract Interpretation using a Language of Symbolic Approx\x02imation. 2017. \uffffcea-01673275\uffff'
++=== 2303.17568.pdf [dehyphen]
++  L11 pdfium  : ', Teng Su\x05'
++  L11 torcular: ', Teng Su⋄'
++  L15 pdfium  : ', Huawei\x05'
++  L15 torcular: ', Huawei⋄'
++=== 2309.05660.pdf [dehyphen]
++  L38 pdfium  : '2019; Shwartz et al., 2020; Nye et al., 2021; Wei et al., 2022; Marasovic et al. ´ , 2021; Lampinen et al.,'
++  L38 torcular: '2019; Shwartz et al., 2020; Nye et al., 2021; Wei et al., 2022; Marasovi´c et al., 2021; Lampinen et al.,'
++=== 2310.08559.pdf [dehyphen]
++  L43 pdfium  : 'that humans approach this challenge through an iterative process that involves proposing hypothe\x02ses, testing them against observations, and refining them accordingly (Heit, 2000; Franken et al., ¨'
++  L43 torcular: 'that humans approach this challenge through an iterative process that involves proposing hypothe\x02ses, testing them against observations, and refining them accordingly (Heit, 2000; Fr¨anken et al.,'
++  L47 pdfium  : 'With the increasing power of state-of-the-art LMs (OpenAI, 2023; Anthropic, 2023), there is grow\x02ing interest in exploring these models’ reasoning capabilities vis-a-vis human inductive reasoning. `'
++  L47 torcular: 'With the increasing power of state-of-the-art LMs (OpenAI, 2023; Anthropic, 2023), there is grow\x02ing interest in exploring these models’ reasoning capabilities vis-`a-vis human inductive reasoning.'
++=== 2311.06242v1-1.pdf [dehyphen,lines(82/83)]
++  L63 pdfium  : 'phrase segmentation visual grounding'
++  L63 torcular: 'phrase segmentation'
++  L64 pdfium  : '& object detection'
++  L64 torcular: 'visual grounding'
++  counts: pdfium=82 torcular=83
++=== 2311.06242v1.pdf [dehyphen,lines(82/83)]
++  L63 pdfium  : 'phrase segmentation visual grounding'
++  L63 torcular: 'phrase segmentation'
++  L64 pdfium  : '& object detection'
++  L64 torcular: 'visual grounding'
++  counts: pdfium=82 torcular=83
++=== 2311.09278.pdf [dehyphen,lines(77/76)]
++  L72 pdfium  : '2'
++  L72 torcular: '2For clarity, the world knowledge covered in this paper'
++  L73 pdfium  : 'For clarity, the world knowledge covered in this paper'
++  L73 torcular: 'refers to the symbolic form of knowledge, rather than the'
++  counts: pdfium=77 torcular=76
++=== 24_rustgen_an_augmentation_approa.pdf [dehyphen,lines(76/75)]
++  L2 pdfium  : 'Xingbo Wu * 1 Nathanael Cheriere ¨'
++  L2 torcular: 'Xingbo Wu * 1 Nathana¨el Cheriere * 1 Cheng Zhang 1 Dushyanth Narayanan 1'
++  L3 pdfium  : '* 1 Cheng Zhang 1 Dushyanth Narayanan 1'
++  L3 torcular: 'Abstract'
++  counts: pdfium=76 torcular=75
++=== 2502.19634v1.pdf [dehyphen,lines(55/38)]
++  L3 pdfium  : 'Jiazhen Pan'
++  L3 torcular: 'Jiazhen Pan1,2∗'
++  L4 pdfium  : '1'
++  L4 torcular: ', Che Liu3∗'
++  counts: pdfium=55 torcular=38
++=== Composable-Enterprise-PBC.pdf [dehyphen]
++  L46 pdfium  : 'GlobalLogic Practitioner Perspectives 1 | April 2023'
++  L46 torcular: '1 GlobalLogic Practitioner Perspectives | April 2023'
++=== D19-1321.pdf [dehyphen]
++  L2 pdfium  : 'Hong Kong, China, November 3–7, 2019. c 2019 Association for Computational Linguistics'
++  L2 torcular: 'Hong Kong, China, November 3–7, 2019. c⃝2019 Association for Computational Linguistics'
++=== Hype_Cycle_for_ERP__846811_ndx.pdf [other]
++  L20 pdfium  : '■ Amplify knowledge and insights and intuit decisions'
++  L20 torcular: 'Amplify knowledge and insights and intuit decisions ■'
++  L21 pdfium  : '■ Bridge separate systems and become overarching systems of intelligence'
++  L21 torcular: 'Bridge separate systems and become overarching systems of intelligence ■'
++=== OvertureIDEUserGuide.pdf [other]
++  L9 pdfium  : 'Finlandsgade 22, DK-8000 Arhus C, Denmark ˚'
++  L9 torcular: 'Finlandsgade 22, DK-8000 ˚Arhus C, Denmark'
++=== P19-1341.pdf [dehyphen]
++  L1 pdfium  : 'Florence, Italy, July 28 - August 2, 2019. c 2019 Association for Computational Linguistics'
++  L1 torcular: 'Florence, Italy, July 28 - August 2, 2019. c⃝2019 Association for Computational Linguistics'
++  L5 pdfium  : 'Mengjie Zhao and Hinrich Schutze ¨'
++  L5 torcular: 'Mengjie Zhao and Hinrich Sch¨utze'
++=== PIIS2589750026000798.pdf [dehyphen,lines(112/126)]
++  L31 pdfium  : 'accessible means of capturing physiological changes asso\x02ciated with ageing and overall health.1,2 Influenced by'
++  L31 torcular: 'accessible means of capturing physiological changes asso\x02ciated with ageing and overall health.'
++  L32 pdfium  : 'various physiological factors, disease processes, and life\x02style choices, the human face might provide valuable'
++  L32 torcular: '1,2'
++  counts: pdfium=112 torcular=126
++=== Prashanth-Rao-AI-Engineer-Kuzu-Inc.-Unpacking-Graph-RAG_-An-overview-of-history-terminologies-and-examplespdf.pdf [other]
++  L3 pdfium  : 'AI Engineer, Kùzu Inc.'
++  L3 torcular: 'AI Engineer, Kùzu Inc. \U000f039f'
++=== ai_latex_trans_arxiv_2503.01785v1_f393df67-c5c2-4f72-a4c2-1f8d6adfe7e0-trans.pdf [dehyphen,lines(117/146)]
++  L41 pdfium  : 'mAP mouse'
++  L41 torcular: 'mAP'
++  L42 pdfium  : 'fork hot dog'
++  L42 torcular: 'mouse'
++  counts: pdfium=117 torcular=146
++=== applsci-11-01532.pdf [dehyphen]
++  L7 pdfium  : '\x01\x02\x03\x01\x04\x05\x06\x07\x08'
++  L7 torcular: '\x01\x02\x03\x01\x04\x05\x06\x07\x08\x01'
++=== arxiv_2302.11382_907ff49d-b428-4dcd-b5c0-90ec81006ee5-trans.pdf [lines(99/107)]
++  L75 pdfium  : 'v: 2'
++  L75 torcular: 'v'
++  L76 pdfium  : '3'
++  L76 torcular: ':'
++  counts: pdfium=99 torcular=107
++=== arxiv_2311.09519v2_8f1cff16-5839-42e4-b2fa-c5e25c0e3f33-trans.pdf [lines(92/94)]
++  L1 pdfium  : 'BenBogin'
++  L1 torcular: 'BenBogin1*ShivanshuGupta2*Peter Clark1Ashish Sabharwal1'
++  L2 pdfium  : '1*ShivanshuGupta'
++  L2 torcular: '1艾伦人工智能研究所2加州大学欧文分校{benb,peterc, ashshs}@allenai.'
++  counts: pdfium=92 torcular=94
++=== arxiv_2311.16169v1_150b9a24-b03f-40c2-8b0b-9587c98f9349-trans.pdf [lines(69/74)]
++  L1 pdfium  : 'AVISHREEKHARE'
++  L1 torcular: 'AVISHREEKHARE*，美国宾夕法尼亚大学'
++  L2 pdfium  : '*，美国宾夕法尼亚大学'
++  L2 torcular: 'SAIKATDUTTA*，康奈'
++  counts: pdfium=69 torcular=74
++=== bjorner-vdm-ipsj-20oct06.pdf [other]
++  L18 pdfium  : 'October 29, 2006, 14:08, 32 Years of VDM: From Earliest Days via Adolescence to Maturity c Dines Bjørner 2006, Fredsvej 11, DK–2840 Holte, Denmark'
++  L18 torcular: 'October 29, 2006, 14:08, 32 Years of VDM: From Earliest Days via Adolescence to Maturity c⃝ Dines Bjørner 2006, Fredsvej 11, DK–2840 Holte, Denmark'
++=== chargueraud_hdr.pdf [other]
++  L10 pdfium  : 'Dominiqe Devriese Reviewer Professor KU Leuven'
++  L10 torcular: 'Domini\x1be Devriese Reviewer Professor KU Leuven'
++=== chen2019.pdf [dehyphen,lines(59/60)]
++  L6 pdfium  : 'Xiaojun Chen, Shengbin Jia, Yang Xiang∗'
++  L6 torcular: 'Xiaojun Chen, Shengbin Jia, Ya n g Xiang'
++  L7 pdfium  : 'College of Electronic and Information Engineering, Tongji University, Shanghai 201804, China'
++  L7 torcular: '∗'
++  counts: pdfium=59 torcular=60
++=== haubenschild2020.pdf [dehyphen,lines(80/81)]
++  L78 pdfium  : 'Research 10: Storage and Indexing SIGMOD ’20, June 14–19, 2020, Portland, OR, USA 877'
++  L78 torcular: 'Research 10: Storage and Indexing SIGMOD ’20, June 14–19, 2020, Portland, OR, USA'
++  L79 pdfium  : 'This work is licensed under a Creative Commons Attribution International 4.0 License.'
++  L79 torcular: '877'
++  counts: pdfium=80 torcular=81
++=== p975-bellomarini.pdf [dehyphen]
++  L5 pdfium  : 'Universita Roma Tre `'
++  L5 torcular: 'Universit`a Roma Tre'
++  L70 pdfium  : 'n-ary relations [28, 36]. As shown by Krotzsch [27], in order to ¨'
++  L70 torcular: 'n-ary relations [28, 36]. As shown by Kr¨otzsch [27], in order to'
++=== paper7.pdf [dehyphen,lines(50/49)]
++  L35 pdfium  : 'program can be defined in an operational way via the chase [11]: given a database 𝐷 and a set'
++  L35 torcular: 'program can be defined in an operational way via the chase [11]: given a database D and a set'
++  L47 pdfium  : 'ISSN 1613-0073'
++  L47 torcular: 'ISSN 1613-0073 CEUR Workshop Proceedings (CEUR-WS.org)'
++  counts: pdfium=50 torcular=49
++=== raise-method.pdf [dehyphen,lines(4/5)]
++  L0 pdfium  : '\x00\x01\x03\x02 \x04\x05\x06\x08\x07'
++  L0 torcular: '\x01\x03\x02 \x06\x08\x07'
++  L1 pdfium  : '\x02 \x0e\x02\x10\x0f\x12\x11\x14\x13\x16\x15\x02\x10\x17\x0e\x18 \x19\x02\x1a\x18\x1b\x01 \x11'
++  L1 torcular: '\x02 \x0e\x02\x10\x0f\x12\x11\x14\x13\x16\x15 \x02\x10\x17\x0e\x18 \x02\x1a\x18\x1b\x01'
++  counts: pdfium=4 torcular=5
++=== sharon2017.pdf [dehyphen]
++  L21 pdfium  : 'decision-making, project outcomes, and product performance. C⃝2017 Wiley Periodicals, Inc. Syst Eng 00:'
++  L21 torcular: 'decision-making, project outcomes, and product performance. C 2017 Wiley Periodicals, Inc. Syst Eng 00:'
++  L28 pdfium  : 'C⃝2017 Wiley Periodicals, Inc.'
++  L28 torcular: 'C 2017 Wiley Periodicals, Inc.'
++=== soffer2001.pdf [dehyphen,lines(71/69)]
++  L6 pdfium  : 'Technion – Israel Institute of Technology, Haifa, Israel; b'
++  L6 torcular: 'Technion – Israel Institute of Technology, Haifa, Israel; bMassachusetts Institute of Technology, Cambridge, Massachusetts, USA; cUniversity of British'
++  L7 pdfium  : 'Massachusetts Institute of Technology, Cambridge, Massachusetts, USA; c'
++  L7 torcular: 'Colombia, Vancouver, Canada'
++  counts: pdfium=71 torcular=69
+-- 
+2.53.0
+

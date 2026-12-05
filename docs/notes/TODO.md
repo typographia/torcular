@@ -1,0 +1,786 @@
+# TODO
+
+## Torcular — Rust PDF engine (2026-11-03)
+
+- [x] 从拉丁语定名 **Torcular**（press）
+- [x] `~/src.tex` 风格的 workspace：`refs/` + `local/` + 项目 git repo
+- [x] git repo 放在 `torcular/`，`src.pdfium/` 只做参考工作区
+- [x] vendor `lopdf`（MIT）为 `torcular-syntax` 的初始语法层
+- [x] 六个 crate + CLI skeleton；`cargo test`/`clippy` 通过
+- [x] `spec/coords.allium`、`layout.allium`、`writer.allium` 初稿
+- [x] M0：把 page tree、page count 接到 `torcular-syntax`（xref/对象/流恢复已补）
+- [x] M0：`torcular info` 输出真实页数和页面 box
+- [x] M1：content interpreter + simple/Type0 宽度 + ToUnicode + run/line/block 分组 + `LayoutPage` dump（预定义 CMap/垂直 CID/阅读顺序/bidi 待补）
+- [x] M1：pdfium dumper + `layout-diff`，跑 C1–C3
+- [x] M2：display list + paths/颜色 + glyph outlines（Type1/Type1C/Type3）+ images + 矩形 clip + alpha + axial/radial shading + CPU raster backend（Form XObject/任意路径 clip/soft mask/blend modes 已完成）
+- [x] M3：full/incremental writer + read/write/read round-trip + content-stream 编辑
+- [x] M4：翻译 overlay（ASCII + CJK 嵌入字体 subset + line-map + fit/cover + reflow）
+- [x] M4：content-stream in-place 替换（同一基线 show 操作跨 `Td/TD/T*/Tm/TL` 按行合并；`Tj/TJ/'/"`、TJ 间隙空格、垂直 `/W2`；`--font` 缺字形自动切到全局共享子集 Type0 回退字体并恢复源字体）
+- [x] M1：`torcular text` 行文本提取（plain / `--json` / `--map`），与 translate 行 key 对齐；`torcular search` 按行检索并输出页面/几何
+- [x] M4：`--map` 中空值视为未翻译并跳过，提取模板可逐步填写；`text --map --blocks` 生成 reflow 段落 key；`--verify` 回读输出并检查目标文本可提取
+- [x] M4：`translate --pages N[-M],...` 限制 overlay/reflow/in-place 范围；无嵌入字体时 reflow 使用真实 Helvetica 宽度
+- [x] M3/M4：`--incremental` 覆盖 overlay/reflow/in-place，只追加变更/新增对象，保留原始字节前缀（签名友好）
+- [x] M1/M4：in-place 递归编辑页面及嵌套 Form XObject 内容流；共享 Form 只编辑一次；回退字体写入 Form 自身 Resources
+- [x] M0：读取命令 `--password`；`info` 输出 V/R/key/permissions；空用户密码自动解密；写命令拒绝加密输入
+- [x] M1：`info` 输出 Info/XMP metadata 与 `/PageLabels`；`torcular outline` 读取书签树并解析页码（plain/JSON）
+- [x] M1：`torcular links` 提取 Link annotation 矩形与 URI/内部页/命名/远程目标（plain/JSON）
+- [x] M1：`torcular forms` 枚举 AcroForm 字段（名称/类型/值/选项/只读/必填/Rect，plain/JSON）
+- [x] M1：`torcular attachments` 枚举 EmbeddedFiles，支持 `--save DIR` 提取，plain/JSON
+- [x] 平台：确定 wasm 核心 + CPU tile/Canvas2D → WebGL2 → WebGPU 的渲染路线，不采用 Canvas2D fillText
+- [x] 可选特性：JS（qjs 沙箱）/ XFA（只读静态优先）/ T7 字节级 canonical raster 的定位与里程碑
+- [x] M5：新建 torcular-web 适配器 crate；wasm 构建、`page_count`、CPU→Canvas2D `render_page_to_canvas`
+- [x] M5：torcular-web `TorcularDocument` 常驻句柄 + 页面栅格缓存 + 分块渲染 + `page_version`/`invalidate` damage API；worker + OffscreenCanvas 示例（examples/worker.js）；blit 前置 premultiplied→straight 转换
+- [x] M5（2026-11-08）：demo 可选择/复制文本层——`TorcularDocument::page_text_runs` 返回 PDF 点坐标行几何（含 `Tr 3` 不可见 OCR 文本），`examples/text-layer.js` 透明 DOM 覆盖 + Copy 按钮；headless Chrome 对 Tesseract glyphless OCR PDF 验证选中文本
+- [x] M4（2026-11-14，分支 translate-m4）：整页克隆式翻译走通——S0.2 文本对象字节区间扫描器（`torcular-content/src/spans.rs`，容忍词法、内联图保护、14 tests）；S0.3 DisplayList `strip_text`（GlyphRun+GlyphSnap 递归过滤，3 tests）；S1.1 `clone_page_without_text` 页克隆手术（原页零修改、跨流 splice、嵌套 Form XObject 重写为共享安全新对象、q/Q 包裹流防状态泄漏、页树插入+Count 维护，8 tests）；S1.3 翻译语义 IR（`torcular-layout/src/doc_ir.rs`：SemPage/Paragraph/SegText{Text|Placeholder}/样式池/Association + 角色带判定 + `PerturbationProvider` 确定性扰动模拟，5 tests）；S1.4 `typeset_paragraph` 贪心断行+scale 搜索（CJK 字级/Latin 词级，1.0→0.05→0.6→0.1→floor，溢出裁剪上报）+ `translate_dual` 整页双语文本流（共享子集 Type0/Identity-H 输出字体，8 tests）；CLI `translate-dual`（--seed/--scale-floor/--line-skip/--report QA JSON）
+- [x] M4 冒烟验证：Elsevier 双栏论文（EN，10→20 页，32 段落，q/Q 状态泄漏修复后逐段渲染可见）+ 中文产品介绍（CJK，Noto 嵌入，4→8 页 22 段落，表格/流程图图形保留）——`torcular render`/`text` 双向验证；T3 40-fixture 门禁 37 pass/0 fail
+- [x] M4 缺口批次（2026-11-14，c38521b）：溢出 padding 页对接线（按页内联插入〔源续 | 译续〕，proportional 源拆分，report.padding_pairs）；括号数字引用占位符（Seg::Placeholder 构建/翻译穿透/display_text 内联渲染）；克隆页每段 /Link 注解 → /GoTo /XYZ 跳源页段顶；`verify_dual` 回读门禁 + CLI `--verify`（样例可抽取 + 5 词源前缀不泄露 + 页数含 padding 对）。真实语料修出三个正确性 bug：out_page 按 check 数推进（未译段落曾错位全部后续页号）；译文按输出字体 charmap 过滤（gid-0 在公式密集页吞整行）；region 夹紧页框 + 样本按抽取器可见字符清洗。Elsevier 221 检查 + CJK 124 检查双 PASS
+- [x] M4 切片（2026-11-14，ebbe8e5 + 续接切片）：Association 表嵌入 `/Names /EmbeddedFiles`（torcular-association-v1 JSON：每段 src/out 页号+区域+状态+类别+scale）；`read_association_file` 名树回读；`convert_dual_to_mono` 消费该表删原件（Kids 摘除/祖先 Count 修正/链接注解随目标删除/页对象移除）——产品决策 #3 的机读契约就位。跨栏续接合并（merge_column_groups）：栏 c 末组 + 栏 c+1 首组在「左末行无句末标点 + 右首行小写/CJK 起始」时合并（两端对齐栏尾满宽行由标点+起始信号判定）；Elsevier 221→220 段、双 PASS 维持
+- [x] M4 切片 2+3b（2026-11-14，2b5b20e + 088bdb3）：objects_with_inline 精细手术（扫描器记录内联对象内部 show-op 区间，splice 只删文本保留 BI..EI 图，2 tests）；溢出左补页**原排版重发**——`build_paragraphs_full` 返回每段 SourceLine（文本/原 x/基线/字体资源名/字号），左补页 Resources 拷贝原页 /Font 条目（共享引用）+ 输出字体（标签），按基础名反查资源键（LayoutPage 带基础名，资源键可能不同），`Font::encode_text` 重编码原字形原基线；右补页译文续行向下堆叠；标签纳入输出字体子集（此前豆腐块）。端到端夹具：强制溢出 → [原|克|补L|补R]，补L 以 Helvetica 原基线渲染源文续段（抽取验证），verify PASS；双语冒烟维持 PASS
+- [x] S2b 推理底座定案（2026-11-14，用户决策：我们即 Firefox 发行者）：**发行版 Firefox 的原生 ML 引擎为 web 路线主底座**。本机 FF158.0.1 构建（BuildID 20261020）实证：libonnxruntime.so 13.8MB + libmozinference.so 28.7MB 随浏览器发行（零新增体积）；MLEngineParent.sys.mjs 提供 `getEngine({pipelineOptions})` + `requestIsNativeOnnxRuntimeAvailable()`（原生 ORT 探测内建）+ MLModelHubService（模型按需分发）+ Transformers.js ≥3.5.1；内建组件 category 机制（aiwindow.manifest）证明零补丁内建扩展可行。路线矩阵：①发行版 Firefox → 扩展桥（A，零补丁）或发行者薄 API（B，白名单 origin）走原生 ORT——DETR 的 CPU↔GPU 同步问题消失（真线程原生执行）；②非发行版浏览器 → ORT-Web wasm SIMD+threads 基线（COOP/COEP 必须，否则单线程慢 3-4×），WebGPU 按设备实测后开（DETR 系有 CPU↔GPU 同步已知问题）；WebNN 修正（用户指出， mozilla/standards-positions#1215 已核实）：Mozilla 2025-11-12 表态支持、2026-01-12 关闭为 position: positive——但 FF158 构建（2026-10）中无任何 WebNN 实现（无 navigator.ml/MLGraphBuilder），实现尚未落地；一旦 Firefox 发货 WebNN，ORT-Web 的 WebNN EP 可把推理委托给 OS ML 栈（DirectML/CoreML/OpenVINO/NN），届时超越 wasm-threads 基线成为浏览器路线首选——列为跟踪项而非现状。**2026-11-15 重大修正：PP-DocLayoutV3 官方 _onnx 的框输出第 7 列就是 read_order 序号**（实测单调对齐页面阅读序：header 3-72 < title 98-105 < 正文 124-228 < footer 273-298）——此前"ONNX 被裁掉 order 头"系我们解码遗漏（一直按前 6 列解）。ort-head 管线已接入模型阅读序排序（regions 按 col6 升序）。 alex-dinh/PP-DocLayoutV3-ONNX 社区转换 README 佐证同一 7 列格式（col6=read_order, argsort 排序）。修正"V3 ONNX 无 order"的全部下游记录；③native CLI → ort load-dynamic（绑定层增量 ≈0 实测，libonnxruntime.so 19.6MB sidecar 按需获取，静态链接 +25-50MB 拒绝）。待验证：getEngine pipelineOptions 对自定义视觉 DETR ONNX 的支持面（Transformers.js object-detection 管线）
+- [x] GLM-OCR 部署（2026-11-14，ort-head/glm-ocr/）：ModelScope 全量权重（2.5GB bf16）+ transformers 5.20.2 CPU bf16；EN/CJK 双页端到端成功——输出为结构化 markdown（表格重组、LaTeX 上标保留），4.6 tok/s CPU、单页 1.5-2 分钟。踩坑五件套记录于 ort-head/glm-ocr/README.md（tokenizer.json 必须下载/二段式 chat template/PIL 对象/torchvision 必装/输入 token=像素预算）。与 PP 系 ONNX 管线（../models, 全页 ~5s 字符框输出）形成双路线：几何保留 vs 结构化重排
+- [x] 公式占位符引擎侧（2026-11-16，6acdba3）：数学字体正则（CMMI/CMSY/MathType/MathJax/STIX/AMS 系）+ 算子密度 ≥50% 且含结构算子 → Seg::Placeholder(Formula, Keep)，翻译 provider 不再见公式内容；引文雕刻保留在普通行内；Elsevier 门禁 547→544 检查（3 个纯公式段正确跳过）双 PASS；PhRender::Formula(String) 留给 TeX 引擎重排 + CDM 门控（后续）
+- [x] S2b native 基准 harness（2026-11-16，17bdb8c）：CLI `layout-head`（feature `layout-head`，ort 2.0.0-rc.15 load-dynamic + ndarray）——PP-DocLayoutV3 800×800 全管线在纯 Rust 内闭环（渲染→BGR→双线性→PaddleDetection im_shape/scale_factor 约定→7 列行→阅读序排序→页空间 pt JSON）；与 ort-head Python 参考对拍 15/15 区域、box ≤0.5pt、score ≤0.001；首次运行 1.9s（含渲染）。剩余：DocLayNet mAP ≥0.72 量化门禁（需 DocLayNet 标注评估脚本）；ORT-Web wasm 通道；发行版原生 ORT 通道
+- [x] DocLayNet 量化门禁 v1（2026-11-16，tools/doclaynet-coverage.py）：DocLayNet_extra 实为**文本单元格标注**（bbox+text+font，COCO 1025 栅格空间）而非 COCO 布局多边形——门禁按数据实况定义为文本域覆盖：cell recall（中心在文本类框内或 ≥0.5 面积）+ 文本域 precision。首跑 198 页（357 对样本自截断档案流式提取）：**recall 0.7788 / precision 0.5216 / 0 失败**（多栏年报 0.99-1.00；IBM-i 疏编号列表 0.08 为 recall 地板）。注：原"mAP ≥0.72"目标在无类标注数据上不可计算，本覆盖门禁为等价量化物
+- [ ] M4 剩余切片（翻译/布局流水线，不属于 reader 渲染）：TeX 引擎接 PhRender::Formula + CDM 门控；ORT-Web wasm 通道 + 发行版原生 ORT 通道；Association out_region 回填真实译文框；ort-head DBNet 后处理质量调优；覆盖门禁 v2。
+- [ ] TODO（host/UI，非引擎渲染）：WebGL2 tile compositor（pan/zoom 复用缓存页面纹理）；Canvas2D tile 渲染已完成并通过 raster gate。
+- [x] P1（2026-11-07）：TrueType hinting 已实现——skrifa 0.45 内置 TT 字节码解释器接入 glyf 面（CFF 保持不提示，对齐 pdfium cfx_face.cpp 政策；FT_RENDER_MODE_NORMAL 目标）。实测 C2 净负（skrifa 解释器与 pdfium FreeType 构建发散：2 个内嵌 TT fixture 翻失败），故 `TORCULAR_HINTING=1` 选通、默认关闭；发散已登记 known-differences
+- [x] P1（2026-11-08）：数学/TeX 字形名——ToUnicode 桥接（code → char → `uniXXXX`/`uXXXXX` charset 名）+ Differences AGL 名直查 charset；Lancet 数学页符号渲染正确（实测 CM_Maths_Symbols charset 为 uni2264/uni2265 命名，内容码走 CFF 内建编码亦通）。残余为 AA 光栅差异（非字形名问题）
+- [x] P1：CJK 替换别名（STKaiti/SimSun/KaiTi/FangSong/SimHei → Noto CJK/Source Han/WenQuanYi 兜底）；ch_1 在系统字体下渲染真实中文（over-8 72.69%→11.12%）。策略（2026-11-07）：默认打包**不含** CJK 字面，wasm 接受轻微替换差异，本地/原生构建可嵌入或用系统字体（spec/reference-parity.allium）
+- [x] P2（第一片 2026-11-07）：Tagged PDF 结构树读取——`crates/torcular-content/src/structure.rs`（元素/RoleMap/ParentTree/Alt/ActualText）+ `torcular structure [--json] [--page N]`；4 个 tagged fixtures 全部正确解析
+- [x] P2（第二片 2026-11-07）：MCID → glyph 关联——解释器跟踪 `/P <</MCID ..>> BDC..EMC` 栈，layout Glyph 携带 mcid（layout dump JSON 暴露），与结构树连接（spec/reference-parity.allium）
+- [x] P2（第三片 2026-11-07）：结构边界切分 run + Line 携带 mcids（layout/text JSON 暴露，结构树连接就绪）
+- [x] P2（第四片 2026-11-07）：块分组决策接入结构——不相交的 MCID 集合是块边界（结构规则 StructureTreeFeedsBlockSemantics 完整实现）；tagged fixture 验证块与视觉象限一致
+- [x] P2（2026-11-07）：FreeText 批注外观生成——`crates/torcular-write/src/annotation.rs`（/AP /N 表单 XObject：背景/边框/换行文本；全量+增量写）；pdfium 渲染生成外观一致（区域差异 1.66/255）
+- [x] P2（2026-11-07）：AcroForm 文本字段填充（/V + 合并 /DA 驱动的 /AP /N 外观生成，/DR 字体资源随行）+ 扁平化（外观合成进页面内容流、移除 widget、字体资源入页面 /Resources）；E2E 双引擎一致（page mae 0.0012）
+- [x] P2（2026-11-08）：Choice（/Ch，/Opt 校验 + 外观再生）与 Button（/Btn，/V+/AS 状态切换）字段填充
+- [x] fix（2026-11-08）：**ToUnicode 存在时 `/Differences` 字形名解析被跳过**——TeX/PDFium 产出的论文中 `fi`/`fl` 连字渲染为 .notdef（arXiv "Unified" 标题 bug）；名称映射现在无条件解析，文本映射仍由 ToUnicode 主导
+- [x] XFDF 导入/导出（2026-11-26）：`torcular forms --xfdf-out` 导出全部字段（文本/选择/按钮当前状态），`--xfdf-in FILE --out PDF` 复用 `write_with_filled_form` 填值并重生成 appearance；单测 + `formfield.pdf` 往返测试。
+- [ ] TODO（P2，编辑/UI）：更多批注类型（stamp/ink/caret…）与 a11y 报告（见 feature-gap-analysis）；reader 的读取/AP 绘制已完成，创建与报告属于编辑/宿主层。
+- [x] R6 第一片（2026-11-08）：`torcular-js` — `JsProvider` 抽象（host callback / qjs）；`torcular-content` 解析字段 `/AA`（C/F/K/V）；AcroForm 事件环境（event/this/getField/AFSimple_Calculate）；`js-qjs` 同时支持 native 与 wasm32-unknown-unknown（内存/栈/时限沙箱）；`torcular js [--field N --run ACTION]`
+- [x] R6 wasm（2026-11-08）：`torcular-web::TorcularDocument::set_js_provider(callback)` 外部执行通道；headless Chrome 用 `merged_field_actions.pdf` 验证回调命中、返回值回传、无 provider 明确报错
+- [x] R7 第一片（2026-11-08）：`torcular-xfa` — `/XFA` 数组/间接数组/单 XDP 流；XDP 顶层包拆分；`datasets`/XFDF 静态值；`dynamicRender` 分类；`torcular xfa [--json] [--packet NAME]`
+- [ ] TODO（R6+）：完整 Acrobat 对象模型（app/doc、页面/文档动作、rich text）、validate 值回写、Boa 纯 Rust 兜底
+- [x] TODO（R7+，2026-12-03）：XFA 静态布局/渲染已完成（多 pageArea、重复实例、表格、条码、图像、字体继承、M3a 控件；13 页 strict exit 0、35 页 0.00524692）；动态 XFA 脚本接入 R6 sandbox 仍为独立项。
+- [x] 规格重提取（2026-11-08）：按 pdfium/pdf.js 六个子系统补出 100 条 allium 规则（`spec/fonts|content|raster|forms|document|parser-security.allium`），每条带参考 file:line、状态标记与 gap id；报告 `docs/notes/spec-extraction.md`；`tools/spec-status.py --strict`
+- [x] 规格重提取修复（2026-11-08）：ToUnicode 缺项回退、widget `/V`→`/AS` 回退、字段/控件去重、structure `/K` MCID、0 基目标页、书签 `/Next` 环（6 条隐蔽路径，均有回归测试）
+- [x] P1（content，2026-11-08）：`Q`/Form 恢复文本位置、颜色空间与 pattern 选择（C1/C2，T3 C1/C2 无回归）
+- [x] P1（content，2026-11-08）：inline image 键展开 + filter 解码 + BI 绘制（C6）
+- [x] P1（content，2026-11-08）：tile `/BBox` clip、负步长、缺 BBox 不画（C4）
+- [x] P1（content，2026-11-08）：Form 循环按对象/内容身份立即截断（C7）
+- [x] P1（content，2026-11-08）：ET 时按最终 Tr 提交 text clip（C9）；Type3 强制 fill（C11）；ExtGState 线宽/线型/字体（C12）；隐藏 OCG 只抑制绘制（C15）
+- [x] P1（fonts，2026-11-08）：Differences 未知名称逐项容错（F5）；简单 TrueType 按编码名→Unicode→cmap（F6 主路径）
+- [x] P1（fonts，2026-11-08）：Symbol/ZapfDingbats 内建编码与字宽（F3）
+- [x] P1（fonts，2026-11-08）：嵌入 CMap 流（codespace 混合码长 + cidchar/cidrange + usecmap）（F1）
+- [x] P1（fonts，2026-11-08）：竖排 origin：DW2[0]/[1] 默认 880/-1000，无 `/W2` 时半字宽居中，轮廓同步平移（F8）
+- [x] P1（fonts，2026-11-09）：Type3 宽度回退到 CharProc d0/d1；Differences 缺名走 base encoding；FontBBox 经 FontMatrix 变换（F9）
+- [x] P1（fonts，2026-11-09）：Type1 `seac` 与 CFF 四参数 `endchar` 组合 base+accent，不可解析组件才不画（F10）
+- [x] P1（fonts，2026-11-09）：symbolic TrueType 走 (3,0) 前缀 cmap / MacRoman (1,0)，无 cmap 时 code-FirstChar+3（F7）
+- [x] P1（fonts，2026-11-09）：预定义 CMap 缺码回退到 CID 0（.notdef、/DW），不再回退为原始 code（F13）
+- [x] P1（fonts，2026-11-09）：无 /Widths 时用内嵌 face advance；空 /Widths 用 MissingWidth；非嵌入缺字形用 space advance（F11）
+- [x] P1（fonts，2026-11-09）：中文 TrueType 无 FontFile2 时按 GBK-EUC-H/Adobe-GB1 处理（F16）
+- [x] P1（fonts，2026-11-09）：标准字体 CID 的 base glyph-order 表在部分 ToUnicode 下仍保留（F17）
+- [x] P1（fonts，2026-11-09）：替代字体轮廓按 /Widths 缩放或平移以匹配声明宽度（F18）
+- [x] P1（fonts，2026-11-09）：预定义 CMap 全量接入 pdf.js 的 168 张表（F2）
+- [x] P1（fonts，2026-11-09）：sfnt 包裹的 CID-keyed CFF 按 charset 位置映射 GID（F12）
+- [x] P1（fonts，2026-11-09）：简单 TrueType 的 (3,0) 前缀掩码与 post 名称回退（F6）
+- [x] P1（fonts，2026-11-09）：bfrange 多单元目标按 UTF-16 大端进位，不再只回绕末位（F15）
+- [x] P1（document，2026-11-09）：/Kids 内联 page/page-tree 字典在加载时物化为间接对象（D4）
+- [x] P1（document，2026-11-09）：OCMD `/VE` 的 And/Or/Not 表达式求值（D6）
+- [x] P2（document，2026-11-09）：页码字母标签按 26 块重复（27→aa），未知样式空数字（D7）
+- [x] P2（document，2026-11-09）：大纲保留非 GoTo 动作和 /Count /F /C（D8）
+- [x] P2（document，2026-11-09）：附件名/流按 UF→F→DOS→Mac→Unix 回退并去掉路径（D11）
+- [x] P2（document，2026-11-09）：XMP 支持直接/间接流并校验 /Type /Metadata + /Subtype /XML（D12）
+- [x] P2（document，2026-11-09）：/Resources 按最近字典整体替换，不再跨祖先按名合并（D13）
+- [x] P1（write，2026-11-09）：继承的 /Ff ReadOnly 阻止填值，批量写入跳过只读字段（M18）
+- [x] P1（parser，2026-11-09）：增量更新 trailer 从旧 revision 继承缺失的 /Root /Info /Encrypt /ID（P8）
+- [x] P2（parser，2026-11-09）：短/错填充 AES 数据 fail-soft，不丢弃对象（P15）
+- [x] P1（parser，2026-11-09）：新 revision 的 free entry 遮蔽旧 live entry；同对象更高 generation 胜出（P2）
+- [x] P2（parser，2026-11-09）：recovery 读取 /Type /XRef 流字典作为 trailer（P7）
+- [x] P2（parser，2026-11-09）：IncrementalDocument::delete_object 写 generation+1 的 free entry（P10）
+- [x] P1（parser，2026-11-09）：签名字典 /Contents 在读/写两个方向都保持原密文（P3）
+- [x] P1（render，2026-11-08）：stroke cap/join/miter/dash（R3）
+- [x] P1（render，2026-11-08）：`/Decode` 与 Indexed/raw color key、SMask 优先（R4）
+- [x] P1（render，2026-11-08）：镜像/旋转 image matrix（R2）
+- [x] P1（render）：stencil `/ImageMask` solid + pattern tint 均已实现
+- [x] P1（render，2026-11-08）：解码失败不画灰占位（R5）；`Tr` 越界保持前一模式（C10）
+- [x] P1（forms，2026-11-08）：0 字号自动适配（M3）
+- [x] P1（forms，2026-11-08）：按钮 export value / `/AS` 单选组（M5）
+- [x] P1（forms，2026-11-08）：flatten 只合并可绘制 widget、隐藏 widget 保留、/Fields 递归清理（M6）
+- [x] P1（forms，2026-11-08）：comb/multiline/password 外观（M4）
+- [x] P1（forms，2026-12-03）：`/DA`→widget/field/AcroForm 与 `/DR`→page resources 已实现；不可解析/缺失 `/AP` 时 reader 按 `/NeedAppearances` 重新生成外观（`interp.rs` 的 `generated_annotation_appearance`，含 `/MK` 背景、`/BS` 边框、字段对齐），writer 在填表时同步清除该标志。
+- [x] P1（document，2026-11-08）：Crop∩Media、零面积 box 拒绝、page-local UserUnit + viewport 单次缩放（D5）
+- [x] P1（document）：页树 typeless leaf/无 Kids Pages/自引用/内联页字典全部修复（D4，2026-11-09）
+- [x] P1（document，2026-11-08）：`/Names /Dests` 优先、直接数组、outline 命名目标（D2）
+- [x] P1（document，2026-12-03）：OCG 对象身份/Configs/OCMD、`/VE` 的 And/Or/Not 求值（D6）与隐藏 span 只抑制绘制、保留图形状态（C15）均已实现并有测试 `hidden_ocg_keeps_graphics_state_changes`、`ocg_usage_view_state_overrides_the_configuration`。
+- [x] P1（parser，2026-11-08）：`PdfFile::document` 对 eager ObjStm/xref 流应用 64 MiB 默认上限（P1）
+- [x] P1（writer，2026-11-08）：加密输入拒绝写（P5）
+- [ ] P1（encryption）：V1 R3 空-密码认证待验证（bug_1124998 /V 1 /R 3 /Length 40，pdfium-dump 也无法打开需密码；可能是密码未知而非实现 bug；R3 50×MD5 迭代代码与 ISO 32000 §7.6.3.3 一致）
+- [x] BrotliDecode 已支持且超过 pdfium（2026-11-09）：`brotli-decompressor` crate
+  处理 `/BrotliDecode`（含 `/ASCII85Decode /BrotliDecode` 双层）；pdf.js 同样支持
+  （`brotli_stream.js`）；pdfium 不支持。"pdfium text page empty" skip (5) 不是
+  Brotli 问题，而是 minimal-text 页面（shading-only 3–10 字节），pdfium 计为 0 字符。
+  allium `AllStandardFiltersAreDecoded` 登记。
+- [ ] P1（parser）：bug_782596 NUL-in-reference + bug_828049 malformed nested dict — 2 个 93–330 字节 crash-test fixture（pdfium 容忍，我们拒绝），影响极小
+- [x] P1（parser/writer，2026-12-03 复核）：xref free/generation（P2）、签名 `/Contents` 保持密文（P3）、增量 header 基址（P4）、恢复跳过流内 trailer（P6）、xref stream trailer 恢复（P7）均已由后续切片关闭；保留 bug_782596/828049 两条 crash 容忍项见下。
+- [x] P1（layout）：合成空格窗口 [0.102, 0.6]·fontSize（D16，2026-11-09）
+- [x] P2（2026-12-03）：`tools/spec-status.py --strict` 为 implemented 121 / partial 0 / missing 0 / violated 0；无剩余 partial 规则。
+- [ ] TODO：T7 hash manifest
+- [x] M4：标准 Helvetica overlay 按 WinAnsi/CP1252 单字节编码，非覆盖字符明确报错
+- [x] 参考集：pdfcraft 更新到 `0839c1e`（行为参考，几何/文本仍以 pdfium/pdf.js 为准）
+- [x] M2：blend mode 按图形状态逐操作合成；`xfermodes*.pdf` 与 pdfium 一致
+
+
+## 任务列表
+
+### 项目分析
+- [x] 设计 notes/ 文件命名规则 → `CLAUDE.md`
+- [x] 分析 kreuzberg 项目结构与全部数据解析功能
+- [x] 分析 opendataloader-pdf 项目结构与功能
+- [x] 撰写 kreuzberg-overview.md
+- [x] 撰写 kreuzberg-data-parsers.md
+- [x] 撰写 kreuzberg-pdf-capabilities.md
+- [x] 撰写 odl-overview.md
+- [x] 撰写 odl-pdf-capabilities.md
+- [x] 撰写 cross-pdf-comparison.md
+
+### veraPDF 系列
+- [x] 分析 veraPDF-library/parser/model 三个项目
+- [x] 撰写 verapdf-ecosystem.md
+- [x] 撰写 verapdf-parser.md
+- [x] 撰写 verapdf-model.md
+- [x] 撰写 verapdf-library.md
+
+### 版面分析算法
+- [x] 深度分析 ODL XY-Cut++ 算法 → `odl-xy-cut-plus-plus.md`
+- [x] 深度分析 ODL TriageProcessor → `odl-triage-processor.md`
+- [x] 深度分析 ODL 标题/列表/段落检测 → `odl-heading-list-paragraph.md`
+- [x] 深度分析 ODL 表格检测（边框+聚类+归一化）→ `odl-table-detection.md`
+- [x] 深度分析 ODL 内容过滤/页眉页脚/删除线 → `odl-content-filtering.md`
+- [x] 深度分析 Kreuzberg RT-DETR → `kreuzberg-rtdetr-layout.md`
+- [x] 深度分析 Kreuzberg TATR → `kreuzberg-tatr-table.md`
+- [x] 深度分析 Kreuzberg SLANeXT/YOLO/模型管理 → `kreuzberg-slanext-table.md`
+- [x] 深度分析 Kreuzberg 版面组装/层级重建 → `kreuzberg-layout-assembly.md`
+- [x] 版面算法全面对比 → `cross-layout-algorithms.md`
+
+### 补充分析（关键遗漏）
+- [x] Kreuzberg OCR 三后端详解 → `kreuzberg-ocr-backends.md`
+- [x] ODL MCP 服务器 → `odl-mcp-server.md`
+- [x] veraPDF WCAG 验证规则 → `verapdf-wcag-rules.md`
+- [x] ODL 输出格式与 CaptionProcessor → `odl-output-formats.md`
+- [x] Kreuzberg 文本分块策略 → `kreuzberg-text-chunking.md`
+- [x] Kreuzberg Tree-Sitter 代码智能集成 → `kreuzberg-tree-sitter.md`
+- [x] Kreuzberg Tree-Sitter Rust 解析实例 → `kreuzberg-tree-sitter-rust.md`
+
+### Tree-Sitter 语言分析 (30 文件)
+- [x] 30 种主要编程语言的 CST/SCM 查询深度分析 → `notes/tsl/`
+
+### 版面识别与迁移评估
+- [x] ODL 版面识别算法深度分析 → `odl-layout-detection.md`
+- [x] ODL → PDFium 迁移风险评估 → `odl-migration-to-pdfium.md`
+- [x] ODL Java 处理流水线 → `odl-java-pipeline.md` + `odl-java-pipeline-page.md` + `odl-java-pipeline-cross.md`
+- [x] 逐处理器迁移可行性与工作量评估 → `odl-pdfium-migration.md`
+- [x] PDFium COS 级访问能力修正分析 → `odl-pdfium-cos-analysis.md`
+- [x] veraPDF WCAG 4 大核心算法深度分析 → `verapdf-wcag-algorithms.md` + 4 个子页面
+
+### 新项目分析
+- [x] MinerU 生态分析 (MinerU + PDF-Extract-Kit + DocLayout-YOLO) → `mineru-overview.md`
+- [x] Docling 生态分析 (docling + core + parse + ibm-models) → `docling-overview.md`
+- [x] PP-DocLayoutV2 推理管线详解 → `mineru-pp-doclayoutv2.md`
+- [x] QPDF vs PDFium 版面分析对比 → `cross-qpdf-vs-pdfium.md`
+- [x] 类型驱动的管线切换机制对比 (ODL/MinerU/Docling) → `cross-type-based-switching.md`
+- [x] PDFium 接口充分性评估：1246+ API 全面覆盖版面分析 → `cross-pdfium-api-adequacy.md`
+- [x] 版面分析测试数据集与评估方法 (ODL 测试 + 公开数据集) → `cross-layout-testing-datasets.md`
+
+## 产出文件清单
+
+### 项目分析 (7 文件)
+| 文件 | 内容 |
+|------|------|
+| `CLAUDE.md` | 文件命名与组织规则 |
+| `kreuzberg-overview.md` | Kreuzberg 项目总览 |
+| `kreuzberg-data-parsers.md` | 全部 91+ 格式解析功能 |
+| `kreuzberg-pdf-capabilities.md` | PDF 提取/OCR/版面分析 |
+| `odl-overview.md` | OpenDataLoader PDF 总览 |
+| `odl-pdf-capabilities.md` | PDF 功能详解 |
+| `cross-pdf-comparison.md` | PDF 能力对比 |
+
+### veraPDF WCAG 核心算法 (6 文件)
+- [x] veraPDF WCAG 核心算法总览 → `verapdf-wcag-algorithms.md`
+- [x] TableBorder 表格边框检测 → `verapdf-wcag-table.md`
+- [x] ListLabels 8种编号检测 → `verapdf-wcag-list.md`
+- [x] ChunksMerge 9轮段落合并 → `verapdf-wcag-merge.md`
+- [x] headingProbability 10系数模型 → `verapdf-wcag-heading.md`
+| 文件 | 内容 |
+|------|------|
+| `verapdf-ecosystem.md` | 三组件生态总览 |
+| `verapdf-parser.md` | 解析器详解 |
+| `verapdf-model.md` | 6 层对象模型 |
+| `verapdf-library.md` | 验证引擎详解 |
+
+### 版面分析算法 (10 文件)
+| 文件 | 内容 |
+|------|------|
+| `odl-xy-cut-plus-plus.md` | XY-Cut++ 阅读顺序算法 |
+| `odl-triage-processor.md` | 页面分诊算法 |
+| `odl-java-pipeline.md` | JAVA 路径完整处理流水线（主编排） |
+| `odl-java-pipeline-page.md` | 页内处理器详解（Phase B） |
+| `odl-java-pipeline-cross.md` | 跨页处理器详解（Phase D） |
+| `odl-heading-list-paragraph.md` | 标题/列表/段落检测 |
+| `odl-table-detection.md` | 多策略表格检测 |
+| `odl-content-filtering.md` | 内容过滤/页眉页脚/删除线 |
+| `kreuzberg-rtdetr-layout.md` | RT-DETR v2 版面检测 |
+| `kreuzberg-tatr-table.md` | TATR 表格结构识别 |
+| `kreuzberg-slanext-table.md` | SLANeXT/YOLO/模型管理 |
+| `kreuzberg-layout-assembly.md` | 版面组装与层级重建 |
+| `cross-layout-algorithms.md` | 两项目算法全面对比 |
+
+### 补充分析 (6 文件)
+| 文件 | 内容 |
+|------|------|
+| `kreuzberg-ocr-backends.md` | Tesseract/PaddleOCR/EasyOCR 三后端对比 |
+| `odl-mcp-server.md` | MCP 服务器：LLM 工具调用集成 |
+| `verapdf-wcag-rules.md` | WCAG 1100+ 条验证规则引擎 |
+| `odl-output-formats.md` | JSON/Markdown 输出 + CaptionProcessor |
+| `kreuzberg-text-chunking.md` | Fixed/Semantic/Token 三种分块策略 |
+| `kreuzberg-tree-sitter.md` | Tree-Sitter 248 语言代码结构提取管线 |
+| `kreuzberg-tree-sitter-rust.md` | Rust 语言 AST 解析实例 (CST/查询/嵌套结构) |
+
+### Tree-Sitter 语言分析 (30 文件)
+所有文件位于 `notes/tsl/` 子目录，每种语言一个文件：
+
+| 文件 | 语言 |
+|------|------|
+| `tsl-c.md` | C |
+| `tsl-cpp.md` | C++ |
+| `tsl-csharp.md` | C# |
+| `tsl-dart.md` | Dart |
+| `tsl-elixir.md` | Elixir |
+| `tsl-erlang.md` | Erlang |
+| `tsl-go.md` | Go |
+| `tsl-graphql.md` | GraphQL |
+| `tsl-groovy.md` | Groovy |
+| `tsl-haskell.md` | Haskell |
+| `tsl-html.md` | HTML |
+| `tsl-java.md` | Java |
+| `tsl-javascript.md` | JavaScript |
+| `tsl-julia.md` | Julia |
+| `tsl-kotlin.md` | Kotlin |
+| `tsl-lua.md` | Lua |
+| `tsl-ocaml.md` | OCaml |
+| `tsl-perl.md` | Perl |
+| `tsl-php.md` | PHP |
+| `tsl-powershell.md` | PowerShell |
+| `tsl-python.md` | Python |
+| `tsl-r.md` | R |
+| `tsl-ruby.md` | Ruby |
+| `tsl-rust.md` | Rust |
+| `tsl-scala.md` | Scala |
+| `tsl-solidity.md` | Solidity |
+| `tsl-sql.md` | SQL |
+| `tsl-swift.md` | Swift |
+| `tsl-typescript.md` | TypeScript |
+| `tsl-zig.md` | Zig |
+
+## 2026-11-09 并行规格收敛
+
+- [x] 六份提取规格 100/100 条规则 `implemented`，0 partial / 0 missing / 0 violated（`tools/spec-status.py --strict`）。
+- [x] 本轮并行关闭：C3/C5/C13/C14/C16/C17；R1/R6/R7/R8/R9/R10/R11/R12/R13/R14/R15；M1/M7/M9/M10/M11/M12/M13/M14/M15/M16/M17；D9/D10/D14/D15；P4/P6/P9/P11/P12/P13/P14/P16；F14。
+- [~] 产品级后续（非渲染）：更多批注类型（stamp/ink/caret…）与 a11y 报告属于编辑/宿主；完整 Acrobat JS 对象模型与动态 XFA 脚本属于 scripting；XFA 静态布局/渲染已完成（2026-12-03）。
+
+## 2026-11-09 T3/T2 skip audit
+
+- [x] T3 C2 (836): **737 pass / 14 fail / 85 skip → 821 pass / 10 fail / 5 skip** (1.20%).  The five skips are files pdfium also refuses (`Encrypt_is_damage`, two public-key handlers, `CF_Strf_stmf_DefaultCryptFilter`, `EncryptMetadata_T`).
+- [x] T2 C2 (836): **418 pass / 0 fail / 418 skip → 494 pass / 0 fail / 342 skip** (0.00%).
+- [x] T1 (400) unchanged: 155 pdfium pass, 6 pdf.js, 1 known, 0 fail, 238 skip.
+- [x] Parser recovery closed: truncated PNG-predictor rows, short `/Index` bodies, comments/strings/concatenated objects in the rebuild scan, unterminated streams bounded at `/endobj`, commented `trailer` dictionaries, missing `]` in arrays, and Identity crypt filters that read without a password but still refuse writes.
+- [x] P1 (parser, 2026-11-25): a stream with **no `/Length`** is recovered from the single EOL-framed `endstream`+`endobj` fence instead of returning an empty stream (bounded recovery; ISO 32000-1 7.3.8.2 makes `/Length` required). Closed the `FRC_4.5.3_DeviceGray_g.pdf` 0-glyph case; item corpus matched +25 (C2), raster gate and T2 unchanged. Test `stream_without_length_recovers_from_endstream_fence`; lopdf fork `0e69145`.
+- [x] Content diagnostics: `Tf`/`i`/`ri` are standard operators; a painted lone moveto is a no-op and `m h S` with round caps paints the pdfium dot.
+- [x] Specs: 106/106 implemented (0 partial / missing / violated), five new rules with evidence and regression tests.
+- [x] Shading closes: unusable `/PatternType 2` paints nothing instead of the previous solid colour (four `bug_481_*` fixtures went from black pages to pdfium's blank page), `sh` no longer paints `/Background` (`2_shading_type4_h`), and a one-operand `Tf` no longer reinterprets its operand as a size.
+- [x] Fork tiny-skia to coreseekdev/tiny-skia (2026-11-09): workspace patched.
+  gradient_many_stops root cause is pattern transform composition, not sampling.
+- [x] AA gamma correction tested and rejected (2026-11-09): edge pixels are 59% lighter + 41% darker (no systematic bias) — inherent to analytic vs FreeType rasterisation, not fixable with a global correction.
+- [x] shading gradient rendering µpt→pt fix (2026-11-09): cpu.rs Axial/Radial gradient
+  coords divide by 1M (matching rect_path), fixing stroke_pattern + shading_pattern tests
+- [x] gradient_many_stops rendering（2026-12-03 关闭）：最终定性为 **golden 与本地 pdfium 的参考分歧**，不是渲染缺口。`tools/known-differences.toml` 记录：per-pixel shading 路径与本地 pdfium-dump 的 MAE 为 0.0000；语料 golden 由另一套 Skia 光栅器生成，和 pdfium 自身也不一致。保留 golden-only，不再追踪。
+- [x] AA deep-dive complete (2026-11-09): tiny_skia uses SUPERSAMPLE_SHIFT=2
+  (4x4=16 coverage levels/pixel), pdfium FreeType uses PIXEL_BITS=8 (256 levels).
+  Increasing to shift=3 fails (i16 overflow: 8191<<3=65528>32767) and does NOT
+  improve T3 scores (18.6% vs 18.4% for example_017) — the AA difference is
+  algorithmic (analytic path AA vs FreeType scanline cell accumulation), not
+  resolution-based.  A proper fix requires porting FreeType's cell-based
+  rasteriser or using skia-safe (C++ Skia which delegates text to FreeType).
+- [x] gradient_many_stops per-pixel debugger（2026-12-03 关闭）：调查结论同上，已由 `known-differences.toml` 的 reference-rasterisation 条目取代；本地 pdfium oracle 已经逐像素一致。
+- [x] AA root cause CONFIRMED via skia-safe A/B test (2026-11-10):
+  Rect at fractional position (10.3, 10.7)→(60.9, 70.1):
+  left edge: skia=76 (analytic, exact 0.7 coverage), tiny=63 (4x4=3/4=0.75)
+  top edge: skia=178 (exact 0.3), tiny=192 (4x4=1/4=0.25)
+  bottom edge: skia=229 (exact 0.1), tiny=255 (4x4=0/4=0, MISS!)
+  tiny_skia 4x4 supersampling quantises coverage to 16 discrete levels
+  (4 per axis), causing ±32 grey level errors on AA edges.  Skia C++
+  uses SkScan_AAAPath (analytic trapezoid intersection, "ground-truth
+  coverages analytically").  Fix: port analytic AA to tiny-skia fork.
+- [x] AA root cause CONFIRMED via skia-safe A/B test (2026-11-10):
+  Rect at fractional position (10.3, 10.7) to (60.9, 70.1):
+  left edge: skia=76 (analytic, exact 0.7 coverage), tiny=63 (4x4=3/4=0.75)
+  top edge: skia=178 (exact 0.3), tiny=192 (4x4=1/4=0.25)
+  bottom edge: skia=229 (exact 0.1), tiny=255 (4x4=0/4=0, MISS!)
+  tiny_skia 4x4 supersampling quantises coverage to 16 discrete levels
+  (4 per axis), causing plus/minus 32 grey level errors on AA edges.  Skia C++
+  uses SkScan_AAAPath (analytic trapezoid intersection, "ground-truth
+  coverages analytically").  Fix: port analytic AA to tiny-skia fork.
+- [x] AA shift=3 tested: A/B diff pixels halved (218→109), but T3 scores unchanged.
+  Text glyph rendering differences (FreeType vs path AA) dominate over supersampling
+  resolution for real PDFs.  Analytic AA (SkScan_AAAPath port) remains the proper fix
+  but requires a moderate rewrite of the scan converter.  Fork ready for this work.
+- [x] AA optimisation attempts completed (2026-11-10):
+  shift=3 (8x8=64 levels): A/B diff halved but T3 WORSE (811/20 vs 821/10),
+  plus 19 tiny_skia reference tests break.
+  blit_span exact f64 coverage: AlphaRuns accumulation model incompatible.
+  CONCLUSION: AA differences are inherent to the rasteriser algorithm
+  (4x4 supersampling vs FreeType cell accumulation vs Skia analytic AA).
+  Proper fix requires porting SkScan_AAAPath analytic AA, which needs
+  a redesigned coverage accumulation buffer (not run-length encoded).
+  This is a major rewrite of the scan converter + blitter interface.
+  For now, the 10 T3 AA failures remain as known differences.
+- [x] T3/C2 剩余 10 个失败（2026-12-03 关闭）：全部登记为 reference-rasterisation（TCPDF 字形 FreeType hinted-grid AA 相位差），逐页在 `tools/known-differences.toml` 有机制与 A/B 证据；当前 raster gate 829 checked / 808 pass / 20 golden-only / 1 known / 0 fail，没有可归因到引擎规则的可修项。
+
+## 2026-11-09 字体子集与生产差距评估
+
+- [x] CFF 子集字体：charset 使用纯 AGL 名（`A`/`percent`）而 `/Differences` 只覆盖
+  fi/ff/ffi 连字时，按解码字符回查 charset 名（BabelDOC 双语 PDF 英文页此前整页
+  占位框）。`spec/fonts.allium` `SubsetCffCharsetNamesResolveSparseDifferences`，
+  回归测试 `plain_agl_charset_names_resolve_without_differences`。
+- [x] 表单 `/BBox` 反序（`[0 799 595 0]`）按 pdfium 归一化，避免整个 Form 被空裁剪。
+- [x] 新增生产差距评估：`docs/notes/production-gap-vs-pdfjs.md`（P0：Range/分块加载、
+  tile-only 渲染、可取消 worker、host 字体注入、fuzz；P1：文本层分栏、表单 UI、
+  打印、a11y；P2：XFA/JS/注释编辑）。
+
+## 2026-11-09 生产化第一步（浏览器）
+
+- [x] `render_tile` 改为按 tile 直接渲染（`torcular-render::render_tile`，1px bleed），
+  web 层整页 RGBA ≤48 MiB 走快速整页路径、超过则只分配 tile；
+  `DisplayCache` 跨 dpi 复用 display list。
+- [x] `TorcularDocument::open_with_password`、`metadata()`、`outline()`、`links(page?)`
+  （display-space 矩形，含 /Rotate）、`set_host_fonts()`（wasm 无系统字体，host
+  面优先于同名 bundled 面）。
+- [x] 回归：tile 与整页渲染逐像素对照（AA 边缘容差）、大页绕过整页栅格、
+  缓存/damage 语义更新。
+- [x] 解码图像 LRU 缓存（64 MiB，按 ImageData 身份键）：大页 tile 渲染不再每 tile
+  重新解码同一张图；600 dpi A4（54 MB 文档）10.1 s、峰值 +391 MB（受 tile 预算约束）。
+- [x] tile 渲染按设备 bbox 剔除不相交的 op（glyph run 整组判断，64px 安全边距）；
+  600 dpi A4（54 MB 文档）10.1 s → **2.2 s**，峰值仍 +391 MB。
+- [x] 解析器级随机访问/惰性对象（2026-11-09，RangeSource）；
+  仍缺：可取消渲染、持续 fuzz。
+- [x] `fuzz/` cargo-fuzz 目标（`load` 解析/恢复，`render` 首页解释器+光栅）已加入并在
+  150 个种子 PDF 上跑过 smoke run（353 exec，无 crash）；corpus/artifacts 不入库。
+- [x] C2 在 tile/缓存改动后复跑：**821 pass / 10 fail / 5 skip（1.20%）**，与基线一致。
+- [x] 只读阅读器 API 补齐：`page_labels()`、`attachments()`（元数据）、`form_fields()`
+  （字段名/类型/值/选项/只读/必填/矩形/AA 脚本）。
+- [x] 表单写回：`open_for_editing[_with_password]` + `save_with_form_values(assignments,
+  flatten, incremental)`，wasm 接入 `torcular-write`；回归测试覆盖字段值往返。
+- [x] `search(query, page?)` 行级大小写不敏感命中，返回 display-space 矩形。
+- [x] 页面 display-list 缓存扩为 4 页 LRU（连续翻页不重复解释），整页栅格仍只保留一份。
+- [x] `page_thumbnail(page, maxWidth)`（RGBA，保持纵横比/旋转）；`form_fields()` 增加
+  `page` 与 `displayRect`（可做字段 overlay）。
+- [x] `annotations(page?)`：subtype/rect(display)/quadPoints/contents/author/flags/color/uri；
+  外观仍由 render 统一绘制。
+- [x] 流式摄入：wasm `PdfLoader`（顺序/乱序 Range、缺失区间、finish[_for_editing]）
+  + `examples/loader.js` 的 `PdfStreamLoader`（File 分块、HTTP Range 并发、进度/abort）；
+  worker 支持 `open-file`/`open-url`，demo 走流式读取。
+- [x] 持续滚动参考查看器 `examples/viewer.html`：页面虚拟渲染、文本层、链接、
+  缩略图、outline、搜索跳转、缩放/适宽、流式读取进度；worker 按页持有
+  OffscreenCanvas。
+- [x] 惰性对象加载：`Reader` 使用 `Cow` 缓冲 + `read_shell`；`open_lazy`/`finish_lazy`
+  只解析目录/页面树，页面内容按闭包 `get_object`；54 MB PDF 打开 +212 MB → +99 MB。
+- [x] 查看器打印：Print 按钮先渲染全部页（页级等待队列），打印 CSS 隐藏侧栏/链接层。
+- [x] `structure()` 暴露 Tagged PDF 结构树；查看器补充基础 aria（status live、页面
+  role=document、缩略图可键盘访问、canvas aria-hidden）。
+- [x] 查看器 worker 看门狗：渲染无进展超过 20s（`?watchdog=ms` 可调）时终止并重建
+  worker、按原 source 重开文档；最多 2 次后报错。headless 以 1ms 超时验证了重启路径。
+- [x] 查看器 90° 旋转（CSS transform，页面尺寸/滚动切换，文本层与控件随页旋转）。
+- [x] 搜索命中按行/run 内字符比例返回子矩形与 matchStart/matchLength（同一行多个命中）。
+- [x] 表单 overlay + 保存：文本/选择/复选/单选字段（FormWidget 暴露每个控件的
+  rect/page/onState/currentState）；按 `page`/`displayRect` 覆盖在页面上，改动后
+  Save 走 worker `save` → `save_with_form_values` 下载；lazy 文档保存时按需从
+  reader 取字节，不需要常驻第二份文件。
+- [x] `check-wasm.sh --bundle` 接入 `wasm-opt -Oz`：11.3 MB → 9.8 MB raw（gzip 5.34 → 5.27 MB）。
+- [x] 真正的稀疏/range 数据源：`Reader` 增加 `RangeSource`，按需只取
+  header/xref（含 `/Prev`）/页面树/解析到的对象区间（间接 `/Length` 预取）；
+  浏览器 `PdfFileRangeReader`（FileReaderSync）与 `PdfUrlRangeReader`（worker
+  同步 XHR Range）经 `TorcularDocument.openRanged(length, read)` 接入，worker/
+  viewer 默认 ranged 并在加密/xref 损坏时回退整文件。56 MB PDF 打开取 0.6%、
+  第 1 页闭包 1.3%；新的 T8 corpus gate：pdfium 362/362、pdf.js 864/864 对象
+  与 eager 一致。range 文档只读（保存会明确拒绝）。
+- [x] 窗口化稀疏缓冲（2026-11-09）：`SparseStore`（16 MB 块预算）+ 连续
+  parse window，不再按文件长度分配 wasm 缓冲；50 MB 稀疏 fixture wasm
+  9.3 MB / 取 70 KB。缩略图独立渲染，不填充页 display list/raster 缓存，
+  56 MB 论文两页后 wasm 约 41 MB（由页面图像决定）。
+- [x] 查看器页工作集上界：视口附近最多 10 页渲染状态，离窗 release 位图/
+  display list/文本/链接层，滚回重渲染；缩略图 64 个独立 LRU；打开新文档
+  关闭旧文档。506 页/1658 页实测渲染页 3–10、缩略图 ≤64；display list 有
+  48 MB 字节预算，离开窗口的 pending 渲染可取消。
+- [x] 搜索高亮按字符/glyph 精确包围盒（2026-11-09）：LTR 行用 glyph bbox
+  并集，RTL/映射失败回退比例；`WWWW` in `iiii WWWW` 实测高亮 ~27%..100%。
+- [x] 跨 run 短语搜索（2026-11-09）：按 layout 行全文匹配，run 偏移映射后
+  跨字体/样式的短语仍精确高亮（"Florence-2: Advancing" 实测跨粗体/常规）。
+- [x] 缩略图渲染绕过解码图像缓存（2026-11-09）：`with_image_cache_disabled`
+  读不写，500 页侧栏扫描不再用全分辨率位图冲刷页面渲染工作集。
+  56 MB 论文 16 个缩略图 wasm 36 MB（此前 41 MB）。
+- [x] JS 可管理的缓存 API（2026-11-09）：`clearCache(kind)` 按 JS 调用方的
+  策略清除 display/raster/images/text 缓存；TextCache（8 页 LRU）缓存
+  搜索/文本层提取结果，避免 ranged 文档反复取对象。
+  `setCacheLimits({displayPages,displayBytes,textPages,textBytes,imageBytes})`
+  配置各缓存预算（worker `cache-limits` 消息）。
+- [x] 持续 fuzz 战役（2026-11-11）：`fuzz/campaign.sh` 18 轮 × 15 min
+  load/render 交替；每轮不限帽重建 + 1G 运行罩；malloc_limit 256MB 与
+  rss_limit 768MB 的超限按 finding 记录并继续（artifact 留 fuzz/ 供分诊）。
+  首批 findings：名树 /D 缺失 panic（已修 c368707）、JBIG2 解码瞬态峰值
+  ~460MB（16.7Mpx 帽下合法；pdfium 同样分配——对抗输入预期行为，
+  harness 每输入 clear_image_cache 镜像文档关闭生命周期）。
+- [x] 有界内存硬化（2026-11-11）：解码预算 256MB + 像素面积帽 16.7Mpx
+  （分配前维度 u64 拒绝，含 16-bit CMYK 内部峰值的面积语义）；
+  display list 每页 1M op 预算（病态内容流不再无界分配）。
+- [x] 持续 fuzz 冒烟（2026-11-09）：`load` 120 s / 2427 runs / 0 crash；
+  `render` 118 s / 349 runs / 0 crash，但发现一个 slow-unit（4473×4473
+  16-bit RGB FlateDecode 图像，解码 ~34 s）——这是已知的"无渲染取消/时间
+  预算"缺口，不是新增回归。fuzz 已覆盖含 `SparseStore` 的 parser 路径。
+- [x] 渲染取消与墙钟期限（2026-11-11）：`draw_ops_culled` 在每条
+  display-list 操作间检查 TLS 取消标志，穿透全部递归入口（透明组/软掩码/
+  图案），未取消时像素输出不变。`CancelHandle` + `with_cancel_handle`
+  供 watchdog 线程；`with_render_deadline` 墙钟期限单线程即生效。
+  wasm 面 `renderTileWithDeadline(page, dpi, tx, ty, tile, max_ms)` 让
+  worker 封顶病理页面。fuzz render 目标 5 秒 watchdog 封顶此前 34 s 的
+  4473×4473 病例。T3 C2 抽样 45/0 确认像素奇偶。
+- [x] 小时级持续 fuzz（2026-11-11）：`fuzz/campaign.sh` 18 轮 × 15 min
+  load/render 交替（transient service，构建不限帽预热、运行轮 1G 罩）。
+- [x] 缩略图按目标尺寸降采样解码（2026-11-11）：`with_image_decode_cap`
+  在解码后（/SMask 与 /Matte 合成之后）按整数 box 滤波降采样；
+  `page_thumbnail` 以两倍缩略图宽（钳制 256..=1024）为帽，4000×3000 照片
+  不再解码为 48 MB 位图后仅画进 100 px 侧栏块。降采样绕过解码图像缓存
+  双向（不读全分辨率条目、不用小图覆盖）；页面渲染从不设帽，像素不变
+  （T3 C2 抽样 45/0）。
+- [x] 表单 overlay（2026-12-03）：viewer attachForms 已覆盖 text/button/choice 控件、焦点/aria、字段列表、save 与 submit；引擎侧 form fields / fill / save API 已接。
+- [ ] app/UI 层剩余：wasm worker 内的跨线程取消；DCT 分级 IDCT（缩略图/大图瞬态峰值）。
+  （SharedArrayBuffer + Atomics 模型，渲染核心已就绪）；DCT 分级 IDCT
+  （jpeg-decoder 0.3 不支持缩放解码，瞬态峰值仍与单页最大图像成正比，
+  仅稳态位图与绘制采样已被帽约束）。
+
+## 2026-11-14 性能首轮
+
+- [x] 文本/版面路径：`Interpreter::for_text[_with_search]` 跳过图像解码、
+  shader/pattern、glyph outline 与 display list（几何逐字节一致）。
+- [x] `Font` 改为 `Arc<Font>`：`Tf`/`q`/`Q`/show 不再复制 `/Widths`、
+  ToUnicode、Type3 char-proc 表。
+- [x] `lopdf::Dictionary` 改用 FxHash；热路径字典探测不再走 SipHash。
+- [x] form 资源按结构化指纹 interning（带上限 64），重复的巨型
+  `/Resources` 只解析一份；`case10` 渲染 54.7 s → 2.8 s。
+- [x] 加载期字典 interning + `Dictionary` 写时复制（`Arc<ObjectMap>`）：
+  2,296 份重复的 2,296-entry `/ExtGState` 只保留一份；`case10`
+  info 1.15 GB → 122 MB、render 1.15 GB → 195 MB，写回语义不变。
+- [x] CLI 只读命令在加载完成后 `drop(file)`，不再让 93 MB 源缓冲活到
+  文本/渲染阶段；`case10` render 峰值 195 MB → 121 MB。
+- [x] 原生按需加载：复用 wasm 的 `read_shell`/`get_object`/页面闭包，
+  提取为 `torcular-syntax::LazyDocument` + 文件 `RangeSource`。
+  `info` 只取 shell + metadata/labels/outlines（case10 7 MB）；
+  `text`/`layout`/`render` 默认取单页闭包，`--eager` 可回退全量加载。
+- [x] 8-bit 原始图像快速路径 + ICC 256-entry 色调曲线 / 静态 sRGB 编码表；
+  `fundamentals` render 0.38 s → 0.15–0.19 s，输出逐字节一致。
+- [x] 文本重叠去重改为借用 key、两遍标记；`/ExtGState` 表改 FxHashMap，
+  form 进入时父表为空则共享子表。布局/文本/像素输出不变。
+- [x] 文本 glyph 文本/单字符 font name 直接 move 进 layout，去除每 glyph
+  clone；ICC encode 用 `+0.5` 截断替代 roundf。
+- [x] 8-bit 无 decode/mask 的 RGB/Gray/CMYK 分支快路径；ICC 改用
+  18-bit encode 表 + bit-packed flat bucket，去掉三次邻表查询。
+- [x] ICC 将 D50→sRGB 预乘进 profile 矩阵（32 份 ICC/color 文档 A/B
+  逐字节一致）；`pdfium_stretch` 复用纵向累加缓冲。
+- [x] `render --fast-png`/`TORCULAR_FAST_PNG=1` 可选 zlib fast 压缩：
+  像素一致、文件更大；默认仍为 canonical PNG 设置。
+- [x] PDF Flate 直接走 `zlib_rs::Inflate` 64 KiB 流式解压（保留 partial
+  stream 容错与 raw-deflate 回退），不再经过 flate2 Read 适配器；
+  `pdfium_stretch` 增加单 tap 最近邻直拷贝路径。
+- [x] ICC `apply_rgba` 分块：先做 1024 像素的矩阵运算，再统一查 encode
+  表，减少数据相关查表对算术流水线的影响；输出不变。
+- [x] `ToUnicodeCMap` bfchar 单码改 FxHashMap，bfrange 仍用区间表；
+  fundamentals text task-clock ~250 ms → ~175 ms，文本/layout 输出不变。
+- [x] `/ExtGState` 改为 form 作用域栈：进入 form 只 push Arc，不再与父表
+  合并；case10 text/layout/render 输出不变。
+- [x] 文本分配收敛：`record_glyph` 不再为每 glyph 收集 chars Vec；PDF real
+  短数字直接解析为尾数/十进制 scale（长尾数回退标准解析）；可选 key 用
+  `Dictionary::get_opt`，miss 不再构造 DictKey(String)。
+- [x] 字体名（`Font.base_name` / `Glyph.font` / `TextRun.font`）改为共享
+  `Arc<str>`，单字符 glyph 文本按字符 intern；serde 输出仍为普通字符串，
+  text/layout/PNG 逐字节一致。
+- [x] `Font::decode_text` 对单字符映射直接返回 `char`，`/Differences` 表
+  存 `Arc<str>`；只有连字/多码点/legacy 编码才分配 String。
+- [x] 文档级 `FontCache`：按字体字典 object id 复用已解析的 `Arc<Font>`，
+  `text`/`search`/`translate` 多页共享；fundamentals text 指令数 -32%，
+  PDF32000 text -9.7%，输出逐字节一致。
+- [x] micro 取整不再走 libm `round`：`round_to_i64` 用硬件截断 + 半值调整；
+  重复 glyph 检测改用 `FxHashMap`。PDF32000 text 指令数再 -5.2%，
+  fundamentals -2.3%，输出不变。
+- [x] 布局分组/成行走 ASCII 快路径（不可见字符、空白、bidi、组合标记），
+  重复 origin 内联存储，`sort_by_cached_key` 缓存排序键，行文本接管
+  join 的 String；字体/替代字体的字符宽度表改用 `FxHashMap`。
+  PDF32000 text 指令数再 -4.7%，fundamentals -3.3%，输出不变。
+- [x] `show_string` 预计算 trm/text-to-user 并传入 `record_glyph`，glyph
+  向量按字符码数预留；content 解析器按流长度预留 operation 向量；run
+  text 预留小容量。PDF32000 text 再 -1.3%，fundamentals -0.8%，输出不变。
+- [x] bbox/annotation/link/form/page-box 的 55 处 `(x*1e6).round()`
+  改用 `to_micro`；无旋转文本用 `column_length(a, 0) = |a|` 跳过
+  `hypot`。PDF32000 text 再 -0.7%，输出不变。
+- [x] lopdf 的 name/integer/literal string/hex string 改为手写扫描：
+  name 一次复制、integer 无 `from_str`、字符串直接处理转义/嵌套/CRLF；
+  PDF32000 text 再 -7.5%，fundamentals -6.9%，输出不变。
+- [x] `unsigned_int` 改为 u64 累加 + `UnsignedToken` 转换，object id/xref
+  不再走 UTF-8 校验和 `FromStr`；PDF32000 text 再 -2.9%，输出不变。
+- [x] `is_regular` 用 256 项常量表，空白/分隔符用直接匹配；`space` 改为
+  字节循环跳过空白/注释。PDF32000 text 再 -4.5%，fundamentals -1.7%，
+  输出不变。
+- [x] object/operand 按首字节分派，去掉十路 `alt`；`number` 先判小数点
+  再复用 real/integer。PDF32000 text 再 -6.5%，fundamentals -6.0%，
+  输出不变。
+- [x] 固定宽度简单字体直接迭代 `bytes.chunks`，不再为每次 show 收集
+  `Vec<&[u8]>`；PDF32000 text 再 -0.9%，输出不变。
+- [x] 重复 glyph 检测只做一次 `entry` 查找；`Operation.operator` 改为
+  `Cow<'static, str>`，标准操作符借用静态字符串。PDF32000 text 再 -4.0%，
+  fundamentals -4.6%，输出不变。
+- [x] 纯 text/search/translate 跳过 `paint_duplicate` 标记（布局 dump 仍
+  完整执行）；PDF32000 text 再 -9.3%，fundamentals -2.3%，输出不变。
+- [x] `Object::Name` 改为内联/共享 `PdfName`（≤16 字节内联，长名 Arc），
+  `Dictionary` key 也改为 `PdfName`；PDF32000 text RSS 254→228 MB，
+  指令数再 -1.6%，输出不变。
+- [x] `Object::String` 改为内联/共享 `PdfString`；PDF32000 text 指令数
+  再 -2.0%，RSS 228→226 MB，输出不变。
+- [x] 页面 content 改为流式解释：`next_into` 复用 operands Vec，不再先
+  构建整页 `Vec<Operation>`；form 仍走 eager 路径。PDF32000 text 再 -2.6%，
+  fundamentals -7.4%，输出不变。
+- [x] operation 前缀注释改为 `%` 首字节快路径，不再每个 operator 跑 nom
+  fold；PDF32000 text 再 -0.6%，fundamentals -1.2%，输出不变。
+- [x] `round_to_i64` 去掉有限的 2^63/NaN 前置检查，改用饱和加减；PDF32000
+  text 再 -4.1%，输出不变（property test 覆盖 NaN/Inf/极值）。
+- [x] show 级别缓存 effective size/Tfs/trm 线性部分，每个 glyph 只算
+  e/f；PDF32000 text 再 -0.6%，输出不变。
+- [x] run 的 glyph 索引 Vec 初始容量改为 8，减少短 run 的多次 realloc；
+  PDF32000 text 再 -0.6%，输出不变。
+- [x] RC4 KSA 预展开 256 字节重复 key，去掉每轮取模；PDF32000 text 再
+  -2.1%，输出不变。
+- [x] 解析字典初始容量设为 4：减少 indexmap 前几次 rehash，同时避免
+  容量 8 带来的 ~31 MB 峰值内存；PDF32000 text -1.0%，RSS 226→220 MB。
+- [x] CLI 输出改为流式：plain text 按页写 BufWriter，line_text 单遍归空
+  白；layout/map/json 用 to_writer_pretty。PDF32000 text 再 -1.0%，
+  layout dump RSS 39.8→36.8 MB，输出不变。
+- [x] run 文本/索引容量按实际 run 长度调整（128 字节文本、64 个 glyph
+  索引）；PDF32000 text 再 -0.6%，输出不变。
+- [x] text/search/translate 跳过 joined `Line::text`；CLI 复用
+  `LayoutPage` 的 glyph/block 容量；axis_orientation 跳过水平/垂直的
+  atan2。PDF32000 text 再 -2.1%，输出不变。
+- [x] show 内增量推进 trm/text-to-user，不再每 glyph 重建矩阵；
+  PDF32000 text 再 -0.4%，输出不变。
+- [x] text 模式 run 不再保存 String，改用 glyph range + 128 位 synthetic
+  space mask，输出时惰性展开；PDF32000 text 再 -0.4%，RSS -0.9 MB。
+- [x] RC4 KSA 四路展开；PDF32000 text 再 -0.24%，输出不变。
+- [x] search 复用 LayoutPage，并用 `eq_ignore_ascii_case` 做无分配行匹配；
+  `search PDF` 指令数 -0.2%，RSS -0.2 MB，输出不变。
+- [x] RC4 线程本地单条 key/state 缓存，同一对象的多个字符串复用 KSA；
+  PDF32000 text 再 -0.37%，输出不变。
+- [x] `Glyph` 的 text/font 改为页面表 ID（单字符 inline char），自定义
+  LayoutPage serde 保持 JSON；Glyph 248→224 B，PDF32000 text -1.7%，
+  RSS -0.7 MB，输出不变。
+- [x] `Glyph` 拆出 `GlyphPaint` 并行数组（bbox_loose/render_mode）；text 路径
+  跳过 loose box 变换与 paint 存储，layout dump 保留完整数据。Glyph
+  224→192 B，PDF32000 text 再 -2.2%，输出不变。
+- [x] `Glyph` 的 gid/trm 平移并入 `GlyphPaint`，MCID 紧凑编码，核心 trm
+  只留 `[a b c d]`；`TextRun` 的 glyph Vec 改为连续 start/len 范围。
+  Glyph 192→168 B，TextRun 160→144 B 且每 run 不再分配索引 Vec；
+  PDF32000 text -1.0%，输出不变。
+- [x] 零 origin_offset / 零 rise 快路径，advance/pen 只乘非零矩阵列；
+  PDF32000 text 再 -0.9%，fundamentals -1.4%，输出不变。
+- [x] `transform_bbox` 轴对齐（b=c=0）快路径，只变换两个角；
+  PDF32000 text 再 -0.3%，输出不变。
+- [x] T2 页级 `GlyphStyle` 样式表 + `GlyphCompact`（168→96 B）+ 页级
+  advance、MCID/文本标志压缩；`TextRun` 扁平化到 `LayoutPage::runs`，
+  消除每行 run Vec 分配。指令数基本持平，输出不变。
+- [x] 已试 narrow 原型：GlyphCompact 52 B（i32 几何），但比 i64 版慢约
+  0.4%，且无 wide 回退时 fundamentals 出现坐标溢出/阅读顺序变化；已回退。
+  后续只在有明确内存压力时再做宽窄双路径。
+- [x] `GlyphStyle` 预计算 size_h/size_v/axis，grouping 不再逐 glyph
+  做 hypot/归一化；PDF32000 text 再 -1.0%，输出不变。
+- [x] `bbox_tight` 移到并行列，`GlyphCompact` 96→64 B（单 cache line）；
+  指令数基本持平，输出不变。`style` 只有 4 B，单独压缩无法让 struct 降级。
+- [x] line run 排序改 `sort_by`，去掉每行 `sort_by_cached_key` 的临时 Vec；
+  小 run 行分配为零，输出不变。
+- [x] 已试 per-glyph decode 直接映射缓存：PDF32000 +0.5%，fundamentals
+  -1%，简单字体本来只是表查找；已回退。
+- [x] 已试 `operation_into` 无操作数操作符快路径：PDF32000 +0.4%，
+  已回退；通用 operand 循环已经足够便宜。
+- [x] `Line.mcids` 改为页面级 `LayoutPage::mcids` + range，消除每行
+  小 Vec；PDF32000 text -0.2%，输出不变。
+- [x] `show_code` / `record_glyph_prepared` 内联，消除 hot call 边界和
+  `GlyphInput` 构造成本；PDF32000 text -1.0%，输出不变。
+- [x] `Dictionary::new()` 共享静态空 map，去掉空字典的 Arc 分配；
+  这是对象 arena 的第一步，输出不变。
+- [x] `Document.objects` 改为密集 `ObjectStore`（按 object number 索引的
+  flat Vec）；PDF32000 text -2.2%，RSS -7 MB，输出不变。
+- [x] `Dictionary` 小字典改为 inline `Vec`（≤8 项），大字典仍用 IndexMap；
+  PDF32000 text -5.8%，RSS -9.5 MB，输出不变。
+- [x] show_code 跳过水平文本的 vertical_width 查询和 style 已持有的 MCID；
+  PDF32000 text 再 -0.5%，输出不变。
+- [x] 手写 dictionary key scanner，去掉 dictionary fold/name Vec 中间层；
+  PDF32000 text -0.9%，fundamentals -1.7%，输出不变。
+- [x] `number` 单遍解析整数，避免 dispatch 扫描后 `integer` 再扫一遍；
+  PDF32000 text -0.7%，输出不变。
+- [x] classic xref table 改手写 subsection/entry 扫描，去掉 fold/pair/
+  separated_pair；PDF32000 text -0.9%，输出不变。
+- [x] name 对象直接从借用 slice 构造 PdfName，去掉中间 Vec；
+  PDF32000 text -1.0%，输出不变。
+- [x] 普通 literal string 直接从借用 slice 构造 PdfString，去掉中间 Vec；
+  PDF32000 text -1.5%，fundamentals -1.3%，输出不变。
+- [x] content operand 循环直接处理 name/string/number，减少两层 dispatch；
+  PDF32000 text -0.7%，fundamentals -0.8%，输出不变。
+- [x] 手写 content-stream tokenizer（operand/operator/dict/array），BI 与
+  异常输入回退 nom；PDF32000 text -1.3%，输出不变。
+- [x] 手写 direct object parser（name/string/number/reference/dict/array）；
+  PDF32000 text -1.4%，输出不变。nom 剩余 stream/xref-stream/CMap。
+- [x] 手写 stream / indirect object header / endstream 边界；
+  PDF32000 text -1.1%，输出不变。nom 剩余 object-stream/xref-stream/CMap/header。
+- [x] 手写 CMap tokenizer/section parser（codespace/bfchar/bfrange/usecmap）；
+  fundamentals ~-1%，输出不变。nom 仅剩 parser/mod.rs。
+- [x] 移除 lopdf 的 nom 依赖：剩余 helper 本地化，Cargo.toml/Cargo.lock
+  不再包含 nom；全部测试与输出门禁通过。
+- [x] `Xref.entries` 改为密集 `XrefStore`；PDF32000 text -3.6%，输出不变。
+- [x] 透明组按子 op bbox 分配缓冲区，不再为每个 glyph form 分配整页
+  pixmap；三份 fixture 的 PNG 与优化前逐字节一致。
+- [x] `tools/bench.sh` 与 `docs/notes/performance-hot-paths.md` 记录基线/复测。
+- [x] 加密 PDF 按需加载：`read_shell` 先解析 `/Encrypt`（窗口感知）、
+  认证后加载页面树；清理认证前的 range/object 缓存，sparse 普通对象在
+  `get_object` 解密，object stream 成员随容器解密。`PDF32000`
+  info/text/layout/render 从 222 MB 降到 25–32 MB，输出逐字节一致。
+- [ ] 后续：加密多页 text 扫描的按需版本；ICC 每变换 LUT；form 资源改为
+  scoped stack（去掉进入 form 时的整表 clone）。
+- [ ] 待评估：`Dictionary::get` 缺失键仍分配 `DictKey(String)`（UTF-8 lossy），
+  可在热路径引入无分配的 `get_opt`。
+- [x] 合成空格双机制校准（2026-11-11 发现，2026-11-16 完成 pdfium 侧）：
+  `--order pdfium` 不再套用 pdf.js 的 chunk 合并与 fake-space 规则；runs 在
+  每个 show operator 处断开，词空格按 `CPDF_TextPage::GenerateSpace`
+  的 endpoint width / text-matrix 阈值计算；同一 show 内的负 TJ 调整按
+  `CalculateSpaceThreshold` 生成空格。合成 12pt Helvetica 两对象间隙
+  0.5–8pt 与 pdfium 逐点一致（1.4–2.0pt 不再误插空格），`[(A) -200 (A)] TJ`
+  也与 pdfium 一致。
+  布局文本输出仍走 `join_runs_with_spaces` 的 pdf.js chunk 规则；pdf.js
+  evaluator 的 tracking-space / flow-space 两条 addFakeSpaces 路径在
+  该输出上仍需分别校准（issue3205r、bug1815476、bug1771477）。
+
+## 2026-11-25 item-level text layer
+
+- [x] `TextItem` / `TextItemLine` / `torcular layout items`（schema `torcular.layout-items.v1`），完整 `[a b c d e f]` 矩阵、连续角度、vertical/dir/mcid/eol；工具 `tools/layout-items-diff.py`、`tools/layout-items-corpus.py`。
+- [x] Item 分块改为 pdf.js text-chunk 语义：不在 show operator、bidi dir 处切分；RTL chunk 按 UAX#9 输出逻辑序，方向取首个强字符。
+- [x] 单一位置规则 `text_line_break` 同时决定 run 切分与 `TextItem::eol`：书写模式变化、轴线转动 >5°、基线法向偏移 >0.5 em；不再用 operator-time EOL flag（identity Tm + 回原位不是换行）。
+- [x] 无 `/Length` 的流按唯一 `endstream`+`endobj` 栅栏恢复（见 Parser recovery）。
+- [x] Item 语料（页 1，tol 0.05，去加密）：C1 3275/3276 items、3271 matched、4/5 未匹配；C2 9874/9860、9778 matched、96/82 未匹配（原 1177/399）。
+- [x] marked-content 边界：解释器在每次 BMC/BDC/EMC 递增 epoch，item 在该处置新块（无 MCID 的 `/OC` BDC 也切分，`octest.pdf` 的 `Hello` / `OC Test` 已分开）。C1 3276/3276 items、3273 matched、3/3 未匹配；C2 9875/9860、9780 matched、95/80 未匹配。
+- [x] gap 窗口按 pdf.js 校准（2026-11-25）：`continues_chunk` 改为 points + f64，端口 `NOT_A_SPACE_FACTOR=0.03`、`TRACKING_SPACE_FACTOR=0.102`、`SPACE_IN_FLOW_MAX=0.6`、`NEGATIVE_SPACE_FACTOR=-0.2`、`VERTICAL_SHIFT_RATIO=0.25`；保留 f64 舍入（`0.6*12 == 7.199999999999999`，7.2pt gap 必须 flush）。C2 matched 9780→9810，未匹配 95/80→72/50；新增 3 个窗口测试。
+- [x] 逐 glyph 逆投影（2026-11-25）：端口 pdf.js `compareWithLastPosition` / `applyInverseRotation`——按当前 glyph 的矩阵判定 0/90/180/270，其他矩阵（弧形、逐字 shear）投影回书写轴再比较；位置在微点里相减、最后才除 1e6，保住 0.6 em 边界。C2 matched 9810→9816，未匹配 72/50→71/44；`3bigpreview.pdf` 的弧形 `A` 已拆成 6 项。
+- [x] 未定义 base-encoding 码不再输出原码（2026-11-25）：已知 base encoding（WinAnsi/Standard/MacRoman）里未定义的码按规范视为无字符（pdfium 同样丢弃、pdf.js 自造回退），`example_055.pdf` 的 0x00-0x1F 网格不再产生控制字符。C2 未匹配 71/44→48/44，items 9887→9864（pdf.js 9860）。
+- [x] T2 gate 盲点关闭（2026-11-25）：`text-corpus.py` 现在对“我方 glyphs 为空、pdf.js 有文本”的页面计 **fail**（summary 增加 `lost text: N`，且此类 fail 使退出码为 1），不再当作 `empty-text` skip。
+- [x] 该规则立即暴露并修好两页：`bug_601362.pdf`（/Length 比实际长 46 字节、endstream 前是空格）、`form_object_with_text.pdf`（/Length 缺失、`ETendstream` 无分隔符、且真实 endstream/endobj 之后还有一对多余的）。lopdf 的流恢复现在：接受任意空白或无分隔符的 `endstream` 栅栏，并取**第一个**有效栅栏（其后字节属于下一个对象）。C1 前 400 回到 **158 pass**。
+- [x] 翻译保真 P0（2026-11-26）：未映射码改为 `DecodedText::Unmapped`，字形保留为“无字符但有 advance”的条目并置 `unicode_map_error`；`example_055` 378→410 glyph（32 个 advance-only），run 的 advance 累加覆盖它们（C2 items 9864→9867，matched 9816→9819，T2 不变）。
+- [x] 翻译保真 P1（2026-11-26）：解释器在“空白 glyph 被尺寸闸门丢弃”时置 `pending_space`，下一个可见字形带 `FLAG_SYNTHETIC_SPACE_BEFORE`，`build_runs` 两种分组都插空格；`FRC_33/34/37` 输出 `>> endobj`，C2 matched 9819→9820、only 48/41→47/40。DocIr 的 `SourceGlyph` 本就允许空 text + advance，词宽取 run.advance，无需改动。
+- [x] 翻译保真 P2（部分）：`layout-items-corpus.py` 增加 `lost_pages`（参考有 item、我方 0 item）并在非空时退出 1。
+- [ ] 翻译保真 P2（翻译 QA，不属于 reader 渲染）：光栅墨迹 bbox 与 item 盒的覆盖率检查（需要定义容差）。
+- [x] 加密语料口径（2026-11-26）：`tools/full-corpus-gate.sh` 是规范的全量 gate（T2 + item 语料 + 光栅），**不带 `--skip-encrypted`**；CI 里先 `tools/refresh-refs.sh engines/pdfium engines/pdf.js` 再跑它。语料脚本现在把 `no catalog`/`damaged` 归为 skip、pdf.js 载入失败归为 `reference-error` skip，只有真正的引擎失败才退出 1。
+- [ ] 加密缺口（非渲染；2026-12-03 复核：pdfium-dump 与 pdf.js 同样无法打开，T2 已按 encryption-unsupported skip）：对称加密全部可读（26 个 /Encrypt 语料里 25 个正常、1 个故意损坏）。唯一不支持的是 Adobe.PubSec（公钥）4 页，需要 PKCS#7 EnvelopedData + PKCS#12 + RSA PKCS#1 v1.5；RSA 依赖已随签名验证引入，但 CMS EnvelopedData/PKCS#12/公钥解密仍未实现；references 均未实现，保留为空白并登记。
+- [x] `pixel/direct_content_stream.pdf`（2026-12-02 复核，**不做**）：页面 `/Contents` 是直接流（`<< /Length 47>> stream ... endstream` 内联在页字典里），但 PDF 32000-1 7.3.8 规定 stream 必须是间接对象，pdfium 也已在 commit `41109a4bb`（pdfium:165/2119）明确不再解析这种越界写法，随附的 `_expected.pdf.0.png` 就是**全白**页，用来固定“渲染空白”的行为。实测本机 pdfium-dump 对该页 0 暗像素；torcular 现状同样 1 页、无文本、布局为空，已与 oracle 一致。因此不新增解析支持（曾试过容忍并渲染，反而偏离 oracle，已回退）。
+- [x] `font_size_zero.pdf`：字号 0，pdfium 文本页同样提取 0 个 glyph；登记为 known-differences（verdict pdfium）。
+- [x] 签名读取面（2026-12-03）：`document_signatures` / `torcular signatures [--json]` 输出签名字段（signed/unsigned）、`/SubFilter`、`/Filter`、`/ByteRange`、覆盖性、`/Name`/`/M`/`/Reason`/`/Location`/`/ContactInfo`、`/Contents` 长度；密码学验签见下。测试 `signed_field_reports_range_and_metadata`、`unsigned_signature_field_is_reported`、`byte_range_must_cover_contiguously`。
+- [x] 签名验签（2026-12-03）：detached CMS/PKCS#7 解析（含 BER indefinite + 定长 padding）、/ByteRange digest、RSA PKCS#1 v1.5 与 ECDSA P-256/P-384（SHA-1/256/384/512）；torcular signatures --json 输出真实 verified 与 signer subject/issuer、digest、signedAttrs、certificate_trusted。signed_verified.pdf / issue16553.pdf 通过，篡改 ByteRange 内字节失败；ECDSA 用 openssl 生成的 CMS fixture 单测。
+- [x] viewer 签名状态（2026-12-03）：TorcularDocument/PdfLoader 暴露 verify_signatures，worker 在 open/full load 或按需拉取完整字节后回传；viewer sidebar 的 Signatures 段显示 verified/failed/unsupported/unsigned、subject/issuer、reason、时间、SubFilter、覆盖范围。浏览器 e2e：signed_verified 显示绿色 verified；篡改 ByteRange 后显示红色 failed 与 digest 错误。
+- [x] 证书信任 provider（2026-12-03）：引擎只做密码学验证，信任由外部 SignatureTrustProvider 决定；默认 NoTrust，内置 FingerprintTrust（signer SHA-256 pin）。Native CLI 用 --trust-sha256，wasm 用 verify_signatures_with_trust，viewer 支持 ?trust-sha256=；两端策略互不绑定。
+- [x] 证书链信任（2026-12-03）：ChainTrust 从 CMS 证书集构建 signer→intermediate→root，校验证书签名（RSA/ECDSA）、有效期、intermediate BasicConstraints CA；Native 用 --trust-store PEM，默认 NoTrust，FingerprintTrust 仍可用；测试 root 信任通过、错误 root 拒绝。viewer 仍用浏览器 pin 策略，二者独立。
+- [ ] 撤销与时间戳（P2）：OCSP、RFC3161 签名时间戳、signer KeyUsage/EKU 与 name-constraints；CRL 已支持（签名/有效期/序列号，PEM bundle 可含 X509 CRL，require_crl 可强制）。
+- [x] item-level viewer/selection（2026-11-27）：`page_text_items` 增加 `line/column/eol/lineText`；worker 改送 items；`text-layer.js` 每 item 一个 span（RTL 右对齐、竖排旋转、按阅读顺序分组、换行保留），`?selftest=1` 输出选择结果；wasm-pack 构建通过。
+- [x] RTL 行排序（2026-11-27）：`text_item_lines_from` 按基准方向降序，纯 RTL 行文本为逻辑序；混合竖排/横排仍按 angle bucket 分开；新增 `text_item_lines_order_rtl_items_right_to_left` 测试。
+- [x] 跨 item 混合方向 span 重排（2026-12-03）：`TextItemLine` 增加 `spans`，按 bidi 边界切分 item（同一 item 可出现多次），`text` 由字形视觉序经 UAX#9 按行基准方向重排为逻辑序，`levels` 逐字符；`example_018.pdf` p1 y=516.70 由 `' Nicola ﺗﻢ ... Asuni ...'` 修正为 `' ﺗﻢ ﺍﻟﺤﻞ ﺑﻮﺍﺳﻄﺔﺻﺎﻟﺢ ﺍﻟﻤﻄﺮﻓﻲ ﻭ Nicola Asuni .'`，7 个 span 连续覆盖 44 字符；schema v4（span 带 origin/advance）。web `page_text_items` 为每个 item 附有序 `spans`，`text-layer.js` 按 `spanStart` 排序渲染，复制走 `lineText`，选择层已消费。竖排/横排混合行合并（关闭）：按书写模式分行是预期行为（`text_item_lines_keep_mixed_modes_separate`；`5.2.pdf` p1 13 横 + 3 竖独立），无参考要求跨模式合并。双栏行合并（关闭）：EOL-only 规则在 `10228056.pdf` p1 得 110 行，run 行 110、pdf.js 109，最宽 507.7pt 为页眉/页脚/作者行，未发现跨栏合并。默认 text 路径保持 run-based，避免改变 T2 基线。
+- [x] 依赖一致性审计（2026-11-27，`docs/notes/dependency-parity.md`）：三方（us/golden/live pdfium）对比 + FreeType A/B；字体替代与 hinting 已不再是残差主体；FreeType 2.14.3 bundled 全面回退，故不 fork freetype-sys；>0.005 的页面全部有归属（参考分歧/已登记缺口），没有可归因到 tiny-skia 内核的残差；CalRGB 图像与平铺步进的复核见 `tools/known-differences.toml`。新增 `tools/raster-live-diff.py`。
+- [x] R-AA-2 描边/裁剪解析覆盖率（2026-11-28）：tiny-skia `7df14f8` + torcular `7983735`，829 页 A/B 312 better/65 worse/452 same，example_063 0.004968→0.000473，gate 829/808/21/0；端到端 1.28x（细带纯光栅 2.3x 已记录）。
+- [x] XFA-2a 富文本/缺字回退/日期字面量（2026-11-28）：`5c4e495`，strict 13 0.00186538→0.00178900、35 页 0.00552204→0.00544513；Test_PasswordField 0.00375→0.00246、Test_CheckBox 0.00223→0.00194，8 个 DateField locale 全部改善；XFA-2b（表格/flow/条码/多 pageArea）转为 P3 产品 backlog。
+- [x] P3-TYPE-1 shaping 测量（2026-11-29）：`abb5005`，rustybuzz 0.20.1 接入 torcular-write `shaping` 模块；`--shaped-measure`（默认关）把 wrap_text/reflow_draw_box/plan_reflow/inline scale 切到 shaped 宽度（skrifa 逐字回退），默认关时 3bigpreview half/full map 输出与 29a526e 逐字节一致（shaped_measure=false）；开启时 full map outside 0、coverage 1.0、strict pass（13/14 draw box 变），长 kern 译文仍会越过 1pt 掩版（313px/6.5e-4）；AV 125.98 vs 133.40、السلام 243.1 vs 355.9；输出 GID/TJ 仍待 T-TYPE-1b2。
+- [x] T-TYPE-1b2a Latin 连字 shaped GID（2026-11-30）：2a39531，shape_run/cluster_texts/ligature guard，create_subset_font_with_glyphs + 多 code-unit ToUnicode；fi 单 glyph、text 抽取 fi；To AV/flag-off 字节不变；阿拉伯回退；write 194/content 438/CLI 54，gate 829/808/21/0。
+- [x] T-TYPE-1b2 shaped TJ 输出（2026-11-29）：`p3-tj`，`OverlayText::shaped`（默认 false）+ `--shaped-measure` 让 Type0/Identity-H 行输出 `[<gid> adj ...] TJ`，`adj=round(W - shaped*1000/upem)`（正数收紧，残差进位到下一字形）；仅一字一形的 LTR 行，连字/阿拉伯回退 Tj，无 kern 与关闭 flag 时输出与 `1c4af3f` 逐字节一致；30×To AV shaped 10 行、outside 0、strict pass（旧二进制 179px/3.69e-4 fail）；write 137/CLI 50 tests，gate 829/808/21/0。
+- [x] XFA-1 M3a（2026-11-28）：`569f7c7`，check/radio mark、combo/listbox、password bullets、数字日期 picture；13 页 0.00189137→0.00186538，35 页 0.00553→0.00552，无回归；password fixture 受脚本门控，以单测验收。
+- [x] XFA image 几何/对齐（2026-12-01）：039ffce，共享 image_placement，Fit/Height/Width/None/Actual + h/v align；writer/painter 共用；120x120 in 425x80 各矩形已验证；xfa 115/content 451/write 207/CLI 54，gate 829/808/21/0。
+- [x] XFA image provider（2026-12-01）：47ccf6c，CallbackImageProvider + 可选 image-http-reqwest（默认无 reqwest）；href 安全 scheme 检查/10s/16MiB；write 207/208，gate 829/808/21/0。
+- [x] XFA form 运行期图片（2026-12-01）：4d684aa，form packet 同名 image 覆盖模板占位；惰性解析、共用 base64/aspect/align；写出 4x4 蓝图替换 2x2 红图；xfa 119/content 453/write 208/CLI 54，gate 829/808/20/1/0。
+- [x] XFA 图片 /XFAImages 命名图像（2026-12-02）：XfaForm 解析 PDF `/Names /XFAImages`（Names 数组 + Kids 递归，深度 8，上限 64 项/单流 32MiB/总 64MiB），href/usehref 非 http/ftp 时先查名称树（XFA_LoadImageData，cxfa_node.cpp:492-509）；命中转为 Inline 并嗅探 JPEG/PNG，未命中保留 Href 交给 provider；xfa 132/content 492/write 215(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0；BMP/GIF/TIFF 命名图像记为 Unknown 并跳过。
+- [x] XFA-2d EAN/UPC 补零与校验位（2026-12-02）：按 CBC_EANCode::Preprocess（cbc_eancode.cpp:47-72），非空全数字输入 ≤12/7/11 位左补 0 并追加 EANCalcChecksum，超过 family 长度则截前 13/8/12 位且不验证校验位；空/非数字仍整体拒绝；标签显示处理后的数字（123→0000000001236、123456789012→1234567890128）；xfa 129/content 492/write 215(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。
+- [x] XFA-2d Codabar（2026-12-02）：xfa-codabar，`xfa_codabar` 7 元素/字符（宽窄比 2/3），默认 A/B 分隔符、startChar/endChar（T/N/*/E 别名）与 wideNarrowRatio；`123`、`-$./:+`、N/* 别名与 BC_OnedCodaBarWriter_unittest 模块串一致；空值按 CBC_Codabar::Encode 拒绝；xfa 122/content 481/write 211(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。
+- [x] XFA-2d EAN/UPC（2026-12-02）：xfa-ean-family，`xfa_ean` 覆盖 EAN-13（95 模块，首位定 L/G 奇偶）、EAN-8（67 模块）、UPC-A（95 模块，隐式前导 0 全 L）；6 个 pdfium unittest 模块串逐字节一致，`check_digit` 复刻 EANCalcChecksum（7/11/12 位），只校验位数不校验校验位；1D 几何支持左右不对称静区，按 ISO 15420 取 11/7（pdfium 7/7）；xfa 121/content 472/write 210(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。
+- [x] XFA-2d Code 39（2026-12-02）：xfa-code39，`xfa_code39` 按 pdfium 表与“反序写再整体反转”算法，`PDFIUM`/`123` 在 ratio 2/3 下与 BC_OnedCode39Writer_unittest 模块串逐字节一致；XFA 类型 `code3Of9`、wideNarrowRatio 2/3 默认 3、80 字符上限、无校验字符；painter 复用 Code128 的 OnedSymbol 几何；xfa 121/content 460/write 209(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0；语料无 Code 39 页。
+- [x] XFA-2d Code 49（2026-12-02）：`xfa_code49` 按 libzint `zint_code49`（BSD-3-Clause）移植：Table 7 ASCII 映射、≥5 位数字 numeric compaction、7 codeword/行、行校验 + 最后行 X/Y/Z 校验、70 模块/行（10 start + 4×16 + 1111 stop），行高填满字段、10X quiet zone、无 HRT；表与算法在 `xfa_code49_tables.rs` 保留完整 BSD 声明；测试 pin "A" 两行/grid/行校验、"12345" compaction、非法/超长、layout/painter；xfa 140/content 531 feature（513 默认）/write 215(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。\n- [x] XFA-2d extended Code 39（2026-12-02）：`code3Of9extended` 按 ZXing Code39Writer 的 ASCII→shift 对（NUL `%U`、@ `%V`、` ` `%W`、`$`/`%`/`/`/`+`+字母）转换，再走原 Code39 序列化与 mod-43 校验（80 字符限制作用于转换后字符串）；标签保留原值；测试 pin `abc`->`+A+B+C`、NUL/@/~、checksum 等价、非 ASCII、layout 与 painter；xfa 139/content 527 feature（509 默认）/write 215(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。\n- [x] XFA-2d Code 11（2026-12-02）：`xfa_code11` 五元素（宽 2 窄 1）、`*` start/stop、字符间窄分隔；C 校验权重 1..10、K 在数据 >10 位时追加（权重 1..9），余数 10 编成 `-`；标签显示原值；测试 pin "123"->"123-" 宽度 46、12 位->"123456789012-8"、非法字符/超长、layout 与 painter；xfa 138/content 525 feature（507 默认）/write 215(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。\n- [x] XFA-2d Code 128A（2026-12-02）：`encode_a` 覆盖 ASCII 0..95（控制符映射 64..95，可打印映射 0..63），start 103、mod-103 校验、stop；含控制符时不画标签（文本路径无法绘制控制符），符号完整；测试 pin "AB"=[103,33,34,101,106]、"\\tA"=[103,73,33,36,106] 与 layout 标签；xfa 137/content 521 feature（503 默认）/write 215(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。\n- [x] XFA-2d Code 93（2026-12-02）：`xfa_code93` 按 AIM BC5-1995 九模块字符表、`*` start/stop + termination bar、C/K 两个 mod-47 校验符（权重 20/15），扩展 ASCII 用 $/%///+ shift；表与算法对齐 ZXing Code93Reader/Writer（Apache-2.0）；测试 pin "A" 的 A/U 校验、46 模块宽度、`a`->`dA`、非 ASCII/超长拒绝、layout 标签与 painter 输出；xfa 136/content 519 feature（501 默认）/write 215(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。\n- [x] XFA-2d Interleaved 2 of 5（2026-12-02）：`xfa_itf` 按 ANSI/AIM BC2-1995，数字成对交织 5 bar/5 space、每字符恰两宽；start 4 窄、stop 宽-窄-窄，奇数位左补 0，wideNarrowRatio 2/3，quiet zone 10X；标签显示补零后的数字；xfa 135/content 515 feature（497 默认）/write 215(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。
+- [x] XFA BMP/GIF/TIFF（2026-12-02）：vendor image 0.25.10（fork 掉 moxcms）/gif 0.14.2/tiff 0.11.3（补回 RGBPalette），新增 image-bmp/image-gif/image-tiff 三个默认关闭 feature（CLI 汇总为 image-formats 并同时转发 writer）；painter/writer 共用 `xfa_image_decode`，输出 8-bit RGB/Gray + DeviceGray /SMask，16-bit 取高字节、1-bit 灰度扩 0/255、palette 1/2/4/8/16-bit 经 ColorMap 展开，BMP ppm 与 TIFF Resolution/ResolutionUnit 提供 dpi；writer 复用 painter 解码结果写 FlateDecode XObject；补齐 gray 2/4-bit、CMYK/CMYKA（按 libtiff 向下取整、忽略 alpha 通道）、YCbCr（`TIFFYCbCrToRGBInit` 定点表，与 libtiff 逐像素一致；4:2:0/4:2:2 的 strip/tile（含 LZW/PackBits/Deflate）按 MCU 展开、色度复制）、CIELab 8/16（`TIFFCIELabToRGBInit` + WhitePoint，含 RATIONAL 标签读取）与 ICCLab 8/16（PCS 128/32768 偏移；pdfium 的 libtiff RGBA 不支持，此处按 Technote 4 主动补齐）、ITULAB 8/12（Decode 433，RFC 2301/T.42 默认值；12-bit 自行解包并支持 FillOrder）和 JPEG-in-TIFF（tiff 的 jpeg feature -> zune-jpeg）；content 531/write 218 feature 测试（含 inline BMP、GIF+SMask、palette TIFF、CMYKA、YCbCr、CIELab、JPEG TIFF），CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0；TIFF planar/predicted 子采样 YCbCr、TransparencyMask 与 >1GiB（wasm 256MiB）光栅按 warning skip；多页 TIFF 与动画 GIF 取第一帧（与 pdfium frame 0 一致）。
+- [x] XFA PNG 归一化（2026-12-02）：xfa-png-indexed，painter/writer 改用 `normalize_to_color8`（EXPAND|STRIP_16），indexed 经 PLTE 展开为 RGB、tRNS 变 alpha、1/2/4-bit 灰度与 16-bit 取高字节；新增 `png_dpi` 读 pHYs（px/m, unit 1），`aspect="actual"` 4px@3937px/m=2.88pt；xfa 120/content 453 默认 455 feature/write 208 默认 214 feature/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。
+- [x] XFA PNG writer 验收（2026-12-01）：ba1482b，image-png 下 4x4 RGB PNG -> FlateDecode XFI0，48 字节解压一致；feature 关 warn skip；alpha/indexed skip；write 197/198，gate 829/808/21/0。
+- [x] XFA PNG alpha / SMask（2026-12-02）：xfa-png-alpha，image-png 下 RGBA/GrayAlpha 拆成 RGB/Gray 基图 + 8bpc DeviceGray Flate /SMask（全不透明省略 mask，indexed 仍 skip）；painter 把 alpha 作为 Gray ImageData smask，2x2 alpha 0/128/255 像素断言通过；CLI 转发 image-png 且默认关；write 207 默认 / 211 feature、content 452、CLI 54，13/35 exit 0，gate 829/808/21/0 两种 feature 不变。
+- [x] XFA image writer C+（2026-12-01）：f486d6e，template 内联 base64 JPEG + Fit，DCTDecode Image XObject XFI0；120x120/6167B，80x80 at (18,18)；PNG 由 image-png feature 门控，网络/图片源走 ImageProvider trait；xfa 105/content 449/write 196/CLI 54，gate 829/808/21/0；PNG alpha/href/form runtime/painter 仍 backlog。
+- [x] XFA-2d DataMatrix（2026-11-30）：`f380001`，vendor datamatrix 0.3.3 @af18953（Apache/MIT），10×10/14×14/18×18，hello world 可编码，TCPDF example_050 18×18 bit-identical round-trip；content 431/xfa 60/CLI 53，gate 829/808/21/0。
+- [x] XFA-2d Code 39 checksum / printCheckDigit（2026-12-02）：XFA checksum="auto" 启用 calc_checksum_（cxfa_ffbarcode.cpp:196），Code 39 强制 print_checksum_（:252），mod-43 校验字符同时进入条码与标签；`xfa_code39::check_character` 按 CalcCheckSum（BC_OnedCode39Writer.cpp:63-84）大写、去首尾 *、内部 * 不计和、43 字符表；`encode_with_options` 追加校验字符（ratio 3 时 +16 模块），`123`→`1236`、`ABC123`→`$`、`PDFIUM`→`.`；布局侧小表复刻并追加到标签，`printCheckDigit="false"` 不隐藏（XFA 强制 true）；xfa 128/content 490/write 214(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。
+- [x] XFA-2d 条码人眼可读文本（2026-12-02）：textLocation 默认 below，支持 above/aboveEmbedded/belowEmbedded/none（大小写不敏感，未知值按 below）；仅 1D；白条高 font_size+1、下侧 baseline=widget.bottom+1、上侧=top-font_size、水平居中（embedded 白条宽=文本宽）；文本按编码器规则（Code128C 奇数补 0、Code39 去首尾 * 保留大小写、含空格或无效值不显示）；painter/writer 对 role=barcode 直接采用 run.baseline，writer 复用 emit_text 与字体子集；xfa 127/content 486/write 213(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。
+- [x] XFA-2d Code 128 Code Set C（2026-12-02）：xfa-code128c，`xfa_code128::encode_c` 按两位十进制数编码（Start C 105 + mod 103 校验 + 13 模块 Stop），奇数位补 0（cbc_code128.cpp:40-43），非数字按规范拒绝而不是像 `Encode128C` 抄原始字符码；`123456`=[105,12,34,56,44,106]、68 模块；XFA 类型 `code128C`；xfa 123/content 486/write 212(1 ignored)/CLI 54，13 页 strict exit 0（35 页 0.00524692），gate 829/808/20/1/0。
+- [x] XFA-2d Code 128（2026-12-01）：`3f8b827`，Code Set B（Start B 104/数据/mod 103 校验/13 模块 Stop），`123456`=[104,17..22,16,106]、101 模块、54 黑模块；10 模块 quiet zone、整模块居中、条高填满字段、80 字符上限；空/非 ASCII/超长/过窄/过矮只 warn；content 451/xfa 102/write 195(1 ignored)/CLI 54，strict 13 0.00161651、35 页 0.00524692、gate 829/808/21/0；语料无 Code 128 页。
+- [x] XFA-2d QR 条码（2026-11-29）：`40caab9`，qrcodegen 1.8.0，QR 21x21/218 黑模块；barcode_test MAE 0.01398755→0.01397518，35 页 0.00537592，gate 829/808/21/0。PDF417 补丁（2026-11-30，pdf417-adapt）：vendor/pdf417 + 安全 wrapper，7 列×11 行/188×33 模块，barcode_test 0.01397518→0.01346559，35 页 0.00536136，gate 829/808/21/0。
+- [x] XFA-2f fixed-h 换行 flag（2026-11-30）：`b8c38bd`，--xfa-wrap-fixed；静态 h 文本按宽换行、越过框底丢弃、兄弟不变；默认字节不变；Date_FormCale +0.00031 故保持 opt-in；xfa 74/content 432/write 151/CLI 53，gate 829/808/21/0。
+- [x] XFA-2f Myriad/Minion 字面映射 + 换行默认开（2026-11-30）：Myriad/Minion→Liberation Serif（Times 度量；fgas_fontutils.cpp POSIX 表末位 FreeSerif），strict 13 0.00178900→0.00161651、35 页 0.00536136→0.00524692、Date_FormCale 0.00188083→0.00184782；首行永不丢弃（修 Test_RadioButton）故 wrap_fixed 默认 true、--xfa-no-wrap-fixed 退出；xfa 94/content 437/write 174/CLI 53，gate 829/808/21/0；write 字节有变（内嵌 face）。
+- [x] XFA fixed-h 水平裁切（2026-12-01）：`2a44a0c`，仅显式 h 的静态文本叶子且越过框底（>0.2em 容差）的行设 `XfaTextRun.clip`；painter（q/W/n…Q）与 `write --xfa-pages` 共用 `xfa_marks::text_clip_ops`，逐行裁切、tab 段共用行框；auto-height/无溢出逐字节一致（35 篇 write+render 与 9f010a6 全同）；合成 100pt 框/36×W 不可断 token，painter/writer 墨迹 bbox 同为 (38,39)-(138,48)，框外 0 墨迹；strict 13 基线无回归、35 页 0.00524692、gate 829/808/21/0；xfa 100/content 437/write 182(1 ignored)/CLI 53+4。
+- [x] XFA-2e repeat 单实例内部跨页（2026-11-30）：`40561c0`，实例按直接子项边界拆分，2 实例×5×30pt/100pt → 4 页 3+3+3+1；table 子项原子；显式 y 不拆；35 篇 write 字节不变；xfa 97/content 435/write 174/CLI 53，gate 829/808/21/0。
+- [x] XFA-2e repeat 实例跨页（2026-11-30）：`a8ef1ec`，body 顶层 repeated subform 按实例分页，3×40pt/100pt → 2 页 2+1；单实例超高独占页；35 篇 --xfa-pages 字节一致；xfa 78/content 432/write 160/CLI 53，gate 829/808/21/0；嵌套 repeat/实例内拆分仍 backlog。
+- [x] XFA-2e 表格跨页（2026-11-30）：`9494131`，静态 table 按行边界分片，10×20pt → 5+5 两页；单 row 超高独占页；列宽跨片保持一致；xfa 71/content 432/write 151/CLI 53，gate 829/808/21/0；repeat/nested/header repeat 仍 backlog。
+- [x] XFA-2f tab stops（2026-11-30）：`e2ba14a`，\t 跳默认 36pt / 显式 tabStops/tabDefault；painter/writer 同几何；A\tB=36、双 tab=72；无 tab 字节不变；xfa 85/content 433/write 173/CLI 53，gate 829/808/21/0。
+- [x] XFA-2f tab stops 对齐（2026-11-30）：`30c9dae`，tabStops 支持 left/right/center/decimal（l/r/c/d 及 36ptl 后缀）；right=stop−宽、center=stop−宽/2、decimal 小数点在 stop、无小数点按 right，超宽夹在当前笔位；painter/writer 与 layout 差 <0.5pt；无 tab/默认 tab 字节不变（35 篇 --xfa-pages 全同）；xfa 93/content 434/write 174/CLI 53，strict 13/35 与 gate 829/808/21/0 不变；implicit stop 不携带对齐、仅 ASCII '.' 仍 backlog。
+- [x] XFA-2f 多列 body flow（2026-11-30）：`54412b3`，columnCount/columnWidths/columnGaps，先填满列再换列、列满换页；2 列 5+5、3 列 15+3；单列不变；xfa 68/content 432/write 151/CLI 53，gate 829/808/21/0；列内不拆 item/fixed-h 仍 backlog。
+- [x] XFA-2f 两端对齐（2026-11-30）：`e8ba0cb`，XfaTextRun.word_spacing，非末行按空格拉伸，painter 切片推进、writer TJ；200pt 首行 span 200.0；xfa 65/content 432/write 151/CLI 53，gate 829/808/21/0；多列/fixed-h 仍 backlog。
+- [x] XFA-2e 切片5 writer barcode/UI（2026-11-30）：`3437fa5`，xfa_marks 共享 QR/PDF417/checkMark/combo/round；writer fixture 1297 ops，DisplayList bbox/raster 与 painter 全等；content 416/write 150/CLI 53；image 仍 backlog。
+- [x] XFA-2e 切片4 body 续排（2026-11-30）：`b62dd3e`，layout_pages 按 body 顶层 item 边界分页，模板页不足复用 rest/any/last；合成 10×20pt → 2 页 5+5，PagePosition 仍 5 页；write 输出可抽取；13/35/gate 不回归；table/row body 仍 p1。
+- [x] XFA-2e 切片3 多页 PDF writer（2026-11-30）：`7e9197b`，write --xfa-pages 输出 5 页真实 PDF（text 可抽取、字体子集、border 复用 painter）；page 1 body+furniture，2..N pageArea；默认 write 字节不变；MAE 0.005555/0.003956×3/0.013986；gate 829/808/21/0；body 分页/barcode/image 仍 backlog。
+- [x] XFA-2e 切片2 虚拟多页渲染（2026-11-30）：`b0a75e3`，render N=1..5 借用占位页，p2..p5 画 pageArea furniture；page1 逐字节不变；5 页 ink 3041/2244/2244/2244/6732，35 页 0.00536136，gate 829；PDF 页树/body 分页仍 backlog。
+- [x] XFA-2e 切片1 pageArea 选择/多页布局（2026-11-30）：`e84eeaa`，page_count 由 breakBefore targetType=pageArea 推导（PagePosition 5 页）；first/only/last/rest/any 按 pdfium SimplexDuplex 顺序选择（中间页先出现的 any 先于 rest 胜出）；layout dump/text 的 --page N 映射到 XFA 页；pageArea 自身的 draw/field 子节点进入 layout/text（render 暂不绘制，页 1 像素不变）；PagePosition 1..5 = First/Any/Any/Any/Last；xfa 53/content 403/CLI 50，strict 13 不回归，35 页 0.00537592 不变，gate 829/808/21/0；多页 PDF 输出仍 backlog。
+- [x] XFA-2c2 多行换行（2026-11-29）：`ed2bd3f`，自动高叶子按宽度换行、para lineHeight、叶高按行数；fixture 3 行 + After，短文本逐字节不变；strict/35/bug/gate 不回归；fixed-h/justification/分页仍 backlog。
+- [x] XFA-2c 单行 flow/auto-height（2026-11-29）：`84df147`，无 h 叶子/容器按内容高推进，3 个 draw 20pt 堆叠；strict 13/35/bug 不回归，gate 829/808/21/0；多行换行/分页仍 backlog。
+- [x] XFA-2b 重复子表单（2026-11-29）：`0dd1e7d`，occur 固定高重复 + dataset_tree 保序实例；fixture A/B/C；13 页/35 页/bug_434 不变，gate 829/808/21/0；flow/分页仍 backlog。
+- [x] XFA-2c 单行 flow/auto-height（2026-11-29）：`84df147`，无 h 叶子按 font.size*1.2+上下 inset 计高、tb 子节点按实际内容高推进、无 h 容器不再吃满 area；显式 h/y 行为不变；fixture A/B/C 基线间距 20pt；13 页 0.00178900→0.00178823、35 页 0.00537627→0.00537576，gate 829/808/21/0；多行换行/分页仍 backlog。
+- [x] XFA-2a 静态表格（2026-11-29）：`6fb3bdb`，layout table/row、列宽/行高/cell 排布；fixture 文本齐全；bug_434 0.07247→0.070065，35 页 0.00544513→0.00537627，gate 829/808/21/0；repeat/flow/分页/colspan 仍 backlog。
+- [x] TRICKY-1 构造 fixture（2026-11-29）：`crates/torcular-cli/tests/fixtures/tricky.pdf` 双页同字形、页 1 family `cpop Test`、页 2 `Liberation Sans`；`tests/tricky.rs` 断言两页渲染不同（478 px），证明 TRICKY 走 FreeType hinted outline。
+- [x] Tagged PDF slice 1（2026-11-30）：`ffa7550`，mono surgical 保留 /StructParents+MCID，译文 BDC/EMC 打标；dual→mono 删悬空结构树；text --order structure 读到 4 行译文；789 单测通过，gate 829/808/21/0。
+- [x] P3-ANN-4 inline /Annots（2026-11-30）：`0afb52b`，AnnotationTarget::Inline，原位替换 /Annots[index]；FreeText/Text/markup/widget/choice 均支持；混合数组、id=annots[i]；write 181/content 435/CLI 53，gate 829/808/21/0。
+- [x] P3-ANN-3b 选项级 /Opt（2026-11-30）：`4ea8731`，所有 /Opt 行按 display/export 匹配；未选中项也改 display，未命中字节不动；listbox 多行/共享 shadow；write 172/content 432/CLI 53，gate 829/808/21/0。
+- [x] P3-ANN-3a choice /Opt display（2026-11-30）：`79034ec`，选中项 display 重写，string->[source,translation]，pair 只改 display，共享 /Opt 按字段 shadow；combo/listbox AP 显示译文；write 166/content 432/CLI 53，gate 829/808/21/0；仅选中项、/V 仍译文。
+- [x] P3-ANN-3 choice/listbox/button（2026-11-30）：`6a128b4`，/FT /Ch 的 /Opt//V//I + AP 重建；/FT /Btn 的 /V+/AS；combo 788px、listbox 1645px、check 3845px 全在 widget 内；write 160/content 432/CLI 53，gate 829/808/21/0。
+- [x] P3-FONT-1a2 文本字段 CJK AP（2026-11-28）：`04886d1`，--font 覆盖 /DA 时复用 /FAnn 嵌入，/V 日本 + AP GID；widget Rect 外 0px；write 127/CLI 42 tests；仅注释编辑也可写出。
+- [x] P3-FONT-1a1 FreeText CJK AP（2026-11-28）：`9a42d1f`，--font 子集嵌入 /FAnn（Identity-H/ToUnicode），你好世界 Rect 外 0px；write 126/CLI 42 tests；文本字段 CJK 仍待 FONT-1a2。
+- [x] P3-QA-1 旋转页 QA（2026-11-28）：`04eb953`+`0c09999`，Viewport 映射支持 0/90/180/270；example_060 旋转页 strict pass、outside 0；未旋转数字不变；CLI 42 tests。
+- [x] P3-ANN-2 文本字段 /V 写回（2026-11-28）：`dd118b9`，继承 /FT//V//DA//Rect，/V + /AP 重建，font_coverage 跳过不改 V；text_field Rect 外 0px；write 120/CLI 39 tests。
+- [x] P3-ANN-1 注释文本写回（2026-11-28）：`e9189e5`，FreeText `/Contents`+AP 重建、Text/Highlight 只改 Contents；FreeText Rect 外 diff 0、内 892px；无注释输出逐字节不变；write 115/CLI 36 tests。
+- [x] P3 产品 backlog（2026-11-28）：`docs/notes/p3-gaps.md`；P3-ANN-1 注释写回已派发，P3-ANN-2/XFA/ shaping/CJK 留在表内。
+- [x] T-TYPE-1b 断行/扩框/竖排（2026-11-28）：`b368cda`，CJK 禁则/数字单位不拆、growth-before-shrink、RTL/竖排 unsupported 保留原文；full map 54 行、8 shrink、outside 0、coverage 1.0，CLI 34 tests。
+- [x] T-MAP-1 映射 v2（2026-11-28）：`311b70d`，v1 逐字节不变；v2 按 page+bbox(0.5)+source 匹配，重复 source 不同位置独立，unmatched 报告；CLI 26 tests。
+- [x] T-TYPE-1a reflow 几何（2026-11-28）：`4834b0e`，源行自身 baseline/center 放置 + clamp，coverage<0.9 13→0、负 y 9→0，full map outside 0、mean IoU 0.5825，CLI 18 tests；窄列超宽词按字符断开使行数 196→206。
+- [x] T-REGION-1 区域化与选择性 strip（2026-11-28）：`003cd26`，`page_regions` 共享给 `layout regions`/translate，surgical 只删被翻译的行；半量 map 保留 132 条未翻译行、0 丢失，1pt 蒙版外仅 20/81k AA 像素。
+- [x] T-WB-1/T-WB-2 无损写回（2026-11-28）：`strip_text_in_place` + `translate --surgical`，3bigpreview/3_interpolate/10228056 的 mask-out diff 全 0，页面 id/Annots 保留；默认非 reflow 路径改用 `line_text`，不再空匹配。
+- [x] 翻译写回登记（2026-11-28）：`docs/notes/translate-gaps.md`；T-WB-1 非破坏性 mono 写回已派发，T-REGION-1/T-QA-1 待 T-WB-1，T-TYPE-1/T-MAP-1 为 P2。
+- [x] 渲染缺口登记（2026-11-28）：`docs/notes/render-gaps.md` 汇总剩余任务与验收（R-AA-2 描边/裁剪解析覆盖率、XFA-1 M3a、XFA-2 结构、FORM-1、TRICKY-1、CJK-1），作为后续派发依据；P0/P1 无未登记项。
+- [x] 块级归因（2026-11-27）：`raster-live-diff.py` 默认按 32 px 网格输出每页最差块、全语料最差块和 `peak` 排名；`--blocks 0` 退回纯页面级报告。
+- [x] 块类型归因（2026-11-27）：`torcular render --type-map` 输出 text/image/vector/tiling/shading 五类内容图（按 shading < vector < tiling < image < text 优先级绘制 bbox，跳过页面级底色）；`raster-live-diff.py --types` 只看差异像素投票，块行输出 `kind=`。全量 829 页 2m16s。
+- [x] OCG 可见性（2026-11-27）：`octest.pdf` 的 "Design" 文本在渲染中缺失，根因是 OCG `/Intent [/Design]` 未处理——pdfium 的 `HasIntent(.., "View", "View")` 对非 View/All 的 Intent 返回 false，`LoadOCGState` 随即返回可见（`cpdf_occontext.cpp:139-142`）；我们按 BaseState OFF 把它隐藏了。已按 pdfium 规则改为非 View/All Intent 的 OCG 强制可见，加测试 `ocg_with_design_intent_is_visible_under_base_state_off`；`octest` us-live 0.00086→0.00000。
+- [x] 区域化（2026-11-27）：`torcular layout regions` 输出 `torcular.layout-regions.v1`——text_lines（item 层字形 bbox）+ image/vector/tiling/shading 合并区域 + 每行的 `overlaps`（ratio/page_ratio/background）；文档 `docs/notes/layout-regions.md`。
+- [ ] 翻译层消费 `layout regions`：text_lines 作为翻译单元，`regions` 作为保留区；`background=false` 且 ratio 高的行（图上文字、图案内文字）单独处理，不参与普通重排。
+- [x] 路径 paint-time CTM（2026-11-27）：`bug_cm_rotate.pdf` 的第一条路径在构造后 `cm` 再 `S`，pdfium/MuPDF/Ghostscript/pdf.js 都会旋转，我们按构造时 CTM 固定。改为在 emit 时用 `current ∘ begin⁻¹` 重映射（W/裁剪同步），us-live 0.00073→0.00018；测试 `a_path_built_before_a_cm_is_stroked_with_the_paint_time_ctm`。
+- [x] OCG `/Usage /View /ViewState`（2026-11-27）：按 pdfium `LoadOCGState` 的顺序，ViewState 覆盖 BaseState/ON/OFF；测试 `ocg_usage_view_state_overrides_the_configuration`。
+- [x] 无 `/AP` 的 `/Text` 注释默认图标（2026-11-27）：按 pdfium `GenerateTextAP`（cpdf_generateap.cpp:1234-1251）在 /Rect 左下生成 20x20 便签（黄底、1 pt 黑框、4 pt 尾巴、三条内线），并把放置/裁剪矩形扩到 20x20；测试 `text_annotation_without_ap_generates_the_note_icon`；`annotation_text` us-live 0.00039→0.00001。
+- [x] OCG `/AS` usage-application dictionary（2026-11-27）：同时解析 legacy 成对形式与 pdfium 的读法（`/Event` + `/OCGs` + `/View << /ViewState >>`）；缺少 `/View` 时保持配置状态（octest 的 AS 条目没有 `/View`，初版错误地默认 ON 导致 0.012 回归，已修正）；测试 `ocg_as_view_state_overrides_base_state`。
+- [x] 注释可见性模式（2026-11-27）：`AnnotationVisibility::{Screen,Print,All}` + `render/layout regions --annotations screen|print|all`；默认 Screen（规范），Print 显示 NoView、All 复现 pdfium/pdf.js 位图行为；测试 `annotation_visibility_modes_control_invisible_and_noview`。
+- [x] Widget 主题边框（2026-11-27）：无 `/MK /BC` 且无 `/BS` 的控件默认 1 pt 0.749 灰边框，未勾选框/空字段可见；pdfium 是 bevel（上浅下深），我们为实色，`check_box_no_color` 0.00028→0.00025。
+- [x] Widget 主题 bevel（2026-11-29）：无 `/MK /BC` 的控件边框由 1 pt 实色 0.749 改为 pdfium `DrawBorder` 的 bevel——1 pt 跨控件边，上/左半带 242、下/右半带与外圈 174；显式 `/MK /BC` 仍走实色，非 Solid `/BS` 仍走 `emit_free_text_border`。`check_box_no_color` us-live 0.00025→0.00012、golden 0.00135→0.00128，raster gate 829/808/21/0 不变；测试 `widget_theme_frame_is_a_bevel_without_a_border_colour`、`widget_explicit_border_colour_keeps_the_solid_frame`。
+- [x] XFA 静态布局/渲染（2026-12-03 关闭）：XFA 布局/painter/writer 已覆盖多 pageArea、重复实例分页、表格、条码、图像（JPEG/PNG/BMP/GIF/TIFF）、字体继承与 M3a 控件；13 页 strict 0.001789，35 页均值 0.00524692。动态 XFA/FormCalc 脚本仍不执行（独立项，不再是静态渲染缺口）。nt `xfa-spike` 在隔离 worktree 调查可行性与最小切片（P3）。
+- [x] TRICKY 字体的 hinted outline（2026-11-28）：`face_is_tricky` + 仅对 `FT_FACE_FLAG_TRICKY` 的 glyf 走 `glyph_outline_events(.., true)`；CLI 默认启用 `freetype-hinting`，`TORCULAR_HINTING=1` 仍可全量 A/B，CFF 替代分支改由该 env 控制。测试用 family 改名 `cpop Test` 的 Liberation（TRICKY 为真）与普通 Liberation（hinting 改变轮廓）；系统字体 653 个扫描 0 个 TRICKY，gate 829/808/21/0 不变。
+- [x] 注释 Off 状态（2026-11-27）：块级归因首轮跑出 `check_box_no_color.pdf` 页面 MAE 仅 0.00295 但单块 0.746——`/AS /Off` 且 `/N` 只有 `/Yes` 时借用了 Yes 外观，画出了未勾选框里的勾。已改为“命名状态在 /N 中缺失就不画”，加回归测试 `widget_off_state_does_not_borrow_the_yes_appearance`；us-live 0.00295→0.00028。
+- [x] tiny-skia 分支 torcular-aa（2026-12-03 关闭）：当前没有可归因的渲染残差；`3_interpolate_image` 是 CalRGB 样本策略（规范/pdf.js 而非 pdfium），`3bigpreview` 是 pdfium 平铺步进缺陷 + 替代字体，`1m_diff_lsjdf` 是损坏文件恢复分歧，均已登记 known-differences；`scan::exact_aa` A/B 判定不可启用，分支不推进。
+- [x] 远距离空格 / viewer item 层（2026-12-03 关闭）：解释器把退化矩阵的空格记为下一 glyph 的 synthetic_space_before，新 run 也会补空格（测试 `synthetic_space_survives_a_run_split`），FRC_33/34/37 输出保留词分隔；web `text-layer.js`/`buildTextLayer`/`pageText` 已消费 item 层，`page_text_items` 提供 item/line/column/eol。CLI 默认 text 仍走 run-based 以保持 T2 基线，这是接口保留的选择，不再是缺口。

@@ -1,0 +1,9 @@
+# Golden-image differences that are reference-level, not drawing errors.
+#
+# Torcular blits the same FreeType LCD bitmaps as pdfium; the remaining
+# entries are pages whose text cannot match because the checked-in golden
+# was produced with a different font choice for an unembedded face.
+
+[[difference]]
+path = "fx/text/ch_1.pdf"
+reason = "unembedded GBK CID fonts; the golden uses a different CJK face than pdf.js's sans-serif generic"

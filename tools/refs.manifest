@@ -1,0 +1,37 @@
+# Pinned reference trees.  One record per line:
+#
+#   <path relative to refs/> <TAB> <licence file relative to the tree, or ->
+#
+# tools/check-refs.sh --write turns this into refs.lock with the upstream URL,
+# commit and licence hash.  A path may contain a nested repository (docling,
+# mineru); the pin is per repository, not per parent directory.
+engines/pdfium	LICENSE
+engines/pdf.js	LICENSE
+rust/pdfium-render	LICENSE.md
+rust/hayro	LICENSE-MIT
+rust/pdfcraft	LICENSE-MIT
+rust/pdf_oxide	LICENSE-MIT
+rust/lopdf	LICENSE
+rust/krilla	LICENSE_MIT
+rust/harumi	-
+rust/liteparse	LICENSE
+rust/pdf-inspector	LICENSE
+rust/anydoc	LICENSE
+rust/retain-pdf	LICENSE
+translate/BabelDOC	LICENSE
+translate/PDFMathTranslate-next	LICENSE
+layout/kreuzberg	LICENSE
+layout/opendataloader-pdf	LICENSE
+layout/docling/docling	LICENSE
+layout/docling/docling-core	LICENSE
+layout/docling/docling-ibm-models	LICENSE
+layout/docling/docling-parse	LICENSE
+layout/mineru/MinerU	LICENSE.md
+layout/mineru/DocLayout-YOLO	LICENSE
+layout/mineru/PDF-Extract-Kit	LICENSE.md
+layout/embed-pdf-viewer	LICENSE
+verify/veraPDF-library	LICENSE.GPL
+verify/veraPDF-model	LICENSE.GPL
+verify/veraPDF-parser	LICENSE.GPL
+misc/tree-sitter-language-pack	LICENSE
+misc/code-review-graph	LICENSE

@@ -1,0 +1,455 @@
+-- allium: 3
+-- Torcular L1 — font resolution and text decoding.
+--
+-- Extracted 2026-11-08 from the pinned pdfium and pdf.js trees after the
+-- `/Differences` early-return defect showed that the earlier specs covered
+-- only the normal path.  Every rule below names the non-obvious behaviour,
+-- the reference evidence, and the Torcular status: implemented, partial or
+-- missing.  Partial/missing rules are contracts to satisfy, not descriptions
+-- of current behaviour; the gap register is docs/notes/spec-extraction.md.
+--
+-- Oracle precedence for this file: pdf.js decides text semantics (decoded
+-- characters and run text), pdfium decides glyph identity/geometry/widths.
+-- Where the two references disagree, the disagreement is stated in the rule.
+
+rule EmbeddedCMapStreamDrivesCodeSplittingAndCids {
+    when: Type0FontShown(font, string)
+    requires:
+        -- A stream /Encoding declares codespace ranges plus cidchar/cidrange
+        -- entries; mixed 1/2/4-byte codes are legal.
+        EncodingIsStream(font)
+    ensures:
+        -- Split on the longest matching codespace; an unmatched byte consumes
+        -- exactly one byte as code 0.  CID comes from the stream map (0 when
+        -- absent), never from a fixed two-byte slice.
+        CodeSplit(string) = LongestCodespaceMatch(string)
+        CidOf(code) = StreamCidMap(code)
+        -- [implemented] 2026-11-08: /Encoding streams are parsed for
+        -- codespace ranges and cidchar/cidrange entries; splitting picks the
+        -- longest matching codespace, an unmatched byte consumes one byte,
+        -- and a missing CID is 0.  usecmap resolves the vendored predefined
+        -- tables.  Regression test
+        -- embedded_cmap_stream_drives_code_splitting_and_cids.
+}
+
+rule PredefinedCmapNameResolvesThroughItsTable {
+    when: Type0FontShown(font, string)
+    requires:
+        -- Predefined CMaps outside Identity-H/V (UniJIS-*, UniKS-*, UniCNS-*,
+        -- Big5/EUC, GBK2K, UniGB-UCS2-H, ...) carry their own code->CID table.
+        PredefinedCmapName(font) present
+    ensures:
+        -- CID and decoded text come from that CMap's map, not CID=code with a
+        -- two-byte slice; /W lookup uses the mapped CID.
+        CidOf(code) = PredefinedCid(font, code)
+        DecodedText(code) = PredefinedUnicode(font, code)
+        -- [implemented] 2026-11-09: the complete pdf.js bcmap set (168
+        -- tables) is vendored; every standard name resolves through its
+        -- table, and vertical tables inherit the horizontal base
+        -- (regression test remaining_standard_cmaps_load).
+}
+
+rule SymbolAndDingbatsUseTheirOwnEncodings {
+    when: SimpleFontWithoutEncodingShown(font, code)
+    requires:
+        -- /BaseFont is Symbol or ZapfDingbats (embedded or substituted).
+        IsSymbolFamily(font) or IsDingbatsFamily(font)
+    ensures:
+        -- Codes decode through the Adobe Symbol/ZapfDingbats tables; a bare
+        -- StandardEncoding mapping is wrong, and widths are the symbol face's
+        -- metrics, not Helvetica's.
+        DecodedText(code) = AdobeSymbolOrDingbatsTable(font, code)
+        WidthOf(code) = SymbolFaceWidth(font, code)
+        -- [implemented] 2026-11-08: Symbol/ZapfDingbats use the PDFium
+        -- code->Unicode tables and the substitute face's glyph width, so a
+        -- WinAnsi /Encoding name cannot turn Alpha into Latin 'A'.
+        -- Regression test symbol_and_dingbats_use_their_own_encodings.
+}
+
+rule ToUnicodeMissFallsBackToEncodingText {
+    when: TextDecoded(font, code)
+    requires:
+        -- /ToUnicode exists but has no entry for this code (partial map).
+        ToUnicodePresent(font)
+    ensures:
+        -- The /Encoding /Differences (or Adobe collection) mapping supplies
+        -- the text; an absent entry is not decoded as U+FFFD or a raw byte.
+        DecodedText(code) = EncodingText(font, code)
+        -- evidence: pdfium cpdf_simplefont.cpp:123-133,
+        -- cpdf_truetypefont.cpp:75-111; pdf.js evaluator.js:3973-3981,
+        -- fonts.js:226-241.
+        -- [implemented] 2026-11-08: simple_text is built even with
+        -- ToUnicode present; decode prefers ToUnicode then the base map.
+        -- gap (before fix) F4
+}
+
+rule DifferencesNamesArePerNameTolerant {
+    when: SimpleFontEncodingParsed(font)
+    requires:
+        -- A /Differences name is missing from the AGL (uniXXXX, uXXXXX, Gxx,
+        -- g00xx, Cdd, f_h) or a code lies above 255.
+        DifferencesPresent(font)
+    ensures:
+        -- Only the unknown code is unmapped.  The remaining Differences/base
+        -- mapping and the glyph-name table survive for text and outlines.
+        UnknownNameLeavesOnlyItsCodeUnmapped(font)
+        -- [implemented] 2026-11-08: an unknown AGL name leaves only its own
+        -- code unmapped, out-of-range codes skip their names, unknown entry
+        -- types are ignored, and later names still apply.  Regression test
+        -- unknown_differences_names_leave_only_their_code_unmapped.
+}
+
+rule SubsetCffCharsetNamesResolveSparseDifferences {
+    when: SimpleFontOutlineRequested(font, code)
+    requires:
+        -- An embedded non-CID CFF whose charset spells glyphs with plain AGL
+        -- names, while /Encoding has a base encoding and /Differences that
+        -- define only some codes (typically the fi/ff/ffi ligatures).
+        SparseCffDifferences(font)
+    ensures:
+        -- The code resolves through its decoded character to the charset's
+        -- own glyph name; the missing /Differences entry does not drop the
+        -- glyph and the page does not fall back to layout boxes.
+        Glyph(font, code) = CharsetGlyph(font, DecodedCharacter(font, code))
+        -- evidence: pdfium builds code→name from the base encoding plus
+        -- /Differences (cpdf_fontencoding.cpp) and resolves the name through
+        -- the CFF charset; pdf.js fonts.js CFFFont resolves non-CID glyphs
+        -- through the charset name table as well.
+        -- [implemented] 2026-11-09: charset_pos_by_unicode falls back to the
+        -- charset's AGL names when no uniXXXX entry matches.  Fixes the
+        -- BabelDOC Shaker2Lancet pages, which previously rendered every
+        -- glyph as a placeholder box.  Regression test
+        -- plain_agl_charset_names_resolve_without_differences.
+}
+
+rule TrueTypeSimpleGlyphResolvesByNameThenCharmap {
+    when: EmbeddedSimpleFontShown(font, code)
+    requires:
+        -- The face has a (3,1)/(1,0)/(3,0) cmap and the code has an Adobe
+        -- encoding name.
+        EmbeddedTrueType(font)
+    ensures:
+        -- Glyph = name -> Unicode -> cmap, with .notdef mapped to space and a
+        -- name-index fallback; a (3,0) table's 0xF000-0xF0FF codes are masked
+        -- to eight bits and the post table fills missing codes.
+        GlyphOf(code) = CmapOf(UnicodeOf(EncodingName(font, code)))
+        -- [implemented] 2026-11-09: an embedded simple TrueType resolves the
+        -- Differences name -> Unicode -> cmap, then the post/CFF glyph name,
+        -- before falling back to the decoded text; .notdef maps to space.
+        -- A face with only a (3,0) cmap uses the 0x00/0xF0/0xF1/0xF2 code
+        -- prefixes even when the font is non-symbolic.  Regression tests
+        -- truetype_simple_glyph_prefers_the_encoding_name and
+        -- truetype_cmap_mask_and_post_name_fallback.
+}
+
+rule SymbolicTrueTypeSelectionRewritesBaseEncoding {
+    when: SymbolicTrueTypeSimpleFontShown(font, code)
+    requires:
+        -- The face has a Windows Symbol (3,0), MacRoman (1,0) or no cmap.
+        SymbolicTrueType(font)
+    ensures:
+        -- (3,0) is preferred for symbolic fonts; a symbolic font's WinAnsi or
+        -- MacRoman base encoding is rewritten to the table it supports; with
+        -- no cmap glyph id = code - FirstChar + 3.
+        CharmapForSymbolic(font) in [WindowsSymbol, MacRoman]
+        GlyphOf(code) = FirstCharOffsetOrCharmap(font, code)
+        -- [implemented] 2026-11-09: symbolic simple TrueType faces use
+        -- the (3,0) cmap through the 0x00/0xF0/0xF1/0xF2 prefixes, or raw
+        -- MacRoman (1,0) codes; no cmap maps code - FirstChar + 3
+        -- (cpdf_truetypefont.cpp:20-30,58-145,242-253).  Covered by
+        -- symbolic_truetype_uses_windows_symbol_cmap_and_first_char_fallback.
+}
+
+rule VerticalOriginDefaultsToHalfWidthAndDw2 {
+    when: VerticalCIDGlyphShown(font, code)
+    requires:
+        -- Identity-V or -V CMap and no /W2 entry for the CID.
+        IsVertical(font)
+    ensures:
+        -- Origin = (x - (w/2)*fs/1000, y - DW2[0]*fs/1000), with DW2[0]
+        -- defaulting to 880; it is never (0, 0).
+        OriginOf(code) = HalfWidthAndDefaultDw2(font, code)
+        -- [implemented] 2026-11-08: DW2[0] and DW2[1] are parsed
+        -- separately (defaults 880 and -1000); without /W2 the origin is
+        -- (width/2, DW2[0]), and the outline is translated by
+        -- (-v1x, -v1y)*font_size/1000 like pdfium
+        -- (cpdf_cidfont.cpp:599-616, cpdf_font.cpp:479-481).  Covered by
+        -- vertical_origin_uses_half_width_and_dw2_origin.
+}
+
+rule Type3GlyphUsesCharProcWidthAndFontBox {
+    when: Type3GlyphUsed(font, code)
+    requires:
+        -- /Widths entry is zero/absent, the CharProc name exists only in the
+        -- base encoding, or the box comes from /FontBBox.
+        IsType3(font)
+    ensures:
+        -- Width = d0/d1 wx * FontMatrix[0] in thousandths; the CharProc name
+        -- resolves through the base encoding when Differences lacks it;
+        -- bbox = FontBBox * FontMatrix * 1000.
+        WidthOf(code) = D0OrD1Width(font, code) * FontMatrixA(font)
+        -- [implemented] 2026-11-09: a non-zero /Widths entry wins, else the
+        -- CharProc's d0/d1 wx; names missing from /Differences resolve
+        -- through the base encoding, and /FontBBox is transformed by
+        -- /FontMatrix (cpdf_type3font.cpp:76-86,186-198,
+        -- cpdf_type3char.cpp:58-84).  Covered by
+        -- type3_width_falls_back_to_charproc_d0_and_font_bbox.
+}
+
+rule Type1SeacComposesComponents {
+    when: Type1OrType2GlyphDrawn(font, code)
+    requires:
+        -- The charstring carries seac (Type1) or a four-argument endchar
+        -- (Type2/CFF).
+        CharstringHasSeac(font, code)
+    ensures:
+        -- Outline = base glyph + accent at (adx, ady).  A seac glyph draws
+        -- nothing only when a component is genuinely unresolvable.
+        OutlineOf(code) = BasePlusAccent(font, code)
+        -- [implemented] 2026-11-09: Type1 `seac` runs both components
+        -- through the Type1 lookup (stet's interp applies adx - asb +
+        -- base_lsb); a CFF four-argument `endchar` resolves its
+        -- StandardEncoding component names through the charset and
+        -- translates the accent by (adx, ady).  Covered by
+        -- type1_seac_composes_base_and_accent and
+        -- cff_endchar_seac_draws_base_and_accent_at_its_offset.
+}
+
+rule MissingWidthUsesFaceMetricsNotStandard14 {
+    when: SimpleFontWidthRequested(font, code)
+    requires:
+        -- /Widths absent or empty, the code is out of range, or the glyph id
+        -- is invalid (0xffff).
+        WidthsMissing(font) or CodeOutsideWidths(font, code)
+    ensures:
+        -- Width = face advance when /Widths is absent; MissingWidth when
+        -- present and out of range; the space glyph width for a non-embedded
+        -- font with a missing glyph.  An empty /Widths array is not a licence
+        -- to apply standard-14 metrics.
+        WidthOf(code) = FaceAdvanceOrMissingWidth(font, code)
+        -- [implemented] 2026-11-09: /Widths entries win (MissingWidth fills
+        -- codes outside the array); without /Widths an embedded face uses
+        -- its own advance, a non-embedded substitute its glyph (or space)
+        -- advance, and only standard-14 names keep the built-in table.  An
+        -- empty /Widths array therefore yields MissingWidth/0, not
+        -- Helvetica widths (cpdf_facebasedsimplefont.cpp:106-166).  Covered
+        -- by missing_widths_use_face_advance_and_missing_width.
+}
+
+rule CidToGidAbsentResolvesThroughCharset {
+    when: EmbeddedCIDFontGlyphRequested(font, code)
+    requires:
+        -- /CIDToGIDMap is absent or /Identity, or the program is an
+        -- sfnt-wrapped CID-keyed CFF.
+        CidToGidAbsent(font)
+    ensures:
+        -- sfnt CID-keyed CFF: GID = CFF charset position.  Otherwise GID =
+        -- face charmap(Unicode) when the CMap has a direct code->CID table;
+        -- CID=GID only for bare CFF with no such table.
+        GlyphOf(code) = CharsetPositionOrCharmap(font, code)
+        -- [implemented] 2026-11-09: embedded CIDFontType2 with a predefined
+        -- CMap and no /CIDToGIDMap maps the code through the face charmap;
+        -- an sfnt-wrapped CID-keyed CFF maps the CID through its charset
+        -- position.  Regression tests
+        -- embedded_cid_truetype_with_predefined_cmap_uses_face_charmap and
+        -- sfnt_cid_keyed_cff_maps_cid_through_charset.
+}
+
+rule PredefinedCmapMissMapsToCidZero {
+    when: PredefinedCMapFontShown(font, code)
+    requires:
+        -- A supported non-Identity predefined CMap has no entry for the code.
+        PredefinedCMap(font)
+    ensures:
+        -- CID = 0 (notdef glyph and /DW width), not the raw code.  pdf.js
+        -- disagrees (code fallback), so this rule follows pdfium for glyph
+        -- geometry; the text side remains a registered disagreement.
+        CidOf(code) = 0
+        -- [implemented] 2026-11-09: a loaded predefined map miss returns 0,
+        -- so /W lookup and glyph selection use .notdef; Identity fonts
+        -- still use the raw code.  Covered by
+        -- predefined_type0_encoding_uses_its_cid_table.
+}
+
+rule MalformedToUnicodeSectionDropsOnlyThatSection {
+    when: ToUnicodeStreamParsed(font)
+    requires:
+        -- Independent bfchar/bfrange sections, duplicate codes, or an
+        -- /Adobe-*-UCS2 usecmap reference.
+        ToUnicodePresent(font)
+    ensures:
+        -- A malformed section is dropped alone (a count mismatch never
+        -- partially applies), later duplicate codes win, and codes missing
+        -- from bf ranges fall back to the named Adobe collection.
+        ValidToUnicodeSectionsKept(font)
+        LastDuplicateWins(font)
+        -- [implemented] 2026-11-09: each bfchar/bfrange section is parsed
+        -- under its declared count; a mismatch or malformed line drops that
+        -- section alone and later duplicate codes win.  `usecmap` resolves
+        -- misses through the named Adobe UCS2 collection (Japan1, GB1,
+        -- CNS1, Korea1).  Regression tests
+        -- malformed_to_unicode_section_drops_only_that_section,
+        -- to_unicode_duplicate_codes_last_wins and
+        -- to_unicode_usecmap_falls_back_to_adobe_collection.  Gap F14 closed.
+}
+
+rule BfRangeMultiUnitIncrementsWithCarry {
+    when: BfRangeWithMultiUnitDestination(range, code)
+    requires:
+        -- The destination hex string is longer than one UTF-16 unit
+        -- (surrogate pair).
+        MultiUnitDestination(range)
+    ensures:
+        -- Each next code increments the last unit and propagates carry into
+        -- the preceding units; it never emits a wrapped lone low surrogate.
+        UnicodeOfNextCode(range, code) = IncrementWithCarry(range, code)
+        -- [implemented] 2026-11-09: lopdf adds the delta as a big-endian
+        -- base-65536 sequence, carrying into preceding units like pdfium
+        -- StringDataAdd (cpdf_tounicodemap.cpp:31-47).  The existing
+        -- bfrange_target_overflow test now expects <D83E,0000>.
+}
+
+rule ChineseTrueTypeWithoutProgramBecomesGbkCid {
+    when: FontDictionaryLoaded(subtype, base_font, descriptor)
+    requires:
+        -- Subtype TrueType, base name starts with the four-byte Chinese
+        -- family name, and the descriptor has no /FontFile2.
+        IsTrueType(subtype)
+        BaseFontHasChineseFamily(base_font)
+        NoFontFile2(descriptor)
+    ensures:
+        -- Treat it as a GBK-EUC-H CID font over Adobe-GB1: two-byte codes,
+        -- GB1 CID->Unicode, widths 500 for 0x20-0x7E when /W is absent.
+        FontIsTreatedAsGbkCid(font)
+        -- [implemented] 2026-11-09: the five GBK-encoded family names become
+        -- a GBK-EUC-H/Adobe-GB1 composite font with ASCII width 500 and GBK
+        -- code splitting (cpdf_font.cpp:43-50,316-330,
+        -- cpdf_cidfont.cpp:887-901).  Covered by
+        -- chinese_truetype_without_program_becomes_gbk_cid_font.
+}
+
+rule StandardFontCidBaseTableSurvivesPartialToUnicode {
+    when: NonEmbeddedIdentityCidFontShown(font, code)
+    requires:
+        -- /Encoding is Identity-H/V, the descendant has no embedded program,
+        -- and /ToUnicode is partial.
+        StandardFontCid(font)
+    ensures:
+        -- The standard-font glyph-order table is the base text map; ToUnicode
+        -- overrides individual codes instead of replacing the table.
+        BaseTextOf(code) = StandardFontCidTable(font, code)
+        -- [implemented] 2026-11-09: standard_font_cid stays set when a
+        -- /ToUnicode exists; decode tries ToUnicode per code and then the
+        -- glyph-order table (pdfium cpdf_cidfont.cpp:318-333, pdf.js
+        -- standard_fonts.js).  Covered by
+        -- standard_font_cid_base_table_survives_partial_to_unicode.
+}
+
+rule SubstituteGlyphSpacingMatchesDeclaredWidth {
+    when: NonEmbeddedSimpleFontGlyphDrawn(font, code)
+    requires:
+        -- /Widths exists, the font is not vertical or standard-14, and the
+        -- substitute is not a generic face identical to the request.
+        SubstituteFont(font)
+        WidthsPresent(font)
+    ensures:
+        -- The substitute outline is placed/scaled so its natural advance
+        -- matches the declared width (origin shift or x-scale), not drawn at
+        -- nominal size with only the PDF advance.
+        PaintedAdvance(font, code) = DeclaredWidth(font, code)
+        -- [implemented] 2026-11-09: with /Widths on a non-embedded,
+        -- non-standard, horizontal font, the substitute outline is x-scaled
+        -- to the declared width or shifted by half the excess, never drawn
+        -- at nominal width (cpdf_font.cpp:242-266,451-475).  Covered by
+        -- substitute_glyph_spacing_matches_declared_width.
+}
+
+rule DifferencesTextUsesStandardAglWithCodeFallbacks {
+    when: SimpleFontTextDecoded(font, code)
+    requires:
+        -- A /Differences glyph name is the text source only when the
+        -- standard AGL knows it; unknown names leave the base-encoding
+        -- text for the codes they do not name.
+        true
+    ensures:
+        -- pdf.js _simpleFontToUnicode (evaluator.js:3861-3961): AGL
+        -- lookup, then Gxx/gxxxx/Cdd/cdd char-code heuristics — the C/c
+        -- family reads decimal first and rebuilds the WHOLE map in hex
+        -- when any name fails decimal yet parses hex (forceGlyphs,
+        -- evaluator.js:3917-3925).  A non-AGL name like "triangle" or
+        -- "LW010000" leaves the code to char-code identity / base text.
+        TextFor(code) = AglLookup(DifferencesName(font, code))
+            else CodeHeuristic(DifferencesName(font, code))
+            else BaseEncodingText(font, code)
+        -- ".notdef" contributes no text; named codes suppress the base
+        -- encoding for their code only.
+        NamedSuppressesBase(font, code)
+        -- evidence: pdf.js bug1011159 (custom "LW010000" keeps U+00A6,
+        -- not StandardEncoding florin); issue9655_reduced (hex-only Cxx
+        -- names); regression tests in font.rs, 2026-11-11.
+        -- [implemented] 2026-11-11: differences_name_text in font.rs with
+        -- the AGL-restricted table generated from the pinned pdf.js
+        -- glyphlist via tools/oracle/gen-agl.py.
+}
+
+rule NoEncodingDefaultsByConstruction {
+    when: SimpleFontWithoutEncodingEntry(font)
+    requires:
+        -- The descriptor /Flags decide symbolic vs nonsymbolic and are
+        -- read before the encoding ladder runs.
+        true
+    ensures:
+        -- pdf.js evaluator.js:3818-3839: StandardEncoding normally,
+        -- WinAnsiEncoding for a TrueType without the Nonsymbolic flag,
+        -- MacRomanEncoding for a symbolic font; Symbol/Dingbats/
+        -- Wingdings name heuristics apply to non-embedded fonts only.
+        DefaultEncoding(font) =
+            if Symbolic(font) then MacRomanEncoding
+            else if TrueType(font) and not Nonsymbolic(font) then WinAnsiEncoding
+            else StandardEncoding
+        -- issue894572 (TSCInaimathi MacRoman), issue7580 (nonsymbolic
+        -- Standard "ae"/"oslash"), issue8697 regression guard.
+        -- [implemented] 2026-11-11: descriptor parsed before the ladder;
+        -- builtin Symbol table requires the exact name "Symbol" after
+        -- subset-prefix stripping (issue8697 SegoeUISymbol).
+}
+
+rule ToUnicodeCarriesAstralCodepoints {
+    when: CidTextDecoded(font, cid)
+    requires:
+        -- The Adobe UCS2 bcmaps pack non-BMP codepoints as a UTF-16
+        -- surrogate pair inside the 32-bit value.
+        true
+    ensures:
+        -- Japan1-UCS2 CID 13706 stores D842 DFB7 = U+20BB7.  pdf.js reads
+        -- the pair as two UTF-16 units (its multi-byte fix for
+        -- issue16176.pdf); truncating to u16 drops the entry and the CID
+        -- falls back to the raw char.
+        CidToUnicode(font, cid) unpacks SurrogatePairToCodepoint(value)
+        -- evidence: issue16176 (U+358A -> U+20BB7), issue2884_reduced;
+        -- regression test japan1_ucs2_unpacks_surrogate_pairs.
+        -- [implemented] 2026-11-11: CidMap widened to u32 + unpack in
+        -- cmap.rs insert().
+}
+
+rule ToUnicodeQuirksAreLenient {
+    when: ToUnicodeCMapParsed(stream)
+    requires:
+        -- Real-world producers (pdfapi2 and friends) write CMaps that
+        -- violate strict-grammar expectations.
+        true
+    ensures:
+        -- pdf.js reads bfchar/bfrange blocks until the end marker,
+        -- ignoring declared counts (counts are hints).  A value dict
+        -- without /D, a /Names indirect reference and the misspelled
+        -- "currendict" tail word are all tolerated; 1-byte keys resolve
+        -- 2-byte codes by numeric value; the empty shell CMap (0 entries)
+        -- does not count as a usable map.
+        EntriesRead(stream) = ReadUntilEndMarker(stream)
+        Lookup(code, len) falls back to NumericValueAcrossBuckets(code)
+        ShellCMap(stream) implies ToUnicodeUnusable(stream)
+        -- evidence: issue9949 (miscounted bfchar), bug921409 (currendict),
+        -- bug898853 (1-byte keys, "Canadian"), issue1350 (empty shell);
+        -- vendor/lopdf tests, 2026-11-11.
+        -- [implemented] 2026-11-11.
+}

@@ -1,0 +1,584 @@
+-- allium: 3
+-- Torcular L0/W — parser recovery, cross-reference, encryption and writer
+-- invariants that the earlier writer spec did not state.
+--
+-- Extracted 2026-11-08 from pdfium `core/fpdfapi/parser`, pdf.js
+-- `src/core/xref.js`, `parser.js`, `crypto.js` and the vendored lopdf fork.
+-- These are hostile-input and incremental-update contracts, not ISO
+-- restatements.
+--
+-- Oracle precedence: ISO 32000 first.  pdfium and pdf.js are the recovery
+-- references; where they disagree the safer behaviour is stated.
+
+rule DecodedObjectStreamsAreBounded {
+    when: DocumentRead(document)
+    requires:
+        -- An ObjStm or /Type /XRef stream is decoded eagerly.
+        StreamIsObjectContainer(stream)
+    ensures:
+        -- A default per-stream output ceiling is active; decode fails with a
+        -- memory-limit diagnostic instead of allocating attacker-controlled
+        -- output.  The ceiling is not opt-in.
+        DecodedSize(stream) <= MaxDecompressedSize
+        -- evidence: pdfium fpdf_parser_decode.cpp:41,294,
+        -- fxcodec/flate/flatemodule.cpp:59; pdf.js has no cap
+        -- (parser.js:702-735) - disagreement.
+        -- [implemented] 2026-11-08: PdfFile::document uses a 64 MiB
+        -- per-stream ceiling for eagerly decoded object/xref streams
+        -- (DEFAULT_MAX_DECOMPRESSED_SIZE); content/image streams keep their
+        -- own lazy limits.  Gap P1 closed.
+}
+
+rule XrefEntriesObeyRevisionAndGeneration {
+    when: CrossrefResolved(object_number)
+    requires:
+        -- The same object number appears as free, normal or compressed in
+        -- multiple xref sections.
+        MultipleCrossrefSections(object_number)
+    ensures:
+        -- A newer free entry shadows older live entries; an existing higher
+        -- generation beats a lower-generation normal entry.  Resolution
+        -- returns the newest live entry or null, never a resurrected object.
+        ResolvedEntry(object_number) = NewestLiveEntry(object_number)
+        -- evidence: pdfium cpdf_cross_ref_table.cpp:74,85-93,
+        -- cpdf_parser.cpp:706-710,998-1002; pdf.js xref.js:273-290,308,
+        -- 423,849-852.
+        -- [implemented] 2026-11-09: free entries from tables and xref streams
+        -- are inserted so a newer free shadows an older live entry; between
+        -- two live entries the higher generation wins.  Regression test
+        -- newer_free_entries_do_not_resurrect_older_objects.
+}
+
+rule SignatureContentsStayCiphertext {
+    when: DocumentDecryptedOrIncrementallyWritten(document)
+    requires:
+        -- A dictionary is a signature (/Type /Sig, /FT /Sig, or /ByteRange
+        -- with /Contents).
+        SignatureDictionary(dict)
+    ensures:
+        -- /Contents is never passed through RC4/AES in either read or
+        -- incremental write; the PKCS#7 blob is byte-identical.
+        ObjectValue(Contents) = UntouchedCiphertext
+        -- evidence: pdfium cpdf_crypto_handler.cpp:253-333,48-65,
+        -- cpdf_dictionary.cpp:441-453; pdf.js decrypts all strings
+        -- (xref.js:950-953) - disagreement, pdfium is the contract.
+        -- [implemented] 2026-11-09: a dictionary recognised as a signature
+        -- (/Type or /FT Sig/DocTimeStamp, or /ByteRange with /Contents) has
+        -- its /Contents skipped in both directions.  Regression test
+        -- signature_contents_are_never_encrypted_or_decrypted.
+}
+
+rule IncrementalOffsetsShareTheHeaderBase {
+    when: IncrementalWrite(input)
+    requires:
+        -- The input has junk before %PDF- or a reconstructed xref
+        -- (xref_start == 0).
+        HeaderOffsetNonZero(input) or ReconstructedXref(input)
+    ensures:
+        -- New startxref and /Prev use the same header-relative base readers
+        -- use, and a real previous section exists; otherwise the writer
+        -- refuses instead of silently rewriting.
+        StartxrefOffset(write) = HeaderRelativeOffset(write)
+        -- evidence: pdfium fpdf_parser_utility.cpp:79-94,
+        -- cpdf_parser.h:168-169; pdf.js document.js:1161-1170,
+        -- xref.js:753; lopdf reader.rs:527-537.
+        -- [implemented] 2026-11-09: IncrementalDocument::save_internal
+        -- subtracts the %PDF- header offset from the appended byte count, so
+        -- startxref and every appended object offset use the same base as
+        -- /Prev and the reader.  A recovered xref (xref_start == 0) with
+        -- previous bytes is refused with ErrorKind::Unsupported instead of
+        -- writing an append without /Prev.  Regression tests
+        -- incremental_offsets_share_the_header_base and
+        -- incremental_save_refuses_a_reconstructed_xref.  Gap P4 closed.
+}
+
+rule EncryptedInputIsNeverRewritten {
+    when: WriteRequested(document, mode)
+    requires:
+        -- /Encrypt is present and no credential (or the wrong password) was
+        -- supplied.
+        EncryptedWithoutCredential(document)
+    ensures:
+        -- The write aborts; a partially parsed object graph is not
+        -- serialised and ciphertext does not leak into a plaintext file.
+        WriteAborted(mode)
+        -- evidence: pdfium cpdf_parser.cpp:344-366; pdf.js
+        -- crypto.js:1238-1245.
+        -- [implemented] 2026-11-08: PdfWriter::write and save_edited return
+        -- WriteError::EncryptedInput; regression test
+        -- encrypted_input_is_never_rewritten.
+}
+
+rule IdentityCryptFiltersNeedNoPassword {
+    when: EncryptedDocumentLoaded(document)
+    requires:
+        -- /V is 4 or 5 and /StmF and /StrF are both /Identity.
+        IdentityCryptFilters(document)
+    ensures:
+        -- The document loads without a credential; content streams and
+        -- strings are plaintext, so no decryption runs for them.  /EFF keeps
+        -- naming the embedded-file filter, and the file still counts as
+        -- encrypted for writing.
+        ReadableWithoutCredential(document)
+        DecryptedContent(object) = Unchanged(object)
+        Writable(document) = false
+        -- evidence: pdfium cpdf_security_handler.cpp OnInit 199-204 (returns
+        -- true when cipher_ == kNone, before CheckSecurity) and LoadDict
+        -- 345-356 (StmF must equal StrF); only EFF streams use the crypt
+        -- filter.  pdf.js crypto.js still authenticates the password -
+        -- disagreement; pdfium is the read contract.
+        -- [implemented] 2026-11-09: has_identity_crypt_filters plus
+        -- EncryptionState::decode_identity install an Identity state without
+        -- password derivation; FRC_3.5_AuthEvent_EFOpen and
+        -- FRC_3.5_CF_EFF_StdCF_Strf_Stmf_Identity now render.  Regression
+        -- test identity_crypt_filters_load_without_a_password.
+}
+
+rule RecoveryIgnoresTrailersInsideStreams {
+    when: CrossrefRecovered(document)
+    requires:
+        -- xref resolution failed and the file is scanned for a trailer and
+        -- /Root.
+        RecoveryMode(document)
+    ensures:
+        -- Stream payloads (including a fake trailer dictionary) are skipped;
+        -- /Root is validated as a catalog with a page tree.  An embedded
+        -- string cannot select the recovered root.
+        TrailerSource(document) = OutsideStreamPayloads
+        -- evidence: pdfium cpdf_parser.cpp:809-859; pdf.js xref.js:557-587;
+        -- lopdf reader.rs:1595-1615 but find_latest_trailer raw-scans
+        -- (reader.rs:1747-1774).
+        -- [implemented] 2026-11-09: recovery skips `trailer` lookalikes inside
+        -- stream payloads and accepts a candidate only when its `/Root`
+        -- resolves to a catalog dictionary whose `/Pages` resolves to a
+        -- page-tree dictionary.  Regression test
+        -- recovery_ignores_trailers_inside_streams.  Gap P6 closed.
+}
+
+rule RecoveryReadsCrossrefStreamTrailers {
+    when: CrossrefRecovered(document)
+    requires:
+        -- startxref is missing/corrupt and the newest section is an xref
+        -- stream with no literal trailer keyword.
+        CrossrefStreamPresent(document)
+    ensures:
+        -- /Type /XRef stream dictionaries are treated as trailer sources;
+        -- the document recovers with a valid /Root.
+        TrailerSource(document) includes CrossrefStreamDictionaries
+        -- evidence: pdfium cpdf_parser.cpp:837-843; pdf.js
+        -- xref.js:579-585,620-624.
+        -- [implemented] 2026-11-09: after scanning indirect objects,
+        -- recovery inspects each `/Type /XRef` stream dictionary for a
+        -- usable `/Root`, matching pdfium.  Regression test
+        -- recovery_reads_a_cross_reference_stream_trailer.
+}
+
+rule TrailerKeysInheritFromOlderRevisions {
+    when: TrailerMerged(revision_chain)
+    requires:
+        -- The newest trailer omits /Encrypt, /ID, /Root or /Info present in
+        -- an older revision.
+        OlderTrailerHasKey(key)
+    ensures:
+        -- Missing keys are inherited from older trailers; newer keys win.
+        Trailer(key) = NewestValueOrOlderInherited(key)
+        -- evidence: pdfium cpdf_cross_ref_table.cpp:163-179; pdf.js keeps
+        -- only the newest trailer (xref.js:767,787,823-825) - disagreement.
+        -- [implemented] 2026-11-09: the /Prev walk copies every key missing
+        -- from the newest trailer, so /Root, /Info, /Encrypt and /ID survive
+        -- an incremental update; newer keys still win.  Regression test
+        -- newer_trailer_inherits_missing_keys_from_older_revisions.
+}
+
+rule StandardHandlerProbesAndTagsPermissions {
+    when: StandardSecurityHandlerAuthenticated(document)
+    requires:
+        -- Standard handler, empty or non-empty credential, /P present.
+        StandardHandler(document)
+    ensures:
+        -- The empty credential is tried only as the user password; owner
+        -- authentication needs non-empty material; /P is normalised
+        -- (& 0xFFFFFFFC | 0xFFFFF0C0) and an owner authentication yields
+        -- 0xFFFFFFFF.  The result records owner-vs-user.
+        Permissions(document) = NormalisedP(document)
+        -- evidence: pdfium cpdf_security_handler.cpp:213-259,467-497;
+        -- pdf.js crypto.js:1164-1176,1219-1260.
+        -- [implemented] 2026-11-09: a non-empty credential is tried as the
+        -- owner password first and then as the user password; the empty
+        -- credential is only a user password and `UnlockOwner` rejects it.
+        -- EncryptionState records the owner-vs-user result, reports the
+        -- normalised `/P` (`& 0xFFFFFFFC | 0xFFFFF0C0`) and grants every
+        -- permission bit (0xFFFFFFFC after the same mask) to an owner.
+        -- Regression test standard_handler_probes_and_tags_permissions.
+        -- Gap P9 closed.
+}
+
+rule IncrementalRemovalWritesFreeEntry {
+    when: ObjectRemoved(object, incremental_write)
+    requires:
+        -- An incremental edit removes an object from the graph.
+        ObjectRemovedInEdit(object)
+    ensures:
+        -- The new xref contains a free entry with generation+1 for every
+        -- removed object, so it is not resolvable in the new revision.
+        EntryFor(object) = FreeEntry(generation+1)
+        -- evidence: pdfium cpdf_cross_ref_table.cpp:85-93,
+        -- cpdf_parser.cpp:613-624; pdf.js writer.js:376-381,427-429.
+        -- [implemented] 2026-11-09: IncrementalDocument::delete_object
+        -- records the removal and the appended xref writes a Free entry with
+        -- generation + 1.  Regression test
+        -- incremental_removal_writes_a_free_entry.
+}
+
+rule CryptFilterNameOverridesStreamCipher {
+    when: StreamDecrypted(stream)
+    requires:
+        -- /Filter /Crypt with /DecodeParms /Name, or /StmF/StrF/EFF selects
+        -- a named crypt filter.
+        CryptFilterNamed(stream)
+    ensures:
+        -- The named filter (including Identity) overrides the document
+        -- default and Crypt is removed from the decode chain; remaining
+        -- filters decode the plaintext.
+        CipherOf(stream) = NamedCryptFilter(stream)
+        -- evidence: pdf.js parser.js:610-614,728-735,
+        -- crypto.js:794-800,1303-1352; pdfium only accepts a lone Crypt and
+        -- ignores /Name (fpdf_parser_decode.cpp:80-107) - disagreement.
+        -- [implemented] 2026-11-09: `/Crypt` selects the filter named by its
+        -- own DecodeParms entry (dictionary or per-index array element);
+        -- an unnamed or unknown name is Identity and overrides the default.
+        -- After decryption Crypt is removed from the chain so remaining
+        -- filters decode plaintext, and `/EFF` selects embedded-file
+        -- streams.  Regression test crypt_filter_name_overrides_stream_cipher.
+        -- Gap P11 closed.
+}
+
+rule StreamLengthRecoveryStaysInsideTheObject {
+    when: StreamObjectRead(stream)
+    requires:
+        -- /Length is wrong, missing, negative or indirect.
+        BadLength(stream)
+    ensures:
+        -- Fall back to the first unambiguous endstream (optionally endobj)
+        -- after the payload, bounded by the next xref-derived object start;
+        -- the payload never swallows the next object and a malformed length
+        -- is not fatal.
+        PayloadEnd(stream) = FirstBoundedEndstream(stream)
+        -- evidence: pdfium cpdf_syntax_parser.cpp:738-790,834-857,892-900;
+        -- pdf.js parser.js:616-737; lopdf parser/mod.rs:396-515.
+        -- [implemented] 2026-11-09: recovery accepts the first whole-word
+        -- endstream, the endsteam/endstrea misspellings, or a bare endobj,
+        -- bounded by the next xref-derived object start; a negative or
+        -- out-of-range Length falls back to the scan instead of failing.
+        -- Regression test stream_length_recovery_stays_inside_the_object.
+        -- Gap P12 closed.
+}
+
+rule ObjectStreamIndexMatchesMemberIdentity {
+    when: CompressedObjectResolved(xref_entry)
+    requires:
+        -- A type-2 xref entry names (archive object number, index).
+        CompressedEntry(xref_entry)
+    ensures:
+        -- The container is /Type /ObjStm with sane /First and /N, and the
+        -- member at the declared index has the requested object number.  A
+        -- corrupt index cannot select another member and a non-ObjStm
+        -- stream is never parsed as an object table.
+        ResolvedObject(entry) = MemberAtDeclaredIndex(entry)
+        -- evidence: pdfium cpdf_object_stream.cpp:24-52,82-101; pdf.js
+        -- xref.js:966-1048; lopdf object_stream.rs:72-115.
+        -- [implemented] 2026-11-09: the member at the declared index must
+        -- carry the requested object number, out-of-range indexes and
+        -- non-ObjStm containers do not resolve.  Regression test
+        -- object_stream_index_matches_member_identity.  Gap P13 closed.
+        -- 2026-11-09 audit: the eager bulk loader now keeps the declared
+        -- position and applies the same identity to every member, the
+        -- encrypted path uses the declared index too, and only the first /N
+        -- pairs are addressable (negative /N or /First rejects the stream).
+        -- Regression test compressed_members_must_match_the_declared_index.
+}
+
+rule FilterChainsBoundPredictorsAndStopAtImages {
+    when: StreamDecoded(stream)
+    requires:
+        -- /Filter is an array with a terminal image codec and/or predictor
+        -- parameters.
+        FilterChain(stream)
+    ensures:
+        -- Non-terminal filters are basic decoders; predictor parameters are
+        -- non-negative and overflow-checked; image codecs terminate the
+        -- chain.  No blind decode of compressed image bytes.
+        DecodeOrder(stream) = LeftToRightUntilImageCodec(stream)
+        PredictorAllocation(stream) <= Bounded
+        -- evidence: pdfium fpdf_parser_decode.cpp:80-136,462-533; pdf.js
+        -- parser.js:747-793, predictor_stream.js:27-46.
+        -- [implemented] 2026-11-09: the decoder stops at the first image codec
+        -- (DCT/JPX/JBIG2/CCITT and unknown names) and returns the decoded
+        -- prefix; a non-terminal filter must be a general-purpose decoder
+        -- (pdfium ValidateDecoderPipeline).  Predictor parameters must be
+        -- non-negative, their row size is capped at pdfium's INT_MAX - 7
+        -- before any buffer is sized, and predictors outside 1, 2 and 10-15
+        -- are rejected (pdf.js).  The in-place decompressor leaves a stream
+        -- that ends in an image codec untouched.  Regression tests
+        -- filter_chains_stop_at_image_codecs and
+        -- predictors_are_bounded_and_validated.  Gap P14 closed.
+}
+
+rule TruncatedPredictorRowsKeepTheirBytes {
+    when: StreamDecoded(stream)
+    requires:
+        -- The decompressed body does not end on a full predictor row; a
+        -- damaged producer cut the final row short.
+        TruncatedFinalPredictorRow(stream)
+    ensures:
+        -- The bytes present in the final row are reconstructed with the
+        -- same filter and emitted. The row is neither dropped nor padded
+        -- with invented zeroes, and the row buffers are still sized from
+        -- the input, not from /Columns.
+        Decoded(stream) = WholeRows + FilteredFinalRemainder(stream)
+        -- evidence: pdfium fxcodec/image_predictors.cpp PngPredictor
+        -- reduces dest_size by src_row_size - last_row_size and clamps the
+        -- final row to the remaining bytes; pdf.js predictor_stream.js
+        -- readBlockPng pads a short row with zeroes (undefined coerces to
+        -- 0) - disagreement. pdfium is the contract because padding or
+        -- dropping loses the tail of a cross-reference entry: on
+        -- FRC_1_8.2.4__original the last 3 bytes of the final 6-byte entry
+        -- only exist in the cut-short row.
+        -- [implemented] 2026-11-09: decode_frame consumes the remainder of
+        -- the final row. Regression test a_truncated_predictor_row_is_decoded.
+}
+
+rule TruncatedCrossrefStreamsResolveLeadingRecords {
+    when: CrossrefStreamDecoded(stream)
+    requires:
+        -- /Index (or /Size) declares more records than the decoded body
+        -- holds, so the final record is incomplete.
+        TruncatedCrossrefBody(stream)
+    ensures:
+        -- Complete leading records resolve; records past the end stay
+        -- unresolved. The document is not rejected for the short body.
+        ResolvedEntries(stream) = LeadingCompleteRecords(stream)
+        -- evidence: pdfium cpdf_parser.cpp LoadCrossRefStream skips a
+        -- whole /Index segment whose declared span exceeds the data and
+        -- then falls back to rebuilding by scanning; pdf.js xref.js throws
+        -- on a short read (FormatError) - disagreement. Keeping the
+        -- leading complete records recovers the same objects without a
+        -- full-file scan and never invents an entry.
+        -- [implemented] 2026-11-09: the entry loop stops when fewer than
+        -- W[0]+W[1]+W[2] bytes remain instead of failing the stream.
+        -- Regression test a_truncated_xref_stream_keeps_complete_entries.
+}
+
+rule RecoveredObjectScanIgnoresNonContent {
+    when: CrossrefRebuilt(document)
+    requires:
+        -- No usable cross-reference section; the raw bytes are scanned for
+        -- indirect objects and a trailer.
+        ReconstructionByScanning(document)
+    ensures:
+        -- Comments and literal/hex strings are skipped, so a comment ending
+        -- in `stream` or a string containing `N G obj` neither starts a
+        -- payload nor creates an entry.  A string or hex string that never
+        -- closes is not a string: scanning resumes at the next byte, so a
+        -- stray `(` cannot hide every later object, and the second `<` of
+        -- `<<` never starts a hex string.  A header is accepted anywhere a
+        -- number token can start (start of file, after whitespace or a
+        -- delimiter), because damaged producers concatenate objects without
+        -- line breaks.  An unterminated stream is bounded by its /Length or
+        -- `endobj`, not by the end of the file, so later objects and the
+        -- trailer stay reachable.  A comment between `trailer` and its
+        -- dictionary is whitespace.
+        RebuiltEntries(document) = GenuineObjectHeaders(document)
+        TrailerFound(document) = FirstTrailerOutsidePayloads(document)
+        -- evidence: pdfium cpdf_parser.cpp RebuildCrossRef tokenizes with
+        -- GetNextWord, skips ReadString/ReadHexString, and reads a trailer
+        -- body after the keyword; CPDF_SyntaxParser::GetIndirectObject stops
+        -- an object at `endobj`.  pdf.js xref.js:557-587 uses the same
+        -- token-scan idea.
+        -- [implemented] 2026-11-09: scan_object_markers skips comments and
+        -- strings, treats an unterminated string as a stray delimiter,
+        -- anchors headers at token starts, and bounds unterminated streams
+        -- at /Length or `endobj`; stream_payload_ranges does the same and
+        -- find_latest_trailer skips comments before the dictionary.  Fixes
+        -- 2_halftone, jetman_std, jetman_std_fixed,
+        -- bug_511_jbig_null_crash and the appended revision in
+        -- 1m_diff_lsjdf/1m_same_xxxx.  Regression tests
+        -- recovery_scans_concatenated_objects_and_commented_trailers,
+        -- recovery_bounds_an_unterminated_stream_at_endobj and
+        -- an_unterminated_string_does_not_hide_later_revisions.
+}
+
+rule UnterminatedArraysStopAtTheEnclosingDelimiter {
+    when: ObjectParsed(input)
+    requires:
+        -- An array is missing its closing `]` and the enclosing dictionary
+        -- closes instead (`/Kids[8 0 R>>`).
+        UnterminatedArray(input)
+    ensures:
+        -- The parsed array ends at that `>>` (or at `endobj`) without
+        -- consuming it, so the dictionary still closes and the object is
+        -- readable instead of becoming null.
+        ParsedArray(input) = ElementsBeforeDelimiter(input)
+        -- evidence: pdfium cpdf_syntax_parser.cpp GetObjectBodyInternal:
+        -- in loose mode an array returns the elements collected before a
+        -- token that is not an object (the `>>` case restores the saved
+        -- position), and the enclosing dictionary then sees `>>` and
+        -- closes.  pdf.js parser.js throws on the missing `]` - pdfium is
+        -- the recovery contract.
+        -- [implemented] 2026-11-09: array_end accepts `]`, or peeks at `>>`
+        -- or `endobj` without consuming.  Regression test
+        -- a_missing_array_bracket_ends_at_the_dictionary_close.
+}
+
+rule ShortOrMisPaddedAesDataIsNotFatal {
+    when: AesObjectDecrypted(object)
+    requires:
+        -- Ciphertext shorter than the IV or with invalid PKCS#5 padding.
+        BadAesPayload(object)
+    ensures:
+        -- Fail soft: empty or unpadded data rather than aborting the object
+        -- load.  One damaged ciphertext does not remove the object.
+        Decrypted(object) = EmptyOrUnpadded
+        -- evidence: pdfium cpdf_crypto_handler.cpp:211-233,301-304;
+        -- pdf.js crypto.js:424-443,452-471.
+        -- [implemented] 2026-11-09: payloads shorter than the IV decrypt to
+        -- empty, a partial trailing block is ignored, and invalid PKCS#5
+        -- padding keeps the block after dropping a plausible 1..15 tail
+        -- instead of failing the object.  Regression test
+        -- short_or_mis_padded_aes_data_is_not_fatal.
+}
+
+rule HeaderToleranceIsReadWriteConsistent {
+    when: HeaderParsedOrWritten(document)
+    requires:
+        -- Junk before %PDF-, a bare %PDF, or missing version digits.
+        NonCanonicalHeader(document)
+    ensures:
+        -- The reader's accepted header grammar equals the writer/version
+        -- probe's grammar; a document that parses can be rewritten with a
+        -- defined default version.
+        Writable(document) = Parsed(document)
+        -- evidence: pdfium fpdf_parser_utility.cpp:79-94,
+        -- cpdf_parser.cpp:201-211; pdf.js document.js:1161-1189;
+        -- lopdf parser/mod.rs:660-705, torcular-syntax lib.rs:34-48.
+        -- [implemented] 2026-11-09: the facade version probe accepts the
+        -- same damaged headers as the lenient reader (bare `%PDF`, `%PDF-`
+        -- with no digits, or a missing minor) and defaults them to 1.7/`.0`,
+        -- so a loaded document always has a version the writer can emit.
+        -- Regression test header_tolerance_is_read_write_consistent.
+        -- Gap P16 closed.
+}
+
+rule RangeLoadingFetchesOnlyResolvedBytes {
+    when: DocumentOpenedThroughRangeSource(document)
+    requires:
+        -- The source reports the file length and starts with no bytes.
+        EmptyInitialBuffer(document)
+    ensures:
+        -- The reader asks only for the header/tail probes, each
+        -- cross-reference section (plus its /Prev chain), the page-tree
+        -- shell, and the extents of objects it actually resolves.  An
+        -- unused object is never fetched.
+        ReadIntervals(document) = Header
+            union XrefSections
+            union PageTreeShell
+            union ResolvedObjectExtents
+        -- Resolving the same object through the source yields the eager
+        -- object; a missing indirect /Length is pre-fetched from the
+        -- object's own dictionary bytes.
+        ResolvedObject(id) = EagerObject(id)
+        -- The contiguous buffer is one parse window and the chunk cache has
+        -- a fixed budget; the file length itself is never allocated.
+        ContiguousBufferBytes(document) <= MaxParseWindow(document)
+        FetchedCacheBytes(document) <= SPARSE_STORE_BUDGET
+        -- evidence: reader.rs ensure/ensure_object/ensure_xref_at,
+        -- crates/torcular-web JsRangeSource, examples/range-probe.rs.
+        -- [implemented] 2026-11-09: a 56 MB paper opens with 0.6% of the
+        -- bytes fetched, and resolving page 1's closure raises that to
+        -- 1.3%.  A 50 MB fixture whose bulk is an unused stream opens with
+        -- 9.2 MB of wasm memory and 70 KB fetched.  Regression tests
+        -- a_range_source_fetches_only_the_shell_and_requested_objects and
+        -- ranged_shell_renders_like_eager_and_refuses_saving_holes.
+}
+
+rule ASparseBufferIsNeverSerialised {
+    when: Saving(document)
+    requires:
+        SparseBuffer(document)
+    ensures:
+        -- The unfetched ranges are zero fill, not file content; writing the
+        -- buffer would emit a corrupt PDF.  Saving must fail with a clear
+        -- "reopen with the full bytes" error instead.
+        SaveResult(document) = Refused
+        -- evidence: torcular-web save_with_values_impl; Reader::is_sparse.
+        -- [implemented] 2026-11-09.  Regression test
+        -- ranged_shell_renders_like_eager_and_refuses_saving_holes.
+}
+
+rule LazyCatalogAccessDoesNotTraverseUnrelatedKeys {
+    when: LazyCatalogLookup(document, key)
+    requires:
+        LazyDocument(document)
+    ensures:
+        -- Only the requested catalog entry and its closure are fetched.
+        -- Walking the catalog dictionary itself would collect /Pages,
+        -- /Outlines, /Names and friends, pulling the whole document into a
+        -- metadata or outline query.
+        ResolvedObjects(document) subset Closure(CatalogEntry(document, key))
+        -- Page dictionaries referenced by destinations are not fetched:
+        -- their ids come from the shell page tree, so following them would
+        -- pull page content into an outline query.
+        ResolvedObjects(document) excludes PageDictionaries(document)
+        -- evidence: torcular-web LazyReader::catalog_document and
+        -- closure_with_pages; outline and page-label access used to fetch
+        -- 100% of a 56 MB file.  Regression tests
+        -- lazy_outline_resolves_named_destinations_without_page_content and
+        -- lazy_attachments_walk_nested_name_trees_without_file_bytes.
+        -- [implemented] 2026-11-09: the same open now fetches 0.6%.
+}
+
+rule RecoveredRootAcceptsUnresolvablePages {
+    when: CrossrefRecovered(document)
+    requires:
+        -- The scanner finds the catalog object but not the `/Pages` target:
+        -- a concatenated object (`>>2 0 obj<</>`) or an unparseable dict.
+        DamagedPagesTarget(document)
+    ensures:
+        -- The catalog dict with a `/Pages` reference is already strong
+        -- evidence of a real trailer; the reference need not resolve in a
+        -- damaged file.
+        TrailerAccepted(document) = CatalogDict(document, Root) with PagesEntry
+        -- evidence: pdfium bug_1327884 fixture (no `startxref`, no xref,
+        -- no `%%EOF`; `/Pages 2 0 R` where `2 0 obj` holds a malformed
+        -- dict `<</>`).  pdfium recovers via its token scan; so does
+        -- Torcular after relaxing the `/Pages` validation.
+        -- [implemented] 2026-11-09: `usable_recovered_root` returns `true`
+        -- for an unresolved `/Pages` reference.  Regression test
+        -- reconstructs_without_startxref_or_eof.  T1 "torcular refuses"
+        -- drops from 6 to 4.
+}
+
+rule AllStandardFiltersAreDecoded {
+    when: StreamDecoded(stream)
+    requires:
+        -- A stream's /Filter names one or more compression or encoding
+        -- filters, applied in order.
+        StreamHasFilter(stream)
+    ensures:
+        -- All named filters are decoded: FlateDecode/Fl, LZWDecode/LZW,
+        -- ASCII85Decode/A85, ASCIIHexDecode/AHx, RunLengthDecode/R,
+        -- BrotliDecode, and Crypt (transparent — decryption already applied).
+        -- Image-only filters (DCTDecode, JPXDecode, JBIG2Decode,
+        -- CCITTFaxDecode) are decoded by the image path in the renderer,
+        -- not by the generic stream decoder.
+        FilterDecoded(stream, name) for name in FilterNames(stream)
+        -- BrotliDecode is a non-standard filter used by some producers
+        -- (pdf.js supports it via external/brotli; pdfium does NOT decode
+        -- Brotli content streams).
+        FilterDecoded(stream, "BrotliDecode") = true
+        -- evidence: vendor/lopdf/src/object.rs:913-993 (decompress_stream),
+        -- pdf.js src/core/brotli_stream.js (BrotliDecode from
+        -- external/brotli/decode.js).  Regression: hello_world_brotli.pdf
+        -- extracts "Hello, world! Goodbye, world!" (matching pdf.js).
+        -- [implemented] 2026-11-09.
+}

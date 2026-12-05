@@ -1,0 +1,102 @@
+{
+  "counts": {
+    "crates/torcular-content/src/actions.rs": {
+      "PERF006": 1
+    },
+    "crates/torcular-content/src/font.rs": {
+      "PERF001": 3,
+      "PERF002": 5,
+      "PERF003": 3,
+      "PERF004": 5,
+      "PERF006": 8,
+      "PERF014": 2
+    },
+    "crates/torcular-content/src/forms.rs": {
+      "PERF012": 5
+    },
+    "crates/torcular-content/src/interp.rs": {
+      "PERF002": 9,
+      "PERF004": 24,
+      "PERF006": 1,
+      "PERF007": 4,
+      "PERF009": 18,
+      "PERF012": 8,
+      "PERF014": 1
+    },
+    "crates/torcular-content/src/lib.rs": {
+      "PERF001": 7,
+      "PERF009": 2
+    },
+    "crates/torcular-content/src/links.rs": {
+      "PERF012": 1
+    },
+    "crates/torcular-content/src/manifest.rs": {
+      "PERF012": 1
+    },
+    "crates/torcular-content/src/metadata.rs": {
+      "PERF006": 1
+    },
+    "crates/torcular-content/src/page.rs": {
+      "PERF012": 1
+    },
+    "crates/torcular-content/src/pubsec.rs": {
+      "PERF012": 1
+    },
+    "crates/torcular-content/src/rich_text.rs": {
+      "PERF012": 3
+    },
+    "crates/torcular-content/src/signature.rs": {
+      "PERF012": 1
+    },
+    "crates/torcular-content/src/structure.rs": {
+      "PERF006": 9
+    },
+    "crates/torcular-content/src/substitute.rs": {
+      "PERF002": 4,
+      "PERF003": 1,
+      "PERF004": 1,
+      "PERF006": 1,
+      "PERF007": 2
+    },
+    "crates/torcular-content/src/xfa_code39.rs": {
+      "PERF014": 1
+    },
+    "crates/torcular-content/src/xfa_code49.rs": {
+      "PERF014": 1
+    },
+    "crates/torcular-content/src/xfa_marks.rs": {
+      "PERF012": 2
+    },
+    "crates/torcular-content/src/xfa_page.rs": {
+      "PERF002": 1,
+      "PERF004": 1,
+      "PERF007": 1,
+      "PERF009": 1
+    },
+    "crates/torcular-display/src/lib.rs": {
+      "PERF002": 14,
+      "PERF007": 3
+    },
+    "crates/torcular-layout/src/doc_ir.rs": {
+      "PERF012": 1
+    },
+    "crates/torcular-layout/src/flow.rs": {
+      "PERF007": 1,
+      "PERF009": 1
+    },
+    "crates/torcular-layout/src/lib.rs": {
+      "PERF001": 11,
+      "PERF004": 2
+    },
+    "crates/torcular-layout/src/textpage.rs": {
+      "PERF001": 2
+    },
+    "crates/torcular-render/src/cpu.rs": {
+      "PERF007": 2,
+      "PERF009": 2
+    },
+    "crates/torcular-syntax/src/lazy.rs": {
+      "PERF007": 1
+    }
+  }
+}

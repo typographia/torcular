@@ -1,0 +1,72 @@
+-- allium: 3
+-- Torcular L0/L2 — the coordinate contract and text placement.
+--
+-- Reference: ISO 32000-1 §8.3.2.3 (default user space) and §9.4.4 (text space
+-- details).  This is a contract, not a translation of pdfium or pdf.js.
+--
+-- All lengths are integer micro-points: 1 unit = 1e-6 pt.  A glyph carries a
+-- full text rendering matrix; its bounding box is derived and is never the
+-- source of truth.  Page boxes are separate from glyph geometry.
+
+rule GlyphAdvanceUsesDeclaredWidth {
+    when: GlyphAdvanced(w_glyph, font_matrix_a, tj, state)
+    requires:
+        -- The width comes from the font dictionary, not from a rendered
+        -- bitmap.  w_glyph is in glyph space; font_matrix_a is usually 0.001.
+        w_glyph >= 0
+    ensures:
+        -- (w_text * Tfs + Tc + Tw - Tj/1000 * Tfs) * Th
+        AdvanceX(w_glyph, font_matrix_a, tj, state) =
+            SpecAdvance(w_glyph, font_matrix_a, tj, state)
+}
+
+rule TextRenderingMatrixIsTheProduct {
+    when: GlyphPlaced(glyph, text_state, tm, ctm)
+    requires:
+        -- The text space matrix is [Tfs*Th, 0, 0, Tfs, 0, Ts].
+        true
+    ensures:
+        -- Trm = Tsm * Tm * CTM, in that order.
+        MatrixOf(glyph) = TsmTimesTmTimesCtm(text_state, tm, ctm)
+}
+
+rule BoundingBoxIsDerived {
+    when: BoundingBoxComputed(glyph)
+    requires:
+        -- A tight box follows the glyph outline; a loose box covers the full
+        -- font bounds.  Both are derived from the matrix and the metrics.
+        true
+    ensures:
+        TightBoxOf(glyph) = DerivedFromOutline(glyph)
+        LooseBoxOf(glyph) = DerivedFromFontMetrics(glyph)
+}
+
+rule PageBoxesDoNotMoveGlyphs {
+    when: PageBoxApplied(page, media, crop, rotate, user_unit)
+    requires:
+        -- CropBox clips; Rotate and UserUnit belong to the viewport adapter.
+        true
+    ensures:
+        -- User-space glyph coordinates are unchanged by all four.
+        GlyphCoordinatesAreUnchanged(page)
+        ViewportCoordinatesAreDerivedOnce(page, media, crop, rotate, user_unit)
+}
+
+rule NoRoundingBeforeRaster {
+    when: LayoutComputed(page)
+    requires:
+        -- Layout arithmetic is exact in micro-points.
+        true
+    ensures:
+        -- Rounding happens only when a device pixel is produced.
+        NoIntermediateCoordinateIsRounded(page)
+}
+
+rule FontMatrixIsHonoured {
+    when: GlyphAdvanced(w_glyph, font_matrix_a, tj, state)
+    requires:
+        -- Type3 fonts may use a matrix other than 0.001.
+        FontMatrixIsAvailable(state)
+    ensures:
+        w_text = w_glyph * font_matrix_a
+}

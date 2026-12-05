@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Check the wasm core and the browser adapter without opening a browser.
+#
+#   tools/check-wasm.sh            cargo check for wasm32-unknown-unknown
+#   tools/check-wasm.sh --bundle   also build release wasm and run wasm-bindgen
+#
+# The bundle mode requires wasm-bindgen on PATH at the version pinned in
+# Cargo.lock.  It writes to target/wasm-bindgen-check/ and does not ship it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+cargo check -p torcular-web --target wasm32-unknown-unknown
+
+if [ "${1:-}" = "--bundle" ]; then
+    cargo build -p torcular-web --target wasm32-unknown-unknown --release
+    out=target/wasm-bindgen-check
+    rm -rf "$out"
+    wasm-bindgen --target web --out-dir "$out" \
+        target/wasm32-unknown-unknown/release/torcular_web.wasm
+    test -s "$out/torcular_web.js"
+    test -s "$out/torcular_web_bg.wasm"
+    # wasm-bindgen leaves the module at cargo's release size; -Oz removes
+    # unused helpers and shrinks the browser download.  Exports are preserved,
+    # so the generated JS keeps working.
+    if command -v wasm-opt >/dev/null 2>&1; then
+        wasm-opt -Oz "$out/torcular_web_bg.wasm" -o "$out/torcular_web_bg.wasm.opt"
+        mv "$out/torcular_web_bg.wasm.opt" "$out/torcular_web_bg.wasm"
+        echo "wasm-opt: $(du -h "$out/torcular_web_bg.wasm" | cut -f1)"
+    fi
+    echo "wasm bundle: $out"
+fi

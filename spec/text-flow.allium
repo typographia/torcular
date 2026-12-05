@@ -1,0 +1,394 @@
+-- allium: 3
+-- Torcular L1/L2 — text extraction and reading order.
+--
+-- This spec is deliberately about observable text semantics, not the
+-- interpreter's implementation.  It exists because a PDF page can contain
+-- horizontal, vertical, rotated and repeated text in one content stream; a
+-- layout tree that only knows "baseline = y" silently merges or drops those
+-- cases.
+--
+-- Reference: ISO 32000-1 §9.4 (text objects), §14.8.2.5 (ActualText) and
+-- §8.10 (Form XObjects).
+
+rule GlyphKeepsDecodedTextAndGeometry {
+    when: GlyphRecorded(glyph)
+    requires:
+        -- A glyph is a PDF paint operation, not an OCR observation.
+        true
+    ensures:
+        TextOf(glyph) = DecodedText(glyph)
+        OriginOf(glyph) = TheGlyphOrigin(glyph)
+        AdvanceOf(glyph) = TheGlyphAdvance(glyph)
+        MatrixOf(glyph) = TheTextRenderingMatrix(glyph)
+        OrientationOf(glyph) = TheTextAxisAngle(glyph)
+}
+
+rule RunIsThePdfJsTextChunk {
+    when: RunBuilt(run, glyphs)
+    requires:
+        -- A run is the pdf.js textContent item: it follows one style (font,
+        -- raw text-space fontSize Tfs, direction, axis, marked-content id)
+        -- and continues only while the compareWithLastPosition conditions
+        -- hold.  A horizontal glyph and a rotated glyph must not be in the
+        -- same run.
+        AllGlyphsShareStyle(run.glyphs)
+    ensures:
+        OneFontPerRun(run)
+        OneRawFontSizePerRun(run)
+        OneDirectionPerRun(run)
+        OneAxisPerRun(run)
+        -- Chunk-continuation (pdf.worker.mjs compareWithLastPosition
+        -- 2912-2966, 2951-2957): a backward jump past -0.2 x size, a thin
+        -- advance right after a consumed whitespace, and a vertical shift
+        -- past 0.25 x height flush the chunk; every other jump continues
+        -- it.
+        Continues(run, glyph) = NotBackwardPastFifthSize(glyph, anchor)
+            and NotThinAfterWhitespace(glyph, run)
+            and WithinQuarterHeightShift(glyph, anchor)
+        -- A forward gap past the space-in-flow window (0.6 x size) also
+        -- flushes: addFakeSpaces' out-of-window branch flushes the chunk
+        -- and pushes a standalone whitespace item (pdf.worker.mjs
+        -- addFakeSpaces).  In-window gaps (0.102, 0.6] push a word space
+        -- into the chunk and continue it.
+        Continues(run, glyph) implies GapAtMostSpaceInFlowMax(glyph, anchor)
+        -- [implemented] 2026-11-12: build_runs continues_chunk with the
+        -- anchor glyph's transform columns (hypot(trm0,trm1) /
+        -- hypot(trm2,trm3)) — issue3205r's math fragments split exactly
+        -- like pdf.js items; comments' kern pairs stay chunk-internal.
+}
+
+rule LineSharesAxisAndPerpendicularBaseline {
+    when: LineBuilt(line, runs)
+    requires:
+        -- "Baseline" is the projection of the origin on the normal to the
+        -- writing axis.  For 0° text this is y; for 90° text it is x.  A
+        -- short mark in a much smaller face may sit above or below that
+        -- baseline, as with a trademark sign or a footnote number.
+        AllRunsShareAxis(runs)
+        AllRunsSharePerpendicularBaseline(runs)
+            or AllRunsAreShortMarksNearOneLine(runs)
+    ensures:
+        OneAxisPerLine(line)
+        OneBaselinePerLine(line)
+        OrientationOf(line) = OrientationOf(FirstRun(runs))
+}
+
+rule SuperscriptsFollowChunkConditions {
+    when: LineBuilt(line, runs)
+    requires:
+        -- A raised mark stays on the line when the chunk conditions keep
+        -- it: a backward jump past half a line height or a rise-corrected
+        -- jump past one height starts a new line; anything smaller stays
+        -- (pdf.js compareWithLastPosition's exact thresholds — no
+        -- geometric superscript merging).
+        true
+    ensures:
+        -- The backward branch tests the RAW advanceY (the rise is baked
+        -- into both transforms, evaluator.js:2913); only the
+        -- |advanceYCorrected| > height branch subtracts the rise delta
+        -- (:2927-2940) — a superscript's return to the baseline does not
+        -- split, its own raise does not split either.
+        SplitAtMark(line) = RawPerpJumpPastHalfHeight(mark)
+        -- [implemented] 2026-11-12: merge_superscript_lines removed; the
+        -- walk with the pen anchor reproduces the oracle's superscript
+        -- placement (Adobe(R) family, issue13211 fragments).
+}
+
+rule RunOrderFollowsWritingAxis {
+    when: LineBuilt(line, runs)
+    requires:
+        -- Visual left-to-right is only the 0° case.  Rotated and vertical
+        -- text are ordered along their own writing axis.
+        true
+    ensures:
+        RunsFollowWritingAxis(runs)
+        -- A horizontal RTL line is ordered right-to-left instead.
+        OrientationOf(line) = 0 and LineIsRtl(line) implies
+            RunsFollowReverseAxis(runs)
+}
+
+rule ChunkThresholdsComeFromChunkInitTransform {
+    when: LineWalkDecides(run, line)
+    requires:
+        -- height and the horizontal scale are set once when the chunk
+        -- starts, from its first glyph's transform columns
+        -- (evaluator.js ensureTextContentItem: height = hypot(trm[2],
+        -- trm[3])); the incoming glyph's size never widens them.  A
+        -- smaller face inside the line is judged against the bigger
+        -- chunk's thresholds.
+        AnchorGlyphOf(line.runs.last()) = anchor
+    ensures:
+        HeightOf(line) = HypotTransformYColumn(anchor)
+        HorizontalScaleOf(line) = HypotTransformXColumn(anchor)
+        -- The oracle repairs pdf.js's hasEOL omissions between two text
+        -- objects with different baselines, capping the window at 12pt
+        -- (text-run-diff pdfjs_lines: |dy| > max(2, min(size, 12))).
+        BaselineJumpRepair = MaxTwoPt(MinHeightTwelvePt(height))
+        -- [implemented] 2026-11-12 commit 58c486c: the repair threshold's
+        -- operator precedence previously disabled it entirely.
+}
+
+rule RotatedRunsWalkAndGroupOnTheirAxis {
+    when: LineBuilt(line, runs)
+    requires:
+        -- pdf.js's chunk conditions are axis-agnostic
+        -- (compareWithLastPosition rotates into text space), so rotated
+        -- runs walk with the same thresholds projected onto the run axis.
+        -- A forward-axis jump chains into one line; an orientation change
+        -- starts a new line (the cross-rotation compare mixes frames and
+        -- flushes); a perpendicular jump past 4pt is a second parallel row
+        -- — the tolerance of the oracle's rotated grouping
+        -- (text-run-diff pdfjs_rotated_lines).
+        true
+    ensures:
+        ForwardAxisJumpStaysOneLine(line)
+        OrientationChangeStartsNewLine(runs)
+        PerpJumpPastFourPtSplits(runs)
+        -- [implemented] 2026-11-12: continues_chunk projects onto the run
+        -- axis; the single-run-line special case removed (issue5747,
+        -- issue9949, font_ascent_descent).
+}
+
+rule WhitespaceDoesNotDecideRunOrder {
+    when: LineBuilt(line, runs)
+    requires:
+        -- Joining an overlapping duplicate can attach a leading space to a
+        -- run even though the space is painted at the other copy's origin.
+        -- Visual order starts at the first painted glyph.
+        Some(run: runs) where StartsWithUnpaintedWhitespace(run)
+    ensures:
+        RunOrderKey(run) = FirstPaintedGlyph(run)
+}
+
+rule RtlLineTextIsLogical {
+    when: LineBuilt(line, runs)
+    requires:
+        -- PDF paints RTL text in visual order; the text layer exposes it in
+        -- logical order.  LTR runs inside the line stay left-to-right.
+        Some(ch in TextOf(line)) where IsRtlCharacter(ch)
+    ensures:
+        TextOf(line) = UnicodeBidiLogicalOrder(PaintedTextOf(line))
+}
+
+rule BlockKeepsColumnsAndReadingOrder {
+    when: BlockBuilt(block, lines)
+    requires:
+        -- Lines from separate columns must not become one line merely
+        -- because their perpendicular baselines are close.
+        LinesShareReadingAxis(lines)
+    ensures:
+        ReadingOrderOf(block) = VisualTopToBottomThenLeftToRight(lines)
+        BlockBBox(block) = UnionOfLineBoxes(lines)
+}
+
+rule RotatedTextIsNotDiscarded {
+    when: GlyphRecorded(glyph)
+    requires:
+        OrientationOf(glyph) != 0
+    ensures:
+        GlyphRemainsInLayout(glyph)
+        GlyphBelongsToLineWithSameOrientation(glyph)
+}
+
+rule VerticalTextUsesVerticalAxis {
+    when: GlyphRecorded(glyph)
+    requires:
+        VerticalWritingMode(glyph)
+    ensures:
+        OrientationOf(glyph) = 90
+        GlyphAdvancesDownThePage(glyph)
+}
+
+rule ActualTextReplacesUnderlyingText {
+    when: MarkedContentClosed(span, glyphs)
+    requires:
+        ActualTextIsPresent(span)
+    ensures:
+        TextOf(span) = ActualTextOf(span)
+        SyntheticGlyphsAreFlagged(span)
+        SyntheticGlyphsAreExcludedFromPaintDeduplication(span)
+}
+
+rule FormInvocationsKeepTextOrder {
+    when: FormInvoked(form, invocation)
+    requires:
+        -- A shared Form XObject is text every time it is painted.  Its
+        -- invocation order is part of the page's text order.
+        true
+    ensures:
+        TextContribution(form, invocation) = TextOfFormAtInvocation(form, invocation)
+        RepeatedFormInvocationsAreNotCollapsed(invocation)
+}
+
+rule FormGraphicsStateIsIsolated {
+    when: FormInvoked(form, invocation)
+    requires:
+        -- ISO 32000-1 §8.10.1 saves the graphics state around a form.  A
+        -- damaged form may leave q/Q unbalanced; that must not change the
+        -- caller's CTM, stack depth, text state or clipping state.
+        true
+    ensures:
+        StateAfter(invocation) = StateBefore(invocation)
+        TextOriginOf(form, invocation) = OriginInFormSpace(form, invocation)
+}
+
+rule AnnotationAppearanceIsNotPageContent {
+    when: AnnotationAppearancePrepared(annotation)
+    requires:
+        -- Page text extraction reads page content.  Widget and signature
+        -- appearances are separate unless a caller explicitly asks for
+        -- annotation text.
+        true
+    ensures:
+        PageTextExcludesAnnotationAppearance(annotation)
+        AnnotationAppearanceRemainsAvailableForRendering(annotation)
+}
+
+rule PaintDeduplicationIsGeometryOnly {
+    when: OverlappingPaintCollapsed(first, second)
+    requires:
+        -- Only an identical whole run may be collapsed.  Two different words
+        -- that share one glyph origin are different text.
+        SameCompleteRunText(first, second)
+        SameRunOriginAndStyle(first, second)
+    ensures:
+        FirstRunRemainsInSemanticText(first)
+        SecondRunIsNotVisibleInGeometry(second)
+}
+
+rule EveryForwardGapPastTrackMinCarriesASpace {
+    when: RunsJoinedOnLine(left, right, gap)
+    requires:
+        -- pdf.js surfaces a word space for EVERY forward gap past
+        -- 0.102 x font size, regardless of width: gaps inside the
+        -- space-in-flow window push a fake space into the chunk str
+        -- (addFakeSpaces), gaps past the window flush the chunk and push
+        -- a standalone whitespace item.  The oracle's x-sorted item join
+        -- carries both.  Backward jumps and sub-0.102 thin advances get
+        -- none; a consumed whitespace glyph re-surfaces as a pending
+        -- space on the next run of the same line (saveLastChar).
+        GapWithoutSpace(gap)
+    ensures:
+        SpaceInserted(gap) = gap > 0.102 * FontSize(left)
+        NoSpaceForBackwardJoin(gap)
+        PendingSpaceAfterWalkInvisibleRun(run)
+        -- evidence: pdf.worker.mjs 6.5.438 addFakeSpaces + evaluator.js
+        -- :3152-3176 (out-of-window flush), :3033-3049 (whitespace as
+        -- cursor movement).  issue3205r ('D = log c + p log n;' matches
+        -- for the first time), issue19971 bullet gap.
+        -- [implemented] 2026-11-12: the join window is unbounded above;
+        -- the earlier [0.102, 0.6) cap and the in-window chunk split were
+        -- both wrong (the flush is the OUT-of-window branch).
+}
+
+rule InvisibleOcrTextStaysSelectable {
+    when: TextShownWithRenderMode(glyph, mode)
+    requires:
+        -- Render mode 3 (invisible) is how scanned PDFs carry an OCR layer.
+        RenderModeIsInvisible(mode)
+    ensures:
+        -- Invisible text contributes no ink but remains in the decoded text
+        -- stream and is selectable/copyable; it is not dropped as "not
+        -- painted".
+        GlyphProducesNoPaint(glyph)
+        GlyphKeepsDecodedText(glyph)
+        TextExtractionIncludes(glyph)
+        -- evidence: ISO 32000-1 9.3.6 (Tr 3); the Tesseract-produced
+        -- redact_ocr_glyphless.pdf extracts "SECRET DATA keep" with pdfium,
+        -- pdf.js and Torcular.  Web selection is the DOM text layer over the
+        -- raster (torcular-web page_text_runs).
+}
+
+rule SameBaselineRunsStayOneLine {
+    when: RunsShareBaseline(first, second)
+    requires:
+        -- The gap may be a word space, a table cell boundary or a column
+        -- gutter; the baseline alone decides line membership.
+        true
+    ensures:
+        -- pdfium and pdf.js keep these runs in one line and synthesise a
+        -- space for the gap; they do not start a new line.  The selectable
+        -- text layer may split per run so cells stay separately selectable.
+        LineOf(first) = LineOf(second)
+        GapBecomesSyntheticSpaceWhenTextMissing(first, second)
+        -- evidence: pdfium cpdf_textpage.cpp:1090-1120,1257-1320;
+        -- pdf.js evaluator.js:3580-3620 plus addFakeSpaces.
+        -- [implemented] build_lines keeps same-baseline runs; page_text_runs
+        -- emits one span per run for selection (gap D17).
+}
+
+
+rule SearchHighlightsUseGlyphBounds {
+    when: TextSearchMatched(line, range)
+    requires:
+        -- The line's text maps one-to-one onto glyph boxes (LTR, no
+        -- synthetic character outside the glyph list).
+        GlyphBoxesAvailable(line)
+    ensures:
+        -- A query searches the full layout-line text, so a phrase that
+        -- crosses a run boundary (font change, style change) still matches.
+        MatchSpansRuns(line, range)
+        -- The highlight rectangle is the union of the glyph boxes covering
+        -- the matched character range, not a proportional slice of the line.
+        HighlightRect(line, range) = UnionOfGlyphBoxes(line, range)
+        -- Reordered/RTL or unmappable text falls back to proportional
+        -- placement; the match is never dropped.
+        HighlightFallback(line, range) = ProportionalLineBox
+        -- evidence: torcular-web page_text_lines_impl glyph_boxes and
+        -- glyph_span_rect; viewer.js showSearchHit.
+        -- [implemented] 2026-11-09: a search for `WWWW` inside
+        -- `iiii WWWW` highlights the last ~73% of the line starting at
+        -- ~27% (proportional was 44%/44%), and `iiii WW` across two runs
+        -- matches and highlights both.  Regression tests
+        -- search_highlights_the_exact_glyph_span and
+        -- search_matches_and_highlights_across_runs.
+}
+
+open question "Should a rotated line contribute to the same text block as a horizontal line when their boxes overlap?"
+open question "Should annotation appearance text be opt-in for layout dumps or always excluded from page text?"
+
+rule SameObjectRunsStayInPaintOrder {
+    when: RunsInOneLineShareTextObject(line)
+    requires:
+        -- pdf.js reports text items in paint order and never reorders
+        -- inside a line; pdfium keeps the paint sequence inside one text
+        -- object and positions separate objects by x (its insert unit is
+        -- each positioned Tj piece, not the BT..ET block).
+        true
+    ensures:
+        -- Runs of one text object keep paint order; only separate objects
+        -- order by position.  A blanket per-run x-sort flips the ACM
+        -- copyright kern pair (comments.pdf: "c" painted first at 86.38,
+        -- the sign second at 83.96 — pdf.js "c©" vs pdfium positional)
+        -- and scrambles single-char CJK runs re-attached by the
+        -- same-object band (XiaoBiaoSong).
+        OrderInLine(line) = PaintOrderWithinObject(line)
+            and PositionalBetweenObjects(line)
+        -- [implemented] 2026-11-11: runs append in paint order; the
+        -- per-run x-sort removed; the dual-condition RTL flip
+        -- (Unicode-RTL text AND leftward placement) survives for genuine
+        -- RTL lines.
+}
+
+rule LinePartitionFollowsPdfJsHasEol {
+    when: RunConsideredForLineMembership(run, line)
+    requires:
+        -- pdf.js partitions lines by hasEOL alone: the four jump
+        -- conditions above, evaluated per glyph in paint order.  There is
+        -- no geometric post-split and no post-merge: column partitions
+        -- fall out of the paint-order walk (backward jumps at row and
+        -- column transitions fire the EOL), superscripts stay or split by
+        -- the same thresholds, and form-label rows with wide forward gaps
+        -- stay one line exactly as the oracle's item join does.
+        true
+    ensures:
+        LineBoundaries(line) = HasEolMarkers(line)
+        -- The oracle repairs pdf.js's hasEOL omissions with a baseline
+        -- window capped at 12pt; that repair is an explicit EOL condition
+        -- here (ChunkThresholdsComeFromChunkInitTransform).
+        -- [resolved] 2026-11-12: split_lines_at_gutters and
+        -- merge_superscript_lines removed — the gutter histogram collapsed
+        -- on sparse form pages (median 3 crossings made every 12pt label
+        -- gap a gutter) and the superscript merge fought the reference.
+        -- T1 C3 full corpus: 619 pass / 0 fail.
+}

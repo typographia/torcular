@@ -1,0 +1,10 @@
+[Unit]
+Description=Torcular daily parser/raster fuzz window
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/src.pdfium/torcular
+Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/src.pdfium/torcular/tools/fuzz-nightly.sh
+Nice=10

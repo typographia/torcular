@@ -1,0 +1,444 @@
+-- allium: 3
+-- Torcular L1 — content-stream interpretation beyond the text-flow spec.
+--
+-- Extracted 2026-11-08 from pdfium `core/fpdfapi/page` and pdf.js
+-- `src/core/evaluator.js` / `src/display/canvas.js`.  The text-flow spec
+-- covers run/line grouping; this file covers graphics state, forms, patterns,
+-- marked content and malformed-operator tolerance.
+--
+-- Oracle precedence: pdfium for render geometry, pdf.js for text content and
+-- text order.  Where they disagree the rule says so.
+
+rule TextPositionIsPartOfGraphicState {
+    when: StateSavedOrRestored(state, operator)
+    requires:
+        -- q/Q is executed, including around a Form invocation.
+        operator in [q, Q]
+    ensures:
+        -- The text matrix and text line matrix (the pen position) are saved
+        -- and restored with the rest of the graphics state.
+        RestoredTextMatrix(state) = SavedTextMatrix(state)
+        -- evidence: pdfium cpdf_allstates.h:95-99,
+        -- cpdf_streamcontentparser.cpp:1186-1196; pdf.js
+        -- evaluator.js:5119-5136,5207-5213.
+        -- [implemented] 2026-11-08: text_matrix/line_matrix are part of
+        -- GraphicsState; regression test restore_rewinds_the_text_pen.
+}
+
+rule ColourSpaceAndPatternSelectionAreGraphicState {
+    when: StateSavedOrRestored(state, operator)
+    requires:
+        -- q/Q or Form return.
+        operator in [q, Q, Do]
+    ensures:
+        -- Fill/stroke colour space and the selected Pattern/Shading object
+        -- are part of the state; a pattern scn inside q..Q cannot leak out.
+        RestoredFillSpace(state) = SavedFillSpace(state)
+        RestoredPattern(state) = SavedPattern(state)
+        -- [implemented] 2026-11-08: fill/stroke colour spaces and the
+        -- selected tiling/shading patterns are saved by q and by Form
+        -- invocation.  Gap C2 closed.
+}
+
+rule TransparencyGroupCompositesAlphaOnce {
+    when: TransparencyGroupEntered(form)
+    requires:
+        -- Form has /Group /S /Transparency and the caller's fill alpha < 1.
+        TransparencyGroup(form)
+    ensures:
+        -- Content starts at ca=1, BM=Normal, no soft mask; the caller's alpha
+        -- is applied once to the finished group, so overlapping marks inside
+        -- the group do not double-darken.
+        ChildAlpha(group) = 1
+        CompositeAlpha(group) = CallerAlpha(group)
+        -- evidence: pdfium cpdf_streamcontentparser.cpp:128-134,
+        -- cpdf_renderstatus.cpp:690-696; pdf.js canvas.js:3386-3444.
+        -- [implemented] 2026-11-09: a form with /Group /S /Transparency is
+        -- buffered with the invocation fill alpha as the group constant,
+        -- and the contents start at ca=1, BM=Normal with no inherited mask
+        -- (the mask, if any, wraps the finished group).  /Group /ca is not a
+        -- group key and is ignored.  Regression tests
+        -- group_alpha_is_applied_once_to_the_form_buffer,
+        -- a_form_without_group_inherits_alpha_per_object and
+        -- a_transparency_group_resets_alpha_but_honours_inner_gs.
+}
+
+rule TilingPatternTilesClipToCellAndUseAbsoluteSteps {
+    when: PathFilledWith(pattern)
+    requires:
+        -- PatternType 1 with /BBox present and non-degenerate, and non-zero
+        -- /XStep,/YStep.
+        TilingPattern(pattern)
+    ensures:
+        -- Each tile's marks are clipped to /BBox; the grid advances by
+        -- |XStep|,|YStep|; a pattern without /BBox paints nothing rather
+        -- than a solid fill.
+        PaintedArea(tile) subsetOf BBox(pattern)
+        TilePitchX(pattern) = abs(XStep)
+        TilePitchY(pattern) = abs(YStep)
+        -- evidence: pdfium cpdf_rendertiling.cpp:97-120,190-230,
+        -- cpdf_tilingpattern.cpp:39-40,57; pdf.js pattern.js:1229-1252,
+        -- pattern_helper.js:661,729,748-750,925-937.
+        -- [implemented] 2026-11-08: each tile form is clipped to its /BBox,
+        -- signed steps produce the same grid as their magnitudes, and a
+        -- pattern without /BBox paints nothing instead of falling back to a
+        -- solid colour.  Regression tests
+        -- tiling_pattern_without_bbox_paints_nothing and
+        -- tiling_pattern_accepts_negative_steps.
+}
+
+rule StrokePatternsPaintWithTheStrokePattern {
+    when: PathStrokedWith(pattern)
+    requires:
+        -- Stroke colour space is /Pattern and a pattern was selected by SCN.
+        StrokePatternSelected(state)
+    ensures:
+        -- The stroked band uses the tiling/shading pattern and the stroke
+        -- alpha, not the last solid stroke colour.
+        StrokePaint(path) = StrokePatternPaint(pattern)
+        -- evidence: pdfium cpdf_renderstatus.cpp:454-505 (`ProcessPath`
+        -- withholds the pattern stroke until after the fill) and
+        -- 648-660/1278-1305 (`ClipPattern` clips to SetClip_PathStroke and
+        -- draws the tiling/shading pattern inside it).
+        -- [implemented] 2026-11-09: a stroke-colour tiling or shading
+        -- pattern is emitted as `DrawOp::Clip { stroke: Some(ClipStroke),
+        -- ops }` around the pattern marks; the rasteriser strokes the path
+        -- into a coverage mask and paints the marks through it with the
+        -- stroke alpha.  Regression tests
+        -- stroke_pattern_paints_the_stroke_band_with_the_tiling_pattern,
+        -- stroke_pattern_paints_the_stroke_band_with_the_shading_pattern,
+        -- a_stroked_clip_masks_to_the_stroke_band.
+}
+
+rule ASelectedPatternThatCannotPaintIsNotASolidFallback {
+    when: PathPainted(operator, path)
+    requires:
+        -- The fill colour is a pattern (`/Pattern cs` + a name) whose
+        -- tiling pattern or `/Shading` cannot be built: a mesh shading
+        -- dictionary with no stream, a missing `/Function`, ...
+        UnresolvablePatternFill(path)
+    ensures:
+        -- The pattern remains the selected colour: the fill marks nothing,
+        -- and a requested stroke still paints.  The previous solid colour
+        -- is not resurrected.
+        Filled(path) = Nothing
+        Stroked(path) = RequestedStroke(path)
+        -- evidence: pdfium Handle_SetColorPS_Fill keeps a found
+        -- CPDF_Pattern in the colour state even when its shading fails
+        -- (cpdf_streamcontentparser.cpp:1258-1273), and ProcessPath draws
+        -- nothing for a pattern that cannot be built
+        -- (cpdf_renderstatus.cpp:454-505).  pdf.js pattern_helper.js skips
+        -- the failed pattern and does not fall back to the previous fill
+        -- colour either.
+        -- [implemented] 2026-11-09: a `/PatternType 2` whose /Shading fails
+        -- to parse stays registered with `shading: None`; emit_path emits
+        -- only the stroke for it.  Fixes the four pdfium bug_481 fixtures
+        -- (each went from a fully black page to pdfium's blank page).
+        -- Regression tests
+        -- a_shading_pattern_without_a_usable_shading_paints_nothing and
+        -- a_one_operand_tf_reads_the_last_number_and_paints_nothing.
+}
+
+rule FontlessTfPlacesTextWithoutPainting {
+    when: TextShownAfterTf(tf, text)
+    requires:
+        -- The operator has no font resource in its name slot (`14 Tf`,
+        -- `0000000298 Tf`): the operand before the size is missing or is not
+        -- a name.
+        FontlessTf(tf)
+    ensures:
+        -- pdfium reads its parameter stack from the top: the size is the last
+        -- numeric operand.  `FindFont(empty)` fails and leaves the current
+        -- font unchanged, so glyphs still reach the text page but the raster
+        -- paints nothing (no placeholder box).
+        FontSize(tf) = LastNumericOperand(tf)
+        TextPageGlyph(fontless) = Reported(fontless)
+        Painted(fontless) = Nothing
+        -- evidence: pdfium cpdf_streamcontentparser.cpp:1343-1352
+        -- Handle_SetFont: SetFontSize(GetNumber(0)), FindFont(GetString(1)),
+        -- and the font is only replaced when FindFont succeeds.  The text
+        -- page emits characters with the default metrics; painting needs an
+        -- outline, which an absent font has not.
+        -- [implemented] 2026-11-09: Tf takes the last operand as size and the
+        -- second-to-last as the resource name; a missing font records layout
+        -- glyphs but emits no GlyphRun/outline.  Fixes T1
+        -- annots_action_handling (44/44 glyphs) while bug_481 pages stay
+        -- blank.  Regression test
+        -- a_one_operand_tf_reads_the_last_number_and_paints_nothing.
+}
+
+rule TheShOperatorIgnoresShadingBackground {
+    when: ShadingPainted(operator = "sh", shading)
+    requires:
+        -- The shading dictionary carries `/Background`.
+        ShadingHasBackground(shading)
+    ensures:
+        -- Only the shading's own marks (and `/Extend`) are painted; the
+        -- clip region is not flooded with `/Background`.
+        Painted(region) = ShadingMarks(shading)
+        -- evidence: pdfium CPDF_RenderShading::Draw reads /Background only
+        -- when `!pPattern->IsShadingObject()`
+        -- (cpdf_rendershading.cpp:1021-1035), i.e. for a /PatternType 2
+        -- fill.  The `sh` operator creates a shading object, so its bitmap
+        -- is not cleared to the background.  pdf.js pattern_helper.js
+        -- applies the background only to pattern fills.
+        -- [implemented] 2026-11-09: the `sh` handler no longer emits the
+        -- background rectangle.  Fixes 2_shading_type4_h, which painted a
+        -- blue page where pdfium leaves white.  Regression test
+        -- the_sh_operator_does_not_paint_the_shading_background.
+}
+
+rule InlineImagesDecodeFromBiIdEi {
+    when: InlineImageEncountered(stream)
+    requires:
+        -- BI key/value pairs up to ID, data terminated by EI.
+        ContainsInlineImage(stream)
+    ensures:
+        -- An image is painted into the unit square of the current CTM; a
+        -- missing ID or premature EOF aborts only the image, and following
+        -- operators still interpret.
+        InlineImagePainted(stream)
+        FollowingOperatorsPreserved(stream)
+        -- evidence: pdfium cpdf_streamcontentparser.cpp:702-777; pdf.js
+        -- evaluator.js:1900-1919,5360-5364.
+        -- [implemented] 2026-11-08: lopdf expands inline keys and decodes
+        -- filters (the data ends at the whitespace-framed EI marker), and the
+        -- interpreter paints the stream through the normal image path.
+        -- Regression test inline_images_are_decoded_and_painted.
+}
+
+rule FormRecursionGuardUsesStreamIdentity {
+    when: FormInvoked(form, invocation)
+    requires:
+        -- Do re-enters a stream already being interpreted.
+        ReentersFormStream(form, invocation)
+    ensures:
+        -- A visited-stream set terminates the cycle immediately, while
+        -- legitimate nesting up to depth 40 still renders.
+        CycleDetectedByStreamIdentity(form)
+        -- evidence: pdfium cpdf_streamcontentparser.cpp:80,1843-1845;
+        -- pdf.js evaluator.js:1707-1717.
+        -- [implemented] 2026-11-08: Do tracks form object ids (or content
+        -- pointers for direct streams) and cuts a cycle immediately; valid
+        -- nesting up to 40 still renders.  Regression test
+        -- form_cycles_are_cut_by_stream_identity.
+}
+
+rule EvenOddClipKeepsItsRule {
+    when: ClipInstalled(path, rule)
+    requires:
+        -- W* precedes the path-painting operator.
+        ClipOperatorIsWStar(path)
+    ensures:
+        -- The installed clip uses the even-odd rule; its self-intersections
+        -- mask by parity, not winding.
+        ClipRule(path) = EvenOdd
+        -- [implemented] 2026-11-08: W/W* keep the rule through DrawOp::Clip;
+        -- regression tests even_odd_clip_keeps_its_rule and
+        -- even_odd_clip_masks_the_overlap.
+}
+
+rule TextClipCommitsAtEndTextWithFinalMode {
+    when: TextObjectClosed(text_object)
+    requires:
+        -- One or more glyphs were shown while Tr was 4-7.
+        TextClipModeUsedIn(text_object)
+    ensures:
+        -- The clip is committed or discarded using the render mode in force
+        -- at ET; each BT/ET group is a separate intersected clip.
+        TextClipCommittedWith(mode_at_ET(text_object))
+        -- [implemented] 2026-11-08: the clip is committed only when the mode
+        -- at ET is still 4-7 (regression test
+        -- text_clip_uses_the_mode_at_end_text).
+}
+
+rule OutOfRangeTextRenderModeIsIgnored {
+    when: TextRenderModeSet(mode)
+    requires:
+        -- Tr is outside 0-7.
+        mode < 0 or mode > 7
+    ensures:
+        -- The previous mode stays in force; 9 Tr never becomes clip-only.
+        TextRenderMode(state) unchanged
+        -- evidence: pdfium cpdf_textstate.cpp:142-148,
+        -- cpdf_streamcontentparser.cpp:1638-1643; pdf.js canvas.js:2572-2575
+        -- masks (mode 8 behaves as fill).
+        -- [implemented] 2026-11-08: values outside 0-7 leave the previous
+        -- mode in force (regression test out_of_range_render_mode_is_ignored).
+}
+
+rule Type3TextAlwaysPaintsInFillMode {
+    when: TextShownWithType3Font(font, text_object)
+    requires:
+        -- Effective render mode is anything except invisible.
+        IsType3(font)
+    ensures:
+        -- Type3 glyphs are never stroked-only or clipped by a text clip
+        -- path; the effective mode is FILL.
+        EffectiveMode(font) = Fill
+        -- [implemented] 2026-11-08: Type3 glyphs force FILL unless invisible
+        -- (regression test type3_text_is_always_filled).
+}
+
+rule ExtGStateCarriesLineAndFontState {
+    when: GraphicsStateParameterSet(gs)
+    requires:
+        -- /LW /LC /LJ /ML /D /Font or /TR2 are present.
+        ExtendedStatePresent(gs)
+    ensures:
+        -- The keys mutate the graphics state; /TR2 wins over /TR.
+        LineState(state) = ExtendedLineState(gs)
+        FontState(state) = ExtendedFontState(gs)
+        -- [implemented] 2026-11-08: /LW /LC /LJ /ML /D /Font and /TR2 are
+        -- parsed and applied (regression test
+        -- extgstate_carries_line_and_font_state).
+}
+
+rule UnknownOperatorsAndOperandShortfallsAreTolerated {
+    when: ContentOperatorRead(operator, operands)
+    requires:
+        -- The operator is unknown or has too few/many operands.
+        UnknownOperator(operator) or WrongOperandCount(operator, operands)
+    ensures:
+        -- Unknown operators are skipped; missing operands read as 0 and do
+        -- not abort; surplus operands do not poison the next command; the
+        -- rest of the page still interprets.
+        PageInterpretationContinues(operator)
+        -- evidence: pdfium cpdf_streamcontentparser.cpp:476-495,574-597,
+        -- 1700; pdf.js evaluator.js:5436-5500,5524-5526.
+        -- [implemented] 2026-11-09: every operator is checked against a
+        -- per-operator operand arity; unknown operators and short/surplus
+        -- operand lists emit a diagnostic and interpretation continues.
+        -- Missing numeric operands read as 0 in the handlers that consume a
+        -- number.  Regression tests
+        -- unknown_operators_are_diagnosed_and_interpretation_continues,
+        -- operand_shortfalls_are_diagnosed_and_interpretation_continues and
+        -- surplus_operands_are_diagnosed_without_poisoning_the_next_operator.
+}
+
+rule ActualTextReplacesFirstTextObjectOfASpan {
+    when: ActualTextSpanClosed(span)
+    requires:
+        -- The span contains one or more text objects.
+        ActualTextPresent(span)
+    ensures:
+        -- Replacement characters are laid out across the first text object's
+        -- rect (RTL from the right edge); later text objects under the same
+        -- span paint nothing; chars <= 0x80 non-printable become space and
+        -- >= 0xFFFD are dropped.
+        OneSyntheticRunPerSpan(span)
+        -- evidence: pdfium cpdf_textpage.cpp:1122-1228 (PreMarkedContent
+        -- returns kDone for a later text object with the same marks;
+        -- ProcessMarkedContent slices text_obj->GetRect() right-to-left for
+        -- RTL runs and maps control characters to space, dropping U+FFFD+).
+        -- [implemented] 2026-11-09: the replacement is laid out across the
+        -- first text object's rect, from the right edge when the source
+        -- object is RTL (or the previous object was RTL and the replacement
+        -- resolves RTL); later text objects under the span contribute no
+        -- characters; non-printable ASCII becomes space and U+FFFD+ is
+        -- dropped; an all-non-printable replacement removes the span.
+        -- Regression tests actual_text_replaces_the_span_at_one_origin,
+        -- actual_text_spans_the_first_text_object_and_hides_later_ones,
+        -- an_rtl_text_object_lays_actual_text_out_from_the_right_edge,
+        -- actual_text_replaces_non_printables_by_space_and_drops_fffd and
+        -- actual_text_with_only_non_printables_removes_the_span.
+}
+
+rule HiddenOptionalContentSuppressesPaintOnly {
+    when: MarkedContentLayerVisited(layer)
+    requires:
+        -- BDC names an invisible OCG or OCMD layer.
+        LayerHidden(layer)
+    ensures:
+        -- No marks come from the span, but CTM/text/colour changes inside it
+        -- still execute and glyphs stay in the text layer.  OCMD /P and /VE
+        -- are honoured.
+        NoPaintFrom(layer)
+        StateChangesPreserved(layer)
+        -- [implemented] 2026-11-08: only marks are suppressed; CTM/text/
+        -- colour changes inside a hidden span survive EMC (regression test
+        -- hidden_ocg_keeps_graphics_state_changes).
+}
+
+rule SoftMaskFormIsClippedToItsBBox {
+    when: SoftMaskApplied(mask, gs)
+    requires:
+        -- /SMask /G with /BBox.
+        SoftMaskForm(mask)
+    ensures:
+        -- The mask is evaluated in the CTM at gs time and clipped to the
+        -- mask form's /BBox.
+        MaskCTM(mask) = CTMAt(gs)
+        MaskArea(mask) subsetOf MaskBBox(mask)
+        -- evidence: pdfium cpdf_allstates.cpp:113-114 (SMaskMatrix is the
+        -- CTM at `gs`), ISO 32000-1 11.6.5.3; the mask form's /BBox clips
+        -- its marks.
+        -- [implemented] 2026-11-09: the mask form display list is built with
+        -- the CTM in force at `gs` and wrapped in a clip to the transformed
+        -- /BBox.  Regression test a_soft_mask_form_is_clipped_to_its_bbox.
+}
+
+rule PatternMatrixComposesWithObjectCTM {
+    when: PatternPainted(pattern, ctm)
+    requires:
+        -- cm operators ran after the enclosing content stream/form began.
+        CTMChangedSinceStreamStart(ctm)
+    ensures:
+        -- A tiling pattern's /Matrix is anchored at the CTM the content
+        -- stream began with (pdfium parent_matrix); a shading pattern's
+        -- matrix is composed with the live object CTM
+        -- (`pattern_to_form * mtObj2Device`).
+        TilingPatternMatrix(pattern) = MatrixTimesParentMatrix(pattern)
+        ShadingPatternMatrix(pattern) = MatrixTimesObjectCTM(pattern)
+        -- evidence: pdfium cpdf_streamcontentparser.cpp:1396-1403,1461-1463,
+        -- cpdf_pattern.cpp:34-37, cpdf_tilingpattern.cpp:40-57 and
+        -- cpdf_renderstatus.cpp:1256.  The first extraction applied the
+        -- stream-start anchor to both; the C2 corpus caught the shading
+        -- over-anchoring (shallow_gradient_sweep).
+        -- [implemented] 2026-11-09: stream_ctm anchors tiling cells;
+        -- shading patterns use the object CTM.  Regression tests
+        -- pattern_matrix_anchors_at_the_content_stream_start and
+        -- shading_pattern_matrix_composes_with_the_object_ctm.
+}
+
+rule CurrentPathSurvivesRestore {
+    when: RestoreExecuted(state)
+    requires:
+        -- q/Q bracket path-construction operators.
+        operator in [Q]
+    ensures:
+        -- The current path is not part of the graphics state and survives Q.
+        CurrentPath(after_Q) = CurrentPath(before_Q)
+        -- [implemented] path/current point live outside GraphicsState.
+}
+
+rule PaintingAZeroLengthPathFollowsItsCap {
+    when: PathPaintExecuted(operator, path)
+    requires:
+        -- The path has no segment between points: only a moveto, or a
+        -- moveto immediately followed by closepath.
+        DegeneratePath(path)
+    ensures:
+        -- Nothing is marked and the page still renders.  The one exception
+        -- is pdfium's round-cap case: a closed single moveto is expanded to a
+        -- zero-length closed segment, which paints a dot; butt and square
+        -- caps paint nothing.
+        if RoundCap and ClosedMove:
+            Painted(path) = Dot
+        else:
+            Painted(path) = Nothing
+        PageInterpretationContinues(operator)
+        -- evidence: ISO 32000-1 8.5.3.1 (a subpath with no segments marks
+        -- nothing); pdfium cpdf_streamcontentparser.cpp
+        -- AddPathObjectFromPoints returns before creating a path object for a
+        -- single point, except when it is a closed move with round caps,
+        -- which it turns into a line point plus close.  pdf.js
+        -- canvas.js/C windowing of a zero-length subpath follows the same
+        -- Skia/Canvas rule.
+        -- [implemented] 2026-11-09: the renderer skips a path whose build has
+        -- no drawable geometry instead of failing the page, and tiny-skia
+        -- already paints the round-cap dot for move+close.  Regression tests
+        -- a_moveto_only_path_paints_nothing and
+        -- a_closed_move_with_round_cap_paints_a_dot; the TCPDF
+        -- example_012/example_064 fixtures (which paint lone movetos) render.
+}

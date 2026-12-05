@@ -1,0 +1,186 @@
+-- allium: 3
+-- Torcular feature alignment — the parity contract against the three
+-- behaviour references (pdfium, pdf.js, PdfCraft).
+--
+-- Reference: docs/notes/feature-gap-analysis.md (the capability matrix) and
+-- docs/known-differences.md (the accounting).  These rules are contracts, not
+-- copies: where the references disagree, ISO 32000 decides, and every
+-- deviation that remains is a registered known difference with an owner,
+-- reason, evidence and expiry.
+
+rule EmbeddedFontProgramsWin {
+    when: FontResolved(font, descriptor)
+    requires:
+        -- FontFile, FontFile2 and FontFile3 programs (TrueType, bare CFF,
+        -- Type1C, CID-keyed CFF) are the glyph source whenever present.
+        true
+    ensures:
+        GlyphsComeFrom(font, EmbeddedProgram(descriptor))
+        NoSubstitutionFor(font)
+}
+
+rule PdfEncodingDifferencesDefineGlyphNames {
+    when: OutlineRequested(font, code)
+    requires:
+        -- The PDF `/Encoding /Differences` is authoritative over the font
+        -- program's built-in `/Encoding` for simple fonts (FontFile3/Type1C
+        -- producers leave the built-in encoding unrelated to the codes).
+        true
+    ensures:
+        GlyphNameFor(code) = DifferencesName(font, code)
+        -- The name map is parsed even when /ToUnicode supplies the text
+        -- mapping: ToUnicode must not suppress outline names (ligatures
+        -- like `fi` otherwise render as .notdef).
+        DifferencesNameMapParsedWith(font, ToUnicode)
+        GlyphForCode(font, code) = CharsetLookup(font, GlyphNameFor(code))
+}
+
+rule CjkFamiliesNeverResolveToNonCjkFaces {
+    when: NonEmbeddedFontResolved(font, request)
+    requires:
+        -- Known CJK families (STKaiti, SimSun, KaiTi, FangSong, SimHei,
+        -- YaHei…) must fall back to CJK-capable faces; the western generic
+        -- faces have no CJK glyphs and the runs would render nothing.
+        true
+    ensures:
+        ResolvedFaceIsCjkCapable(font, request)
+        -- Product decision 2026-11-07: the default bundle ships no CJK faces;
+        -- wasm renders with whatever the browser environment provides and
+        -- accepts the minor substitution delta, while native/local builds may
+        -- embed CJK faces or use the installed system fonts.
+        DefaultBundleExcludesCjkFaces()
+}
+
+rule UnresolvablePatternsDrawNothing {
+    when: PathFilledWith(pattern)
+    requires:
+        -- A tiling pattern without /XStep or /YStep (or with a zero step)
+        -- cannot tile; pdfium skips the fill instead of painting a solid.
+        true
+    ensures:
+        NoMarkFrom(PathFilledWith(pattern))
+}
+
+rule HintingParityTracksPdfiumPolicy {
+    when: GlyphRasterised(font, outline)
+    requires:
+        -- pdfium rasterises hinted TrueType through FreeType and leaves CFF
+        -- unhinted (`FT_LOAD_NO_HINTING` only for non-TrueType).
+        true
+    ensures:
+        -- Planned (P1 2026-11-07).  Until then the residual antialiasing
+        -- delta is a registered known difference, not a silent exception.
+        HintingPolicyMatches(HintedForTrueType, UnhintedForCff)
+}
+
+rule MathGlyphNamesResolveThroughAliases {
+    when: OutlineRequested(font, code)
+    requires:
+        -- TeX math-symbol fonts (CM_Maths_Symbols, TeX_CM_Maths_Symbols,
+        -- StixTwoMath*) name their glyphs in TeX conventions.
+        true
+    ensures:
+        -- Implemented 2026-11-08: Differences AGL names resolve through the
+        -- charset directly, and ToUnicode text bridges AGL names to
+        -- `uniXXXX`/`uXXXXX` charset entries (PDFlib-style math subsets).
+        TexNamesResolve(font, code)
+}
+
+rule AnnotationAppearancesAreRenderedAndGenerated {
+    when: AnnotationDrawn(annotation)
+    requires:
+        -- Read-side appearance streams are rendered today; write-side
+        -- generation is what the translation overlay needs to produce proper
+        -- freetext/stamp annotations.
+        true
+    ensures:
+        AppearanceRendered(annotation)
+        -- Generation implemented 2026-11-07: FreeText annotations are
+        -- created with a generated /AP /N form XObject (background, border,
+        -- wrapped text) through write_with_annotations; pdfium renders the
+        -- generated appearance identically.
+        AppearanceGeneratedFor(NewOverlayAnnotations)
+}
+
+rule AcroFormFieldsAreReadableAndFillable {
+    when: FormFieldInspected(field)
+    requires:
+        -- Field enumeration exists; filling and appearance generation are
+        -- the remaining half of the contract.
+        true
+    ensures:
+        FieldsEnumerated(document)
+        -- Fill + flatten implemented 2026-11-07: /V set through the field
+        -- tree, the widget /AP /N regenerated from the merged /DA (the /DR
+        -- font resource travels with the appearance), and flattening
+        -- composites the appearance into the page content, removes the
+        -- widget and carries the font resources.
+        -- Text, choice (/Ch with /Opt validation) and button (/Btn on-state)
+        -- fields fill; text and choice regenerate appearances, buttons use
+        -- their own /AP states.
+        FieldFillableWith(field, value)
+        FieldFlattenable(field)
+}
+
+rule StructureTreeFeedsBlockSemantics {
+    when: PageInterpreted(page)
+    requires:
+        -- Tagged PDF structure elements carry reading order and grouping
+        -- that improve translation block decisions.
+        true
+    ensures:
+        -- Fully implemented 2026-11-07 (three slices): the tree is parsed
+        -- (`torcular structure`), every glyph of a marked run carries the
+        -- enclosing MCID, structure boundaries split runs, lines carry their
+        -- mcids, and disjoint marked-content ids are block boundaries in the
+        -- layout grouping.
+        StructureTreeRead(page)
+        GlyphsCarryMarkedContentId(page)
+        RunsSplitAtStructureBoundaries(page)
+        LinesCarryMarkedContentIds(page)
+        MarkedContentIdsAreBlockBoundaries(page)
+}
+
+rule EveryDeviationIsAKnownDifference {
+    when: ParityRuleUnmet(rule)
+    requires:
+        -- An unmet parity rule is either scheduled work with an owner or a
+        -- reference-side limitation; both live in the accounting.
+        true
+    ensures:
+        RegisteredInKnownDifferences(rule)
+}
+
+rule PdfJavascriptRunsBehindAProvider {
+    when: FieldActionRequested(field, action)
+    requires:
+        -- The core links no JavaScript engine by default.  A wasm host may
+        -- execute the generated program externally, and a wasm-only host may
+        -- opt into the bundled QuickJS provider (`js-qjs`).
+        true
+    ensures:
+        -- Implemented 2026-11-08: `torcular-js` generates one self-contained
+        -- program per `/AA` action (event, this, getField, AF helpers), and
+        -- providers only evaluate it.  The browser host callback and the
+        -- built-in QuickJS path therefore share the same PDF semantics.
+        ProgramExecutedByAProvider(action)
+        OnlyFieldLevelActionsRun(action)
+        SandboxHasNoHostCapabilities(action)
+        ResourceLimitsEnforced(action)
+}
+
+rule XfaStaticPacketsAreReadable {
+    when: XfaDocumentInspected(document)
+    requires:
+        -- R7: read-only static packets first.  Rendering keeps using the
+        -- AcroForm widget appearances; dynamic XFA layout and scripts are
+        -- outside the promise.
+        true
+    ensures:
+        -- Implemented 2026-11-08: both `/XFA` shapes are read, an XDP stream
+        -- is split into its top-level packets, and static `datasets`/XFDF
+        -- values are exposed with `dynamicRender` classification.
+        XfaPacketsExposed(document)
+        XfaStaticValuesReadable(document)
+        XfaLayoutNotClaimed(document)
+}

@@ -1,0 +1,69 @@
+-- allium: 3
+-- Torcular L2 — the translation-ready layout tree.
+--
+-- Reference: docs/07-spec.md §5.  The hierarchy is Glyph -> TextRun -> Line ->
+-- Block.  Geometry is in PDF user space, micro-points, y up.
+
+rule GlyphKeepsItsOriginAndAdvance {
+    when: GlyphRecorded(glyph)
+    requires:
+        -- A glyph is not just a bbox.
+        true
+    ensures:
+        OriginOf(glyph) = TheGlyphOrigin(glyph)
+        AdvanceOf(glyph) = TheGlyphAdvance(glyph)
+        MatrixOf(glyph) = TheTextRenderingMatrix(glyph)
+}
+
+rule RunSharesOneFontAndDirection {
+    when: RunBuilt(run, glyphs)
+    requires:
+        -- Every glyph in the run has the same font, size, direction and
+        -- writing mode.
+        AllGlyphsAgree(glyphs)
+    ensures:
+        OneFontPerRun(run)
+        OneDirectionPerRun(run)
+}
+
+rule LineSharesOneBaseline {
+    when: LineBuilt(line, runs)
+    requires:
+        -- The baseline tolerance is part of the acceptance threshold, not a
+        -- reason to merge different lines.
+        BaselinesAgree(runs)
+    ensures:
+        OneBaselinePerLine(line)
+}
+
+rule BlockHasReadingOrder {
+    when: BlockBuilt(block, lines)
+    requires:
+        -- Reading order is explicit, not implied by array order.
+        ReadingOrderAssigned(lines)
+    ensures:
+        BlockReadingOrder(block) = TheAssignedOrder(lines)
+}
+
+rule SyntheticTextIsFlagged {
+    when: SyntheticSpaceInserted(glyph)
+    requires:
+        -- A synthetic space or hyphen is text-layer behaviour, not a PDF
+        -- glyph.
+        true
+    ensures:
+        SyntheticSpaceFlag(glyph) = true
+        ExcludedFromGlyphGeometry(glyph)
+}
+
+rule SourceGeometryIsRetained {
+    when: TranslationNodeBuilt(node, source)
+    requires:
+        -- Translation operates on blocks and lines but must be able to
+        -- recover the source baseline, advance and box.
+        true
+    ensures:
+        SourceBaseline(node) = BaselineOf(source)
+        SourceAdvance(node) = AdvanceOf(source)
+        SourceBBox(node) = BBoxOf(source)
+}

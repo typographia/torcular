@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["vendor/**"]
+exclude = ["vendor/**", "fuzz", "tools/rust-perf-lint"]
 
 # Unified development: the split Torcular crates are git submodules.  Their
 # published manifests pin each other by git revision; these patches redirect
@@ -61,3 +61,27 @@ gif = { path = "vendor/gif" }
 
 [patch."https://github.com/typographia/tiff.git"]
 tiff = { path = "vendor/tiff" }
+
+
+[patch."https://github.com/typographia/torcular-display-svg.git"]
+torcular-display-svg = { path = "crates/torcular-display-svg" }
+
+[patch."https://github.com/typographia/torcular-gpu.git"]
+torcular-gpu = { path = "crates/torcular-gpu" }
+
+[patch."https://github.com/typographia/torcular-write.git"]
+torcular-write = { path = "crates/torcular-write" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.wasm-size]
+inherits = "release"
+opt-level = "s"
+
+[profile.dev.package.tiny-skia]
+overflow-checks = false

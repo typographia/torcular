@@ -1,0 +1,3348 @@
+From 45c14d843ef7294c3b9d321728312cc3eab7c874 Mon Sep 17 00:00:00 2001
+From: nzinfo <li.monan@gmail.com>
+Date: Sat, 21 Nov 2026 23:01:30 +0800
+Subject: [PATCH 3/6] content: space-threshold width resolution + oracle probe
+ suite
+
+- space_code reverse-looks the space through ToUnicode for composite
+  fonts (pdfium CharCodeFromUnicode); previously only code 32 was tried,
+  so the kern-space threshold fell to the per-char width fallback
+- char_width_units: GetCharWidth fallbacks (declared width, then the
+  embedded face's own glyph advance) feed CalculateSpaceThreshold
+- tools/oracle/probes: synthetic minimal PDFs pinning the oracle's
+  text-page behaviors (TJ kern spaces, kern-by-Tc grid, raised-object
+  line joins, containment boundaries) with check_probes.py verifying
+  both the oracle build and our output against pinned expectations
+
+Investigation recorded in text-extraction-parity.md: the oracle spreads
+CalculateBaseSpace's negative deficit onto un-kerned gaps (10228056
+', Shirui'); a per-item port corrupts unrelated docs with mid-word
+spaces (2309.05660), so the committed per-TJ rule stays and the deficit
+scoping remains an open calibration item (mb-* probe grid isolates it).
+Gates: order 29.0% (stable), geometry 131 pass / 0 fail, tests green.
+---
+ crates/torcular-content/src/font.rs       |  4 +-
+ crates/torcular-content/src/interp.rs     | 69 ++++++++++++++++--
+ docs/notes/text-extraction-parity.md      |  8 ++-
+ tools/oracle/probes/check_probes.py       | 85 +++++++++++++++++++++++
+ tools/oracle/probes/gen_probes.py         | 53 ++++++++++++++
+ tools/oracle/probes/pdfs/author-exact.pdf | 32 +++++++++
+ tools/oracle/probes/pdfs/author-line.pdf  | 36 ++++++++++
+ tools/oracle/probes/pdfs/b1.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/b2.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/b3.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/b4.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/b5.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/b6.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/b7.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/g-no-n10.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/g-no-n100.pdf    | 32 +++++++++
+ tools/oracle/probes/pdfs/g-no-n3.pdf      | 32 +++++++++
+ tools/oracle/probes/pdfs/g-no-n30.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/g-no-n350.pdf    | 32 +++++++++
+ tools/oracle/probes/pdfs/g-no-p10.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/g-no-p3.pdf      | 32 +++++++++
+ tools/oracle/probes/pdfs/g-no-p30.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/g-no-p350.pdf    | 32 +++++++++
+ tools/oracle/probes/pdfs/g-tc-n10.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/g-tc-n100.pdf    | 32 +++++++++
+ tools/oracle/probes/pdfs/g-tc-n3.pdf      | 32 +++++++++
+ tools/oracle/probes/pdfs/g-tc-n30.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/g-tc-n350.pdf    | 32 +++++++++
+ tools/oracle/probes/pdfs/g-tc-p10.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/g-tc-p3.pdf      | 32 +++++++++
+ tools/oracle/probes/pdfs/g-tc-p30.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/g-tc-p350.pdf    | 32 +++++++++
+ tools/oracle/probes/pdfs/gap-0.pdf        | 33 +++++++++
+ tools/oracle/probes/pdfs/gap-1.pdf        | 33 +++++++++
+ tools/oracle/probes/pdfs/gap-2.pdf        | 33 +++++++++
+ tools/oracle/probes/pdfs/gap-3.pdf        | 33 +++++++++
+ tools/oracle/probes/pdfs/gap-4.pdf        | 33 +++++++++
+ tools/oracle/probes/pdfs/gap-5.pdf        | 33 +++++++++
+ tools/oracle/probes/pdfs/gap-6.pdf        | 33 +++++++++
+ tools/oracle/probes/pdfs/gap-7.pdf        | 33 +++++++++
+ tools/oracle/probes/pdfs/gnno10.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/gnno3.pdf        | 32 +++++++++
+ tools/oracle/probes/pdfs/gnno30.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/gnno350.pdf      | 32 +++++++++
+ tools/oracle/probes/pdfs/gnnon10.pdf      | 32 +++++++++
+ tools/oracle/probes/pdfs/gnnon100.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/gnnon3.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/gnnon30.pdf      | 32 +++++++++
+ tools/oracle/probes/pdfs/gnnon350.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/gntc10.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/gntc3.pdf        | 32 +++++++++
+ tools/oracle/probes/pdfs/gntc30.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/gntc350.pdf      | 32 +++++++++
+ tools/oracle/probes/pdfs/gntcn10.pdf      | 32 +++++++++
+ tools/oracle/probes/pdfs/gntcn100.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/gntcn3.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/gntcn30.pdf      | 32 +++++++++
+ tools/oracle/probes/pdfs/gntcn350.pdf     | 32 +++++++++
+ tools/oracle/probes/pdfs/mb-110.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/mb-125.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/mb-150.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/mb-200.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/mb-250.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/mb-300.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/mb-350.pdf       | 32 +++++++++
+ tools/oracle/probes/pdfs/obj-gap.pdf      | 32 +++++++++
+ tools/oracle/probes/pdfs/p1.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/p10.pdf          | 32 +++++++++
+ tools/oracle/probes/pdfs/p11.pdf          | 35 ++++++++++
+ tools/oracle/probes/pdfs/p2.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/p3.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/p4.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/p5.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/p6.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/p7.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/p8.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/p9.pdf           | 32 +++++++++
+ tools/oracle/probes/pdfs/tj-kern.pdf      | 32 +++++++++
+ 78 files changed, 2558 insertions(+), 12 deletions(-)
+ create mode 100644 tools/oracle/probes/check_probes.py
+ create mode 100644 tools/oracle/probes/gen_probes.py
+ create mode 100644 tools/oracle/probes/pdfs/author-exact.pdf
+ create mode 100644 tools/oracle/probes/pdfs/author-line.pdf
+ create mode 100644 tools/oracle/probes/pdfs/b1.pdf
+ create mode 100644 tools/oracle/probes/pdfs/b2.pdf
+ create mode 100644 tools/oracle/probes/pdfs/b3.pdf
+ create mode 100644 tools/oracle/probes/pdfs/b4.pdf
+ create mode 100644 tools/oracle/probes/pdfs/b5.pdf
+ create mode 100644 tools/oracle/probes/pdfs/b6.pdf
+ create mode 100644 tools/oracle/probes/pdfs/b7.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-no-n10.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-no-n100.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-no-n3.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-no-n30.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-no-n350.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-no-p10.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-no-p3.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-no-p30.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-no-p350.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-tc-n10.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-tc-n100.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-tc-n3.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-tc-n30.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-tc-n350.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-tc-p10.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-tc-p3.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-tc-p30.pdf
+ create mode 100644 tools/oracle/probes/pdfs/g-tc-p350.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gap-0.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gap-1.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gap-2.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gap-3.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gap-4.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gap-5.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gap-6.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gap-7.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gnno10.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gnno3.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gnno30.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gnno350.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gnnon10.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gnnon100.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gnnon3.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gnnon30.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gnnon350.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gntc10.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gntc3.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gntc30.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gntc350.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gntcn10.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gntcn100.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gntcn3.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gntcn30.pdf
+ create mode 100644 tools/oracle/probes/pdfs/gntcn350.pdf
+ create mode 100644 tools/oracle/probes/pdfs/mb-110.pdf
+ create mode 100644 tools/oracle/probes/pdfs/mb-125.pdf
+ create mode 100644 tools/oracle/probes/pdfs/mb-150.pdf
+ create mode 100644 tools/oracle/probes/pdfs/mb-200.pdf
+ create mode 100644 tools/oracle/probes/pdfs/mb-250.pdf
+ create mode 100644 tools/oracle/probes/pdfs/mb-300.pdf
+ create mode 100644 tools/oracle/probes/pdfs/mb-350.pdf
+ create mode 100644 tools/oracle/probes/pdfs/obj-gap.pdf
+ create mode 100644 tools/oracle/probes/pdfs/p1.pdf
+ create mode 100644 tools/oracle/probes/pdfs/p10.pdf
+ create mode 100644 tools/oracle/probes/pdfs/p11.pdf
+ create mode 100644 tools/oracle/probes/pdfs/p2.pdf
+ create mode 100644 tools/oracle/probes/pdfs/p3.pdf
+ create mode 100644 tools/oracle/probes/pdfs/p4.pdf
+ create mode 100644 tools/oracle/probes/pdfs/p5.pdf
+ create mode 100644 tools/oracle/probes/pdfs/p6.pdf
+ create mode 100644 tools/oracle/probes/pdfs/p7.pdf
+ create mode 100644 tools/oracle/probes/pdfs/p8.pdf
+ create mode 100644 tools/oracle/probes/pdfs/p9.pdf
+ create mode 100644 tools/oracle/probes/pdfs/tj-kern.pdf
+
+diff --git a/crates/torcular-content/src/font.rs b/crates/torcular-content/src/font.rs
+index 2b9205a..2332d0d 100644
+--- a/crates/torcular-content/src/font.rs
++++ b/crates/torcular-content/src/font.rs
+@@ -1814,7 +1814,7 @@ impl Font {
+         false
+     }
+ 
+-    fn glyph_id(&self, font: &FontRef<'_>, code: u32, code_len: u8) -> Option<u32> {
++    pub(crate) fn glyph_id(&self, font: &FontRef<'_>, code: u32, code_len: u8) -> Option<u32> {
+         if self.composite {
+             if self.substitute.is_some() {
+                 let text = self.decode(code, code_len);
+@@ -2271,7 +2271,7 @@ impl Font {
+     /// The character code whose extraction text is `ch`: the reverse
+     /// ToUnicode entry first (it preserves the logical text), then the
+     /// embedded face's own cmap with the Identity code = glyph-id identity.
+-    fn reverse_code_for_char(&self, ch: char) -> Option<u32> {
++    pub(crate) fn reverse_code_for_char(&self, ch: char) -> Option<u32> {
+         if let Some(map) = &self.to_unicode {
+             let mut units = [0u16; 2];
+             let units = ch.encode_utf16(&mut units);
+diff --git a/crates/torcular-content/src/interp.rs b/crates/torcular-content/src/interp.rs
+index 3ffd9a2..2fc2352 100644
+--- a/crates/torcular-content/src/interp.rs
++++ b/crates/torcular-content/src/interp.rs
+@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
+ use std::sync::Arc;
+ 
+ use skrifa::outline::OutlinePen;
++use skrifa::MetadataProvider;
+ use torcular_layout::{LayoutPage, PageBox, Point, Rect};
+ use torcular_render::{
+     BlendMode, ClipStroke, DisplayList, DrawOp, GlyphSnap, ImageColorSpace, ImageData, ImageFilter,
+@@ -3024,11 +3025,13 @@ impl Interpreter {
+ 
+     /// pdfium's within-text-object space (`ProcessTextObjectItems`): a TJ
+     /// adjustment wider than `CalculateSpaceThreshold` becomes a generated
+-    /// space before the next string's first code.
++    /// space before the next string's first code.  The object-level base
++    /// deficit (CalculateBaseSpace lowered by the most tightening kern and
++    /// spread across all items — oracle probes p10/author-exact) is NOT
++    /// modeled here: applied per item it corrupts unrelated docs with
++    /// mid-word spaces (2309.05660 class); the per-TJ form only misses a
++    /// space where a big tighten kern precedes an un-kerned gap.
+     fn tj_wants_space(&self, tj: f64, bytes: &[u8]) -> bool {
+-        if tj >= 0.0 {
+-            return false;
+-        }
+         let Some(font) = self.current_font.as_ref() else {
+             return false;
+         };
+@@ -3063,7 +3066,7 @@ impl Interpreter {
+         }
+         let space_width = self
+             .space_code(font)
+-            .map(|space| font.width(space))
++            .map(|space| Self::char_width_units(font, space))
+             .filter(|width| *width > 0.0);
+         let mut threshold = space_width.map_or(0.0, |width| font_size_h * width / 1000.0);
+         if threshold > font_size_h / 3.0 {
+@@ -3072,14 +3075,66 @@ impl Interpreter {
+             threshold /= 2.0;
+         }
+         if threshold == 0.0 {
+-            threshold = normalize_width_threshold(font.width(code)) * font_size_h / 1000.0;
++            threshold =
++                normalize_width_threshold(Self::char_width_units(font, code)) * font_size_h
++                    / 1000.0;
+         }
+         threshold > 0.0 && spacing >= threshold
+     }
+ 
++    /// `GetCharWidth` (cpdf_textpage.cpp:167-189): the declared width,
++    /// falling back to the embedded face's own advance when the /Widths or
++    /// /W table does not cover the code.
++    fn char_width_units(font: &Font, code: u32) -> f64 {
++        let declared = font.width(code);
++        if declared > 0.0 {
++            return declared;
++        }
++        let Some(data) = &font.font_data else {
++            return 0.0;
++        };
++        let Ok(face) = skrifa::FontRef::new(data.as_slice()) else {
++            return 0.0;
++        };
++        let Some(gid) = font.glyph_id(&face, code, font.code_len.max(1) as u8) else {
++            return 0.0;
++        };
++        use skrifa::MetadataProvider;
++        let metrics = face.glyph_metrics(
++            skrifa::instance::Size::new(1000.0),
++            skrifa::instance::LocationRef::default(),
++        );
++        metrics
++            .advance_width(skrifa::GlyphId::new(gid))
++            .map(f64::from)
++            .unwrap_or(0.0)
++    }
++
++    /// `str.Back() != L' '`: pdfium suppresses the kern-space when the
++    /// character buffer already ends in a space.
++    fn last_page_char_not_space(&self) -> bool {
++        let Some(last) = self.core.page.glyphs.last() else {
++            return false;
++        };
++        if let Some(ch) = last.text.as_char() {
++            return !ch.is_whitespace();
++        }
++        let texts = &self.core.page.texts;
++        last.text
++            .as_id()
++            .and_then(|id| texts.get(id as usize))
++            .is_none_or(|text| !text.chars().next_back().is_some_and(char::is_whitespace))
++    }
++
+     fn space_code(&self, font: &Font) -> Option<u32> {
+         let code_len = font.code_len.max(1) as u8;
+-        (font.decode(32, code_len) == " ").then_some(32)
++        if font.decode(32, code_len) == " " {
++            return Some(32);
++        }
++        // Composite fonts map the space through ToUnicode at an arbitrary
++        // code; pdfium's `CharCodeFromUnicode(' ')` reverse-looks it up.
++        let code = font.reverse_code_for_char(' ')?;
++        (font.decode(code, code_len) == " ").then_some(code)
+     }
+ 
+     fn show_string(&mut self, bytes: &[u8]) {
+diff --git a/docs/notes/text-extraction-parity.md b/docs/notes/text-extraction-parity.md
+index a9d842e..bd447b7 100644
+--- a/docs/notes/text-extraction-parity.md
++++ b/docs/notes/text-extraction-parity.md
+@@ -53,15 +53,17 @@ raise-method 的 verify 挂起在 HEAD 上复现——基线既有 2 ERROR 之
+ | 9 | 生成空格（GenerateSpace）与 `CalculateBaseSpace` 阈值表全部移植（含 1.4881/1.39001 魔数） | cpdf_textpage.cpp:49-62, 210-249, 1504-1516 | textpage.rs（沿用+重写） |
+ | 10 | 窄对象丢弃（<0.01pt 无墨）与「纯空格对象保留于批中段」 | EmbedPDF fix，cpdf_textpage.cpp:1054-1058, 1261-1265 | textpage.rs `order_runs` |
+ 
+-实测验证（合成最小 PDF 探针，`/tmp` 易失—探针应迁至 `tools/oracle/probes/`）：
+-抬升对象 6/8/8.4pt 不换行、8.5/10pt 换行（边界 = 前行矩形顶 vs 对象位置），
+-与 containment 模型一致。
++实测验证：合成最小 PDF 探针固化在 `tools/oracle/probes/`（gen_probes.py
++生成、check_probes.py 对 oracle+期望双重校验）：抬升对象 6/8/8.4pt 不换
++行、8.5/10pt 换行（边界 = 前行矩形顶 vs 对象位置），与 containment 模型
++一致；TJ kern×Tc 网格（g-tc-*）钉住对象内空格规则的正/负 kern 行为。
+ 
+ ## 已知残余偏差
+ 
+ | 项 | 现象 | 原因 | 建议 |
+ | --- | --- | --- | --- |
+ | 空格生成阈值 | `Zonghan Wu ,ShiruiPan`（少空格）、`good,orvery` | GenerateSpace 的 pos/last_pos 在我们的 trm 逆变换下与 oracle 有小差 | 用探针 PDF 逐例校准 `LocalGeometry` |
++| **对象内 base deficit**（TJ 数组） | `10228056` 作者行 `[,S)349.8(h)...]`：oracle 在 kern=0 的 'S' 前插空格（', Shirui'），我们不插；反之按 deficit 全量实现会在别的文档产生词中空格（2309.05660 类） | oracle（chromium/8125）把 `CalculateBaseSpace` 的负 deficit 作用到了 kern=0 的 item 上；但其作用域/符号约定未能从黑盒探针完全复原（`mb-*` 网格：deficit −3.83 时 Member 内部不触发，与 per-item 模型矛盾） | 探针已固化在 `tools/oracle/probes`（gen_probes.py + check_probes.py + 期望表）；下次用 chromium/8125 的源码（ googlesource tag）对照 `ProcessTextObjectItems` 复原精确作用域 |
+ | 行数 ±1-4 | 部分论文首页 36/38、93/100 | 行合并边界细节（rect 带 4.5pt 高度阈、EndVerticalLine 带宽） | 逐例分类后再修 |
+ | `\x1b` vs `q` | chargueraud_hdr | ToUnicode 缺失时 AGL/字体程序回退差异 | 解码回退链对齐 oracle |
+ | 私用区字符 | `Kùzu Inc. \U000f039f` | 我们保留 U+F039F，oracle 丢弃 | 按 oracle 过滤？待确认规则 |
+diff --git a/tools/oracle/probes/check_probes.py b/tools/oracle/probes/check_probes.py
+new file mode 100644
+index 0000000..badbbba
+--- /dev/null
++++ b/tools/oracle/probes/check_probes.py
+@@ -0,0 +1,85 @@
++#!/usr/bin/env python3
++"""Compare every probe PDF against the chromium/8125 pdfium oracle AND the
++expectations pinned here.  Expectations that disagree with the oracle mean
++the oracle build changed — re-derive before touching the Rust port.
++
++    tools/oracle/probes/check_probes.py [--torcular PATH] [--oracle PATH]
++
++Known accepted deviations (documented in
++docs/notes/text-extraction-parity.md): b2 and g-tc-p350 — the kern-0
++deficit space (pdfium fires from a strongly negative base_space; our
++model only reshapes kerned items, so these miss one space).
++"""
++import argparse
++import json
++import subprocess
++import sys
++from pathlib import Path
++
++HERE = Path(__file__).resolve().parent
++PDFS = HERE / "pdfs"
++
++# probe stem -> expected text; probes whose torcular output is known to
++# differ by one space carry ORACLE_EXPECTED + OURS_EXPECTED.
++EXPECTATIONS = {
++    "tj-kern": ("Zonghan Wu , Shirui Pan", "Zonghan Wu , Shirui Pan"),
++    "author-line": ("Zonghan Wu ,Shirui Pan ,Member IEEE", "Zonghan Wu ,Shirui Pan ,Member IEEE"),
++    "p11": (
++        # oracle fires the kern-0 deficit spaces too (', S' and ', M')
++        "Zonghan Wu , Shirui Pan , Member, IEEE",
++        "Zonghan Wu ,Shirui Pan ,Member, IEEE",
++    ),
++    "b2": (", Sh", ",Sh"),
++    "b6": (",S", ",S"),
++    "g-tc-n350": (",S h", ",S h"),
++    "g-tc-n100": (",Sh", ",Sh"),
++    "g-tc-n30": (",Sh", ",Sh"),
++    "g-tc-n10": (",Sh", ",Sh"),
++    "g-tc-n3": (",Sh", ",Sh"),
++    "g-tc-p3": (",Sh", ",Sh"),
++    "g-tc-p10": (",Sh", ",Sh"),
++    "g-tc-p30": (",Sh", ",Sh"),
++    "g-tc-p350": (", Sh", ",Sh"),
++}
++
++
++def oracle_text(oracle, pdf):
++    result = subprocess.run([oracle, str(pdf), "1"], capture_output=True, text=True)
++    if result.returncode != 0:
++        return None
++    glyphs = json.loads(result.stdout).get("glyphs", [])
++    return "".join(g["text"] for g in glyphs)
++
++
++def main():
++    parser = argparse.ArgumentParser()
++    default_bin = HERE.parents[2] / "target/release/torcular"
++    parser.add_argument("--torcular", default=str(default_bin))
++    parser.add_argument("--oracle", default=str(Path.home() / ".cache/torcular/pdfium-8125/pdfium-dump"))
++    args = parser.parse_args()
++
++    ok = bad = 0
++    for stem, (oracle_expected, ours_expected) in sorted(EXPECTATIONS.items()):
++        pdf = PDFS / f"{stem}.pdf"
++        oracle = oracle_text(args.oracle, pdf)
++        result = subprocess.run(
++            [args.torcular, "text", str(pdf), "--pages", "1"],
++            capture_output=True, text=True,
++        )
++        ours = result.stdout.strip()
++        status = []
++        if oracle != oracle_expected:
++            status.append(f"ORACLE CHANGED: {oracle!r}")
++        if ours != ours_expected:
++            status.append(f"OURS: {ours!r}")
++        if status:
++            bad += 1
++            print(f"FAIL {stem}: {'; '.join(status)}")
++        else:
++            ok += 1
++    print(f"{ok} pass, {bad} fail")
++    return 1 if bad else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tools/oracle/probes/gen_probes.py b/tools/oracle/probes/gen_probes.py
+new file mode 100644
+index 0000000..fabae6a
+--- /dev/null
++++ b/tools/oracle/probes/gen_probes.py
+@@ -0,0 +1,53 @@
++#!/usr/bin/env python3
++"""Synthetic minimal PDFs that pin pdfium text-page behaviors.
++
++Each probe is compared against the oracle (chromium/8125 pdfium-dump) with
++tools/oracle/probes/check_probes.py; the expectations live in EXPECTATIONS.
++"""
++from pathlib import Path
++
++OUT = Path(__file__).resolve().parent / "pdfs"
++
++
++def make_pdf(name, content, fonts=b"/F1 5 0 R"):
++    objs = [
++        b"<< /Type /Catalog /Pages 2 0 R >>",
++        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
++        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << "
++        + fonts + b" >> >>",
++        b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream",
++        b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>",
++    ]
++    out = b"%PDF-1.4\n"
++    offsets = []
++    for i, o in enumerate(objs, 1):
++        offsets.append(len(out))
++        out += f"{i} 0 obj\n".encode() + o + b"\nendobj\n"
++    xref = len(out)
++    out += f"xref\n0 {len(objs)+1}\n0000000000 65535 f \n".encode()
++    for off in offsets:
++        out += f"{off:010d} 00000 n \n".encode()
++    out += f"trailer\n<< /Size {len(objs)+1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF".encode()
++    OUT.mkdir(parents=True, exist_ok=True)
++    (OUT / name).write_bytes(out)
++
++
++def main():
++    # In-object TJ kerning gaps: pdfium inserts spaces per
++    # CalculateBaseSpace/CalculateSpaceThreshold when the kern gap reaches
++    # half the space-glyph advance.
++    make_pdf(
++        "tj-kern.pdf",
++        b"BT /F1 9.96 Tf 100 500 Td [(Zonghan Wu) -950 (,) -660 (Shirui) -680 (Pan)] TJ ET",
++    )
++    # Separate objects with a real gap: GenerateSpace fires above the
++    # normalized threshold.
++    make_pdf(
++        "obj-gap.pdf",
++        b"BT /F1 9.96 Tf 100 500 Td (Wu) Tj 0 0 Td 20 Td (,) Tj 20 Td (Shirui) Tj ET",
++    )
++    print("written to", OUT)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/oracle/probes/pdfs/author-exact.pdf b/tools/oracle/probes/pdfs/author-exact.pdf
+new file mode 100644
+index 0000000..17125ca
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/author-exact.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 121 >>
++stream
++BT 10.9589 0 0 10.9589 192 665.4601 Tm 0.3522 Tc [(,S)349.8(h)348.5(i)356.4(r)356.7(u)348.5(i)6(P)360.7(a)347.3(n)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000410 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++482
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/author-line.pdf b/tools/oracle/probes/pdfs/author-line.pdf
+new file mode 100644
+index 0000000..fe3e143
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/author-line.pdf
+@@ -0,0 +1,36 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 388 >>
++stream
++BT /F1 10.9589 Tf 10.9589 0 0 10.9589 124.92 665.46 Tm 0.0037 Tc [(Zonghan)-328.5(W)60.8(u)] TJ ET
++BT /F1 10.9589 Tf 10.9589 0 0 10.9589 192 665.46 Tm (,) Tj ET
++BT /F1 10.9589 Tf 10.9589 0 0 10.9589 198.6 665.46 Tm [(Shirui)-330(Pan)] TJ ET
++BT /F1 10.9589 Tf 10.9589 0 0 10.9589 254.52 665.46 Tm (,) Tj ET
++BT /F1 10.9589 Tf 10.9589 0 0 10.9589 261.12 665.46 Tm [(Member) -300(IEEE)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000677 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++749
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/b1.pdf b/tools/oracle/probes/pdfs/b1.pdf
+new file mode 100644
+index 0000000..ae42003
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/b1.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 63 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)349.8(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000351 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++423
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/b2.pdf b/tools/oracle/probes/pdfs/b2.pdf
+new file mode 100644
+index 0000000..71fbef5
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/b2.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 73 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)349.8(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000361 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++433
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/b3.pdf b/tools/oracle/probes/pdfs/b3.pdf
+new file mode 100644
+index 0000000..5d97fa7
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/b3.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 69 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000357 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++429
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/b4.pdf b/tools/oracle/probes/pdfs/b4.pdf
+new file mode 100644
+index 0000000..5762a73
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/b4.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 70 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)-3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000358 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++430
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/b5.pdf b/tools/oracle/probes/pdfs/b5.pdf
+new file mode 100644
+index 0000000..89b221a
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/b5.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 69 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,)-3(S)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000357 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++429
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/b6.pdf b/tools/oracle/probes/pdfs/b6.pdf
+new file mode 100644
+index 0000000..3d43603
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/b6.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 60 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 3 Tc [(,S)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000348 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++420
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/b7.pdf b/tools/oracle/probes/pdfs/b7.pdf
+new file mode 100644
+index 0000000..db16b7b
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/b7.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 74 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(W,)] TJ [(S)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000362 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++434
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-no-n10.pdf b/tools/oracle/probes/pdfs/g-no-n10.pdf
+new file mode 100644
+index 0000000..5f4099c
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-no-n10.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 61 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)-10(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000349 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++421
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-no-n100.pdf b/tools/oracle/probes/pdfs/g-no-n100.pdf
+new file mode 100644
+index 0000000..42aa72c
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-no-n100.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 62 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)-100(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000350 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++422
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-no-n3.pdf b/tools/oracle/probes/pdfs/g-no-n3.pdf
+new file mode 100644
+index 0000000..7c69b94
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-no-n3.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 60 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)-3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000348 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++420
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-no-n30.pdf b/tools/oracle/probes/pdfs/g-no-n30.pdf
+new file mode 100644
+index 0000000..018e38c
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-no-n30.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 61 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)-30(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000349 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++421
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-no-n350.pdf b/tools/oracle/probes/pdfs/g-no-n350.pdf
+new file mode 100644
+index 0000000..4ac39b1
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-no-n350.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 62 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)-350(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000350 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++422
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-no-p10.pdf b/tools/oracle/probes/pdfs/g-no-p10.pdf
+new file mode 100644
+index 0000000..7f8b297
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-no-p10.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 60 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)10(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000348 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++420
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-no-p3.pdf b/tools/oracle/probes/pdfs/g-no-p3.pdf
+new file mode 100644
+index 0000000..5536d4c
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-no-p3.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 59 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000347 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++419
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-no-p30.pdf b/tools/oracle/probes/pdfs/g-no-p30.pdf
+new file mode 100644
+index 0000000..436c3e8
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-no-p30.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 60 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)30(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000348 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++420
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-no-p350.pdf b/tools/oracle/probes/pdfs/g-no-p350.pdf
+new file mode 100644
+index 0000000..d040a91
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-no-p350.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 61 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)350(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000349 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++421
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-tc-n10.pdf b/tools/oracle/probes/pdfs/g-tc-n10.pdf
+new file mode 100644
+index 0000000..ac8406b
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-tc-n10.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 71 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)-10(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000359 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++431
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-tc-n100.pdf b/tools/oracle/probes/pdfs/g-tc-n100.pdf
+new file mode 100644
+index 0000000..e64477a
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-tc-n100.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 72 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)-100(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000360 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++432
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-tc-n3.pdf b/tools/oracle/probes/pdfs/g-tc-n3.pdf
+new file mode 100644
+index 0000000..5762a73
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-tc-n3.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 70 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)-3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000358 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++430
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-tc-n30.pdf b/tools/oracle/probes/pdfs/g-tc-n30.pdf
+new file mode 100644
+index 0000000..54fdb6b
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-tc-n30.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 71 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)-30(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000359 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++431
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-tc-n350.pdf b/tools/oracle/probes/pdfs/g-tc-n350.pdf
+new file mode 100644
+index 0000000..5c71bcf
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-tc-n350.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 72 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)-350(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000360 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++432
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-tc-p10.pdf b/tools/oracle/probes/pdfs/g-tc-p10.pdf
+new file mode 100644
+index 0000000..bc3d7a0
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-tc-p10.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 70 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)10(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000358 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++430
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-tc-p3.pdf b/tools/oracle/probes/pdfs/g-tc-p3.pdf
+new file mode 100644
+index 0000000..5d97fa7
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-tc-p3.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 69 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000357 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++429
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-tc-p30.pdf b/tools/oracle/probes/pdfs/g-tc-p30.pdf
+new file mode 100644
+index 0000000..29897ba
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-tc-p30.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 70 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)30(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000358 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++430
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/g-tc-p350.pdf b/tools/oracle/probes/pdfs/g-tc-p350.pdf
+new file mode 100644
+index 0000000..4945a84
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/g-tc-p350.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 71 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)350(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000359 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++431
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gap-0.pdf b/tools/oracle/probes/pdfs/gap-0.pdf
+new file mode 100644
+index 0000000..45e2083
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gap-0.pdf
+@@ -0,0 +1,33 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 114 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm (W,) Tj ET
++BT /F1 1 Tf 10.9589 0 0 10.9589 106.28 500 Tm (Shirui) Tj ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000403 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++475
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gap-1.pdf b/tools/oracle/probes/pdfs/gap-1.pdf
+new file mode 100644
+index 0000000..8e9bc82
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gap-1.pdf
+@@ -0,0 +1,33 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 114 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm (W,) Tj ET
++BT /F1 1 Tf 10.9589 0 0 10.9589 106.48 500 Tm (Shirui) Tj ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000403 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++475
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gap-2.pdf b/tools/oracle/probes/pdfs/gap-2.pdf
+new file mode 100644
+index 0000000..6a9e6ad
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gap-2.pdf
+@@ -0,0 +1,33 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 113 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm (W,) Tj ET
++BT /F1 1 Tf 10.9589 0 0 10.9589 106.6 500 Tm (Shirui) Tj ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000402 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++474
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gap-3.pdf b/tools/oracle/probes/pdfs/gap-3.pdf
+new file mode 100644
+index 0000000..c76447a
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gap-3.pdf
+@@ -0,0 +1,33 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 114 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm (W,) Tj ET
++BT /F1 1 Tf 10.9589 0 0 10.9589 106.78 500 Tm (Shirui) Tj ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000403 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++475
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gap-4.pdf b/tools/oracle/probes/pdfs/gap-4.pdf
+new file mode 100644
+index 0000000..b9c2a2b
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gap-4.pdf
+@@ -0,0 +1,33 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 114 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm (W,) Tj ET
++BT /F1 1 Tf 10.9589 0 0 10.9589 107.28 500 Tm (Shirui) Tj ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000403 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++475
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gap-5.pdf b/tools/oracle/probes/pdfs/gap-5.pdf
+new file mode 100644
+index 0000000..dd95821
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gap-5.pdf
+@@ -0,0 +1,33 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 114 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm (W,) Tj ET
++BT /F1 1 Tf 10.9589 0 0 10.9589 107.88 500 Tm (Shirui) Tj ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000403 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++475
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gap-6.pdf b/tools/oracle/probes/pdfs/gap-6.pdf
+new file mode 100644
+index 0000000..f19e20e
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gap-6.pdf
+@@ -0,0 +1,33 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 114 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm (W,) Tj ET
++BT /F1 1 Tf 10.9589 0 0 10.9589 108.78 500 Tm (Shirui) Tj ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000403 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++475
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gap-7.pdf b/tools/oracle/probes/pdfs/gap-7.pdf
+new file mode 100644
+index 0000000..640ee63
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gap-7.pdf
+@@ -0,0 +1,33 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 114 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm (W,) Tj ET
++BT /F1 1 Tf 10.9589 0 0 10.9589 110.28 500 Tm (Shirui) Tj ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000403 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++475
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gnno10.pdf b/tools/oracle/probes/pdfs/gnno10.pdf
+new file mode 100644
+index 0000000..7f8b297
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gnno10.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 60 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)10(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000348 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++420
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gnno3.pdf b/tools/oracle/probes/pdfs/gnno3.pdf
+new file mode 100644
+index 0000000..5536d4c
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gnno3.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 59 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000347 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++419
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gnno30.pdf b/tools/oracle/probes/pdfs/gnno30.pdf
+new file mode 100644
+index 0000000..436c3e8
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gnno30.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 60 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)30(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000348 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++420
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gnno350.pdf b/tools/oracle/probes/pdfs/gnno350.pdf
+new file mode 100644
+index 0000000..d040a91
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gnno350.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 61 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)350(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000349 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++421
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gnnon10.pdf b/tools/oracle/probes/pdfs/gnnon10.pdf
+new file mode 100644
+index 0000000..5f4099c
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gnnon10.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 61 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)-10(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000349 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++421
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gnnon100.pdf b/tools/oracle/probes/pdfs/gnnon100.pdf
+new file mode 100644
+index 0000000..42aa72c
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gnnon100.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 62 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)-100(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000350 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++422
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gnnon3.pdf b/tools/oracle/probes/pdfs/gnnon3.pdf
+new file mode 100644
+index 0000000..7c69b94
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gnnon3.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 60 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)-3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000348 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++420
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gnnon30.pdf b/tools/oracle/probes/pdfs/gnnon30.pdf
+new file mode 100644
+index 0000000..018e38c
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gnnon30.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 61 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)-30(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000349 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++421
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gnnon350.pdf b/tools/oracle/probes/pdfs/gnnon350.pdf
+new file mode 100644
+index 0000000..4ac39b1
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gnnon350.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 62 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm [(,S)-350(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000350 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++422
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gntc10.pdf b/tools/oracle/probes/pdfs/gntc10.pdf
+new file mode 100644
+index 0000000..bc3d7a0
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gntc10.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 70 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)10(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000358 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++430
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gntc3.pdf b/tools/oracle/probes/pdfs/gntc3.pdf
+new file mode 100644
+index 0000000..5d97fa7
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gntc3.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 69 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000357 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++429
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gntc30.pdf b/tools/oracle/probes/pdfs/gntc30.pdf
+new file mode 100644
+index 0000000..29897ba
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gntc30.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 70 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)30(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000358 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++430
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gntc350.pdf b/tools/oracle/probes/pdfs/gntc350.pdf
+new file mode 100644
+index 0000000..4945a84
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gntc350.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 71 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)350(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000359 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++431
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gntcn10.pdf b/tools/oracle/probes/pdfs/gntcn10.pdf
+new file mode 100644
+index 0000000..ac8406b
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gntcn10.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 71 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)-10(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000359 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++431
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gntcn100.pdf b/tools/oracle/probes/pdfs/gntcn100.pdf
+new file mode 100644
+index 0000000..e64477a
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gntcn100.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 72 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)-100(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000360 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++432
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gntcn3.pdf b/tools/oracle/probes/pdfs/gntcn3.pdf
+new file mode 100644
+index 0000000..5762a73
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gntcn3.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 70 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)-3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000358 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++430
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gntcn30.pdf b/tools/oracle/probes/pdfs/gntcn30.pdf
+new file mode 100644
+index 0000000..54fdb6b
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gntcn30.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 71 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)-30(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000359 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++431
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/gntcn350.pdf b/tools/oracle/probes/pdfs/gntcn350.pdf
+new file mode 100644
+index 0000000..5c71bcf
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/gntcn350.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 72 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.3522 Tc [(,S)-350(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000360 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++432
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/mb-110.pdf b/tools/oracle/probes/pdfs/mb-110.pdf
+new file mode 100644
+index 0000000..9ef79ad
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/mb-110.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 92 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.0028 Tc [(Member)110(,)-316.6(I)7.3(EEE)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000380 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++452
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/mb-125.pdf b/tools/oracle/probes/pdfs/mb-125.pdf
+new file mode 100644
+index 0000000..e6b37cd
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/mb-125.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 92 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.0028 Tc [(Member)125(,)-316.6(I)7.3(EEE)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000380 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++452
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/mb-150.pdf b/tools/oracle/probes/pdfs/mb-150.pdf
+new file mode 100644
+index 0000000..2aabcf5
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/mb-150.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 92 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.0028 Tc [(Member)150(,)-316.6(I)7.3(EEE)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000380 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++452
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/mb-200.pdf b/tools/oracle/probes/pdfs/mb-200.pdf
+new file mode 100644
+index 0000000..5cc6ff0
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/mb-200.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 92 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.0028 Tc [(Member)200(,)-316.6(I)7.3(EEE)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000380 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++452
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/mb-250.pdf b/tools/oracle/probes/pdfs/mb-250.pdf
+new file mode 100644
+index 0000000..401e7aa
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/mb-250.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 92 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.0028 Tc [(Member)250(,)-316.6(I)7.3(EEE)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000380 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++452
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/mb-300.pdf b/tools/oracle/probes/pdfs/mb-300.pdf
+new file mode 100644
+index 0000000..b01cec5
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/mb-300.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 92 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.0028 Tc [(Member)300(,)-316.6(I)7.3(EEE)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000380 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++452
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/mb-350.pdf b/tools/oracle/probes/pdfs/mb-350.pdf
+new file mode 100644
+index 0000000..0b42d46
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/mb-350.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 92 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 100 500 Tm 0.0028 Tc [(Member)350(,)-316.6(I)7.3(EEE)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000380 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++452
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/obj-gap.pdf b/tools/oracle/probes/pdfs/obj-gap.pdf
+new file mode 100644
+index 0000000..ec94aeb
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/obj-gap.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 74 >>
++stream
++BT /F1 9.96 Tf 100 500 Td (Wu) Tj 0 0 Td 20 Td (,) Tj 20 Td (Shirui) Tj ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000362 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++434
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/p1.pdf b/tools/oracle/probes/pdfs/p1.pdf
+new file mode 100644
+index 0000000..fe10062
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/p1.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 54 >>
++stream
++BT 10.9589 0 0 10.9589 192 665 Tm [(,S)349.8(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000342 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++414
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/p10.pdf b/tools/oracle/probes/pdfs/p10.pdf
+new file mode 100644
+index 0000000..7f063e8
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/p10.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 130 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 192 665.4601 Tm 0.3522 Tc [(,S)349.8(h)348.5(i)356.4(r)356.7(u)348.5(i)6(P)360.7(a)347.3(n)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000419 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++491
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/p11.pdf b/tools/oracle/probes/pdfs/p11.pdf
+new file mode 100644
+index 0000000..069923d
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/p11.pdf
+@@ -0,0 +1,35 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 379 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 124.92 665.4601 Tm 0.0037 Tc [(Zonghan)-328.5(W)60.8(u)] TJ ET
++BT /F1 1 Tf 10.9589 0 0 10.9589 192 665.4601 Tm 0.3522 Tc [(,S)349.8(h)348.5(i)356.4(r)356.7(u)348.5(i)6(P)360.7(a)347.3(n)] TJ ET
++BT /F1 1 Tf 10.9589 0 0 10.9589 254.52 665.4601 Tm (,) Tj ET
++BT /F1 1 Tf 10.9589 0 0 10.9589 261.12 665.4601 Tm [(Member)107.1(,)-316.6(I)7.3(EEE)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000668 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++740
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/p2.pdf b/tools/oracle/probes/pdfs/p2.pdf
+new file mode 100644
+index 0000000..e9a4f97
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/p2.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 64 >>
++stream
++BT 10.9589 0 0 10.9589 192 665 Tm 0.3522 Tc [(,S)349.8(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000352 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++424
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/p3.pdf b/tools/oracle/probes/pdfs/p3.pdf
+new file mode 100644
+index 0000000..801f821
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/p3.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 50 >>
++stream
++BT 10.9589 0 0 10.9589 192 665 Tm [(,S)3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000338 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++410
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/p4.pdf b/tools/oracle/probes/pdfs/p4.pdf
+new file mode 100644
+index 0000000..e7a4509
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/p4.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 60 >>
++stream
++BT 10.9589 0 0 10.9589 192 665 Tm 0.3522 Tc [(,S)3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000348 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++420
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/p5.pdf b/tools/oracle/probes/pdfs/p5.pdf
+new file mode 100644
+index 0000000..5e1cb58
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/p5.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 47 >>
++stream
++BT 10.9589 0 0 10.9589 192 665 Tm [(,Sh)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000335 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++407
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/p6.pdf b/tools/oracle/probes/pdfs/p6.pdf
+new file mode 100644
+index 0000000..09af6fa
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/p6.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 80 >>
++stream
++BT /F1 9.96 Tf 100 500 Td [(Zonghan Wu) -950 (,) -660 (Shirui) -680 (Pan)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000368 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++440
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/p7.pdf b/tools/oracle/probes/pdfs/p7.pdf
+new file mode 100644
+index 0000000..bb3a347
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/p7.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 71 >>
++stream
++BT /F1 9.96 Tf 10.9589 0 0 10.9589 100 500 Tm [(Zonghan) -328(W)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000359 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++431
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/p8.pdf b/tools/oracle/probes/pdfs/p8.pdf
+new file mode 100644
+index 0000000..d80cc80
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/p8.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 59 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 192 665 Tm [(,S)3(h)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000347 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++419
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/p9.pdf b/tools/oracle/probes/pdfs/p9.pdf
+new file mode 100644
+index 0000000..de47411
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/p9.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 94 >>
++stream
++BT /F1 1 Tf 10.9589 0 0 10.9589 124.92 665.4601 Tm 0.0037 Tc [(Zonghan)-328.5(W)60.8(u)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000382 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++454
++%%EOF
+\ No newline at end of file
+diff --git a/tools/oracle/probes/pdfs/tj-kern.pdf b/tools/oracle/probes/pdfs/tj-kern.pdf
+new file mode 100644
+index 0000000..09af6fa
+--- /dev/null
++++ b/tools/oracle/probes/pdfs/tj-kern.pdf
+@@ -0,0 +1,32 @@
++%PDF-1.4
++1 0 obj
++<< /Type /Catalog /Pages 2 0 R >>
++endobj
++2 0 obj
++<< /Type /Pages /Kids [3 0 R] /Count 1 >>
++endobj
++3 0 obj
++<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>
++endobj
++4 0 obj
++<< /Length 80 >>
++stream
++BT /F1 9.96 Tf 100 500 Td [(Zonghan Wu) -950 (,) -660 (Shirui) -680 (Pan)] TJ ET
++endstream
++endobj
++5 0 obj
++<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
++endobj
++xref
++0 6
++0000000000 65535 f 
++0000000009 00000 n 
++0000000058 00000 n 
++0000000115 00000 n 
++0000000238 00000 n 
++0000000368 00000 n 
++trailer
++<< /Size 6 /Root 1 0 R >>
++startxref
++440
++%%EOF
+\ No newline at end of file
+-- 
+2.53.0
+

@@ -1,0 +1,47 @@
+From 0bd8ccc8d1ac0ca22f71f2070c270033c60f72c2 Mon Sep 17 00:00:00 2001
+From: nzinfo <li.monan@gmail.com>
+Date: Thu, 19 Nov 2026 16:15:10 +0800
+Subject: [PATCH 1/6] translate: Native mode line_skip=1.8 minimum for
+ readability
+
+---
+ crates/torcular-write/src/translate.rs | 15 ++++++++-------
+ 1 file changed, 8 insertions(+), 7 deletions(-)
+
+diff --git a/crates/torcular-write/src/translate.rs b/crates/torcular-write/src/translate.rs
+index 72b0423..0183a6c 100644
+--- a/crates/torcular-write/src/translate.rs
++++ b/crates/torcular-write/src/translate.rs
+@@ -1142,10 +1142,11 @@ pub fn effective_options(options: &TypesetOptions) -> TypesetOptions {
+             // The prose font never shrinks below 85 % of the source size:
+             // the expansion mechanism is MORE LINES, not smaller text.
+             scale_floor: options.scale_floor.max(0.85),
+-            // Match the source page's effective text area — using the
+-            // full region height packs text tighter than the source,
+-            // which reads as cramped (紧缩).
+             usable_height: 0.92,
++            // Native reflow: adequate line spacing is critical for
++            // readability.  The source pitch is used when available
++            // (source_line_pitch), and 1.6 is the minimum for CJK
++            // targets (Latin body text typically needs 1.3–1.5).
+             line_skip: options.line_skip,
+             layout: options.layout,
+         },
+@@ -4016,10 +4017,10 @@ fn translate_dual_core(
+             let effective_region = if native_prose {
+                 let page_bottom = page_h * 0.06; // 6% bottom margin
+                 [
+-                    region_pt[0], // left: column left
+-                    page_bottom, // bottom: page bottom margin
+-                    region_pt[2], // right: column right
+-                    region_pt[3], // top: paragraph top (unchanged)
++                    region_pt[0],
++                    page_bottom,
++                    region_pt[2],
++                    region_pt[3],
+                 ]
+             } else {
+                 region_pt
+-- 
+2.53.0
+

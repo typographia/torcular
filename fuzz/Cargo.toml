@@ -1,0 +1,36 @@
+[package]
+name = "torcular-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+torcular-content = { path = "../crates/torcular-content" }
+torcular-layout = { path = "../crates/torcular-layout" }
+torcular-render = { path = "../crates/torcular-render" }
+torcular-syntax = { path = "../crates/torcular-syntax" }
+
+[[bin]]
+name = "load"
+path = "fuzz_targets/load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "render"
+path = "fuzz_targets/render.rs"
+test = false
+doc = false
+bench = false
+
+# The fuzz workspace resolves its own dependency graph; without this the
+# render target exercises the crates.io tiny-skia instead of the fork the
+# product ships (r4 round-2 crash: upstream scan/path.rs debug_assert the
+# fork may not share).
+[patch.crates-io]
+tiny-skia = { git = "https://github.com/typographia/tiny-skia.git", rev = "7df14f8641efbc712b0c79adf5c05b07b3679fc5" }

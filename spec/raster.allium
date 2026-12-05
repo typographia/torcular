@@ -1,0 +1,412 @@
+-- allium: 3
+-- Torcular L2 — rasterisation, images and compositing.
+--
+-- Extracted 2026-11-08 from pdfium `core/fxge`, `core/fpdfapi/render` and
+-- pdf.js `src/display/canvas.js` / `src/core/image*.js`.  The existing
+-- reference-parity spec covers missing pattern steps and hinting; this file
+-- covers the remaining non-obvious raster rules.
+--
+-- Oracle precedence: pdfium owns device geometry and sampling; pdf.js is
+-- consulted for semantics and noted where it disagrees.
+
+rule StencilMasksPaintInTheFillColour {
+    when: ImageXObjectRendered(image)
+    requires:
+        -- /ImageMask true (or no /ColorSpace with a non-JPX last filter).
+        ImageMask(image)
+    ensures:
+        -- Samples are one bit; with no /Decode (or Decode[0]==0) sample 0
+        -- paints and sample 1 is transparent.  The mark uses the current
+        -- fill colour (or fill pattern), not black/grey.
+        PaintedWith(CurrentFillColour)
+        SampleZeroPaintsByDefault(image)
+        -- evidence: pdfium cpdf_dib.cpp:351,363-365,1244-1252,
+        -- cpdf_imagerenderer.cpp:110-119 and 330-390 (DrawPatternImage
+        -- masks the pattern with the stencil); pdf.js image.js:449-451,
+        -- 465-476, image_utils.js:37-45, canvas.js:395-410 and 4080-4120
+        -- (the mask canvas is filled with the pattern via source-in).
+        -- [implemented] 2026-11-09: /ImageMask decodes as a one-bit
+        -- stencil, paints sample 0 by default, honours /Decode inversion
+        -- and tints with the current solid fill colour.  When a tiling or
+        -- shading pattern is selected as the fill, the stencil masks the
+        -- pattern marks instead of falling back to the last solid colour.
+        -- Regression tests
+        -- image_mask_paints_sample_zero_and_inverts_with_decode,
+        -- image_mask_uses_the_fill_colour_tint and
+        -- an_image_mask_is_tinted_with_the_fill_pattern.
+}
+
+rule ImageDeviceRectIsOuterRectWithSignFlips {
+    when: ImageDrawn(image, matrix)
+    requires:
+        -- The image matrix maps the unit square to the page.
+        ImageMatrixAvailable(matrix)
+    ensures:
+        -- Destination is the outer integer device rect of the unit square;
+        -- negative a flips width, positive d flips height; near-90-degree
+        -- matrices swap dimensions and use the stretcher; arbitrary matrices
+        -- use bilinear sampling.
+        DestinationRect(image) = OuterDeviceRect(matrix)
+        Mirroring(image) = SignOfMatrix(matrix)
+        -- [implemented] 2026-11-08: the display list carries the image
+        -- unit-square -> page matrix; axis-aligned images keep the pdfium
+        -- stretch engine and apply sign flips, arbitrary/90-degree matrices
+        -- use the bilinear transform.  Regression test
+        -- image_matrix_mirrors_the_picture.
+}
+
+rule StrokeStyleSurvivesToTheRasteriser {
+    when: PathStroked(path, state)
+    requires:
+        -- /J /j /M /d (or their defaults) are in force.
+        StrokeStatePresent(state)
+    ensures:
+        -- Cap, join, miter limit and dash pattern reach the rasteriser;
+        -- effective width >= one device pixel; a dash cycle < 0.1 device px
+        -- falls back to solid; zero dash lengths become 0.1.
+        StrokeCapsAndDashes(path) = DeclaredStrokeStyle(state)
+        -- evidence: pdfium cfx_agg_devicedriver.cpp:304-410; pdf.js
+        -- canvas.js:1176-1215.
+        -- [implemented] 2026-11-08: DrawOp::Path::stroke_style carries
+        -- cap/join/miter/dash; the raster applies a one-device-pixel width
+        -- floor and drops sub-0.1px dash cycles.  Regression tests
+        -- stroke_parameters_reach_the_display_list_and_follow_q and
+        -- dashed_strokes_leave_gaps.
+}
+
+rule DecodeAndColourKeyApplyToRawSamples {
+    when: ImageSamplesDecoded(image)
+    requires:
+        -- /Decode and/or /Mask (colour key) present.
+        DecodeOrMaskPresent(image)
+    ensures:
+        -- Decode is applied per component; colour-key ranges compare raw
+        -- samples (the index for Indexed, not palette RGB), are clamped to
+        -- the bit depth, and are ignored when /SMask exists.
+        SampleValues(image) = DecodedRawSamples(image)
+        ColourKeyComparesRawSamples(image)
+        MaskIgnoredWhenSMaskPresent(image)
+        -- [implemented] 2026-11-08: /Decode is applied per component (raw,
+        -- DCT and JPX Gray/RGB), colour keys compare raw samples (the index
+        -- for Indexed), ranges are clamped to the bit depth and /Mask is
+        -- ignored when /SMask exists.  Regression tests
+        -- grayscale_decode_array_inverts,
+        -- indexed_colour_key_uses_the_raw_index and
+        -- image_smask_suppresses_the_colour_key_mask.
+}
+
+rule FailedImageDecodePaintsNothing {
+    when: ImageDecodeFails(image)
+    requires:
+        -- Decoder returns null/unloadable data.
+        DecodeFailed(image)
+    ensures:
+        -- No pixels are marked; no placeholder box is painted.
+        NoMarksFor(image)
+        -- evidence: pdfium cpdf_imagerenderer.cpp:86-88,229; pdf.js
+        -- canvas.js:4138-4143.
+        -- [implemented] 2026-11-08: the grey placeholder was removed
+        -- (regression test an_undecodable_image_paints_nothing).
+}
+
+rule InterpolateSelectsBilinearAndMinificationIsAreaAveraged {
+    when: ImageResampled(image)
+    requires:
+        -- /Interpolate or a scale change.
+        Resampling(image)
+    ensures:
+        -- /Interpolate => bilinear at every scale.  Without it, magnification
+        -- samples nearest at the destination centre; minification uses
+        -- 16.16 area weights that sum to exactly 1<<16.  Bilinear is forced
+        -- for extreme aspect ratios and very large images.
+        MinificationFilter(image) = AreaAverage
+        MagnificationFilter(image) = Nearest unless Interpolate(image)
+        -- evidence: pdfium cstretchengine.cpp:116-126,144-200 (area weights
+        -- for minification, nearest/bilinear for magnification);
+        -- cpdf_imagerenderer.cpp:136-146 (/Interpolate sets
+        -- bInterpolateBilinear) and 438-446 (kHugeImageSize forces bilinear);
+        -- cstretchengine.cpp:296-315.
+        -- [implemented] 2026-11-09: `ImageData.interpolate` carries
+        -- /Interpolate from the content layer (`image_data_depth`); the
+        -- renderer selects two-tap 16.16 bilinear weights for magnification
+        -- when it is set, and forces it for sources whose decoded bitmap
+        -- exceeds 60,000,000 bytes (`image_forces_bilinear`).  Minification
+        -- keeps the area-average weights in every case.  Regression tests
+        -- interpolate_flag_reaches_the_image_data,
+        -- pdfium_stretch_bilinear_samples_when_interpolating,
+        -- a_large_source_image_forces_bilinear_sampling,
+        -- pdfium_stretch_area_averages_when_minifying,
+        -- pdfium_stretch_nearest_samples_when_magnifying.
+}
+
+rule GroupAlphaIsAppliedOnceToTheGroupBuffer {
+    when: TransparencyGroupComposited(form)
+    requires:
+        -- Form has /Group /S /Transparency; invocation alpha < 1.
+        TransparencyGroup(form)
+    ensures:
+        -- The invocation alpha multiplies the composited group bitmap once;
+        -- a form without /Group inherits alpha per object.
+        GroupBufferAlpha(form) = CallerAlpha(form)
+        PerObjectAlphaInsideGroup(form) = 1
+        -- evidence: pdfium cpdf_renderstatus.cpp:690-696,794 (the form
+        -- object's fill alpha is applied with MultiplyAlpha to the group
+        -- bitmap; cpdf_renderstatus.cpp:421-445 resets the form content's
+        -- fill alpha to 1 so nested forms cannot apply it twice); pdf.js
+        -- canvas.js:3448-3468 (a group inherits the graphics state except
+        -- the blend mode and alpha constants, which are reset to
+        -- source-over/1).
+        -- [implemented] 2026-11-09: a form with /Group /S /Transparency is
+        -- wrapped in a group buffer whose constant alpha is the caller's
+        -- fill alpha at Do; the form content runs with fill/stroke alpha 1
+        -- and a Normal blend, so a form without /Group keeps per-object
+        -- alpha.  Regression tests group_alpha_is_applied_once_to_the_form_buffer,
+        -- a_form_without_group_inherits_alpha_per_object and
+        -- group_alpha_is_applied_once_to_the_group_buffer.
+}
+
+rule LuminanceSoftMaskUsesRec601AndTransfer {
+    when: SoftMaskDrawn(mask)
+    requires:
+        -- /S absent (default Luminosity) or /S /Alpha.
+        SoftMask(mask)
+    ensures:
+        -- Mask buffer is cleared to /BC (default black); luminosity is
+        -- (30R+59G+11B)/100; /TR is sampled into a 256-entry LUT applied
+        -- after luminance; the result multiplies object alpha.
+        MaskValue(mask) = Rec601Luminance(BackdropFilled(mask))
+        TransferAppliedAsByteLut(mask)
+        -- evidence: pdfium cpdf_renderstatus.cpp:1531-1536 (Clear to /BC),
+        -- 1575-1590 (FXRGB2GRAY) and 1604-1638 `GetBackgroundColor`.
+        -- [implemented] 2026-11-09: the luminosity mask group uses pdfium's
+        -- Rec.601 byte weights (30R+59G+11B)/100 instead of tiny-skia's
+        -- Rec.709 luminance, applies /TR as a 256-entry LUT indexed by the
+        -- luminance byte, and starts from `/SMask /BC` converted to RGB
+        -- through the mask group's `/Group /CS` (DeviceGray/RGB/CMYK;
+        -- missing or refused families fall back to opaque black exactly as
+        -- `GetBackgroundColor` does).  `DrawOp::SoftMask.backdrop` carries
+        -- the colour from the content layer.  Regression tests
+        -- luminance_soft_masks_use_rec601_weights_and_transfer,
+        -- a_soft_mask_uses_its_bc_backdrop,
+        -- a_luminosity_soft_mask_carries_its_bc_backdrop,
+        -- soft_mask_backdrop_converts_bc_through_the_group_cs and
+        -- a_soft_mask_modulates_the_group_alpha.
+}
+
+rule IsolationAndKnockoutFollowGroupFlags {
+    when: TransparencyGroupEntered(group)
+    requires:
+        -- /I and /K are present.
+        GroupFlagsPresent(group)
+    ensures:
+        -- Isolated only for /S /Transparency and /I true; pages are always
+        -- isolated; a non-isolated group copies the backdrop; knockout is
+        -- applied at least to tiling pattern cells.
+        IsolatedGroupStartsWithEmptyBackdrop(group)
+        NonIsolatedGroupCopiesBackdrop(group)
+        KnockoutAppliedForPatternCells(group)
+        -- evidence: pdfium cpdf_pageobjectholder.cpp:444-460 (only
+        -- /S /Transparency sets group; /I sets isolated), cpdf_page.cpp:62-65
+        -- (pages are isolated), cpdf_renderstatus.cpp:708-740 (non-isolated
+        -- groups copy the backdrop; knockout composites each element
+        -- against it), cpdf_rendertiling.cpp:61 (cell knockout),
+        -- cpdf_renderstatus.cpp:421-445; pdf.js canvas.js:520-531 (/I, /K),
+        -- canvas.js:3487-3493 and 3519-3535 (isolated empty backdrop,
+        -- non-isolated backdrop copy).
+        -- [implemented] 2026-11-09: /I and /K are read only under
+        -- /S /Transparency; isolated groups start from an empty buffer and
+        -- non-isolated opaque/normal groups start from a copy of the page
+        -- backdrop so inner blend modes see it; children of a non-isolated
+        -- knockout group composite against that initial backdrop with
+        -- geometric coverage.  A tiling pattern cell is a transparent
+        -- group, where knockout is the identity of source-over, and the
+        -- tile expansion carries the knockout flag.  Pages render into
+        -- their own white-filled buffer.  Regression tests
+        -- transparency_group_flags_reach_the_display_list,
+        -- a_non_transparency_group_is_not_a_transparency_group,
+        -- isolated_group_starts_from_an_empty_backdrop,
+        -- non_isolated_group_copies_the_backdrop and
+        -- knockout_group_composites_children_against_the_initial_backdrop.
+}
+
+rule ImageOwnSMaskSuppressesTheGraphicsStateSMask {
+    when: ImagePaintedWith(image, gs_mask)
+    requires:
+        -- The image has its own /SMask and the ExtGState has /SMask.
+        ImageSMaskPresent(image)
+        GraphicsStateSMask(gs_mask)
+    ensures:
+        -- The image /SMask wins; the ExtGState mask is discarded for that
+        -- object.  Otherwise the ExtGState mask applies to the composite.
+        EffectiveMask(image) = ImageSMask(image)
+        -- evidence: pdfium cpdf_renderstatus.cpp:681-688 drops the
+        -- ExtGState soft-mask dictionary when the image dictionary has an
+        -- /SMask key, before the object is rendered.
+        -- [implemented] 2026-11-09: the soft-mask span is rendered in
+        -- masked runs, and an image with its own /SMask (including one
+        -- wrapped in `W`/`W*` clip groups) is painted outside the
+        -- graphics-state mask; every other object in the span still
+        -- receives the mask, a parent clip/nested mask still applies to
+        -- the exempt image, and an image inside a transparency group/form
+        -- cannot escape the mask that applies to the form object.  The
+        -- check uses the decoded /SMask because the display list does not
+        -- carry dictionary-key presence.  Regression test
+        -- image_own_smask_suppresses_the_graphics_state_soft_mask.
+}
+
+rule MatteUnpremultipliesSoftMaskColour {
+    when: SoftMaskImageHasMatte(image)
+    requires:
+        -- The soft-mask image dictionary has /Matte.
+        MattePresent(image)
+    ensures:
+        -- After rendering over white, per pixel
+        -- orig = (value - matte)*255/alpha + matte, clamped, in the mask
+        -- colour space.
+        Unmatted(ImageColour) = UndoPreblend(ImageColour, Matte)
+        -- evidence: pdfium cpdf_dib.cpp:879-890 (the matte array is read
+        -- from the SMask dictionary and converted with the parent colour
+        -- space) and cpdf_imagerenderer.cpp:292-312 (the per-pixel undo);
+        -- pdf.js image.js:737-772 (an alpha of 0 becomes white).
+        -- [implemented] 2026-11-09: /Matte is read from the /SMask
+        -- dictionary in the parent image's colour space; after the mask
+        -- alpha is applied, each channel is unmatted as
+        -- (value - matte)*255/alpha + matte, clamped, and alpha 0 is
+        -- treated as white.  Regression tests
+        -- matte_unpremultiplies_the_soft_mask_colour and
+        -- smask_matte_reaches_the_image_data.
+}
+
+rule CmykImagesCompositeWithDarken {
+    when: ImageDrawn(image)
+    requires:
+        -- Colour space family is DeviceCMYK, Separation or DeviceN.
+        CmykFamily(image)
+    ensures:
+        -- The image composite uses the Darken blend before conversion to
+        -- RGB, so K coverage darkens.  pdf.js uses a polynomial conversion
+        -- and Normal blending; that disagreement is registered.
+        CompositeMode(image) = Darken
+        -- evidence: pdfium cpdf_imagerenderer.cpp:177-184 forces
+        -- BlendMode::kDarken when the colour-space family is DeviceCMYK,
+        -- Separation or DeviceN.
+        -- [implemented] 2026-11-09: an opaque DeviceCMYK image with a Normal
+        -- graphics-state blend composites with Darken; the direct-path
+        -- conditions match the reference, where an image with its own
+        -- /SMask, a stencil/pattern tint, a non-unit alpha or a non-Normal
+        -- blend returns before the colour-space probe (and is therefore
+        -- painted Normal inside its mask/group).  Separation and DeviceN
+        -- images are still classified as RGB by the content layer, so the
+        -- Darken path is only reachable for DeviceCMYK; that classification
+        -- is outside this crate's ownership.  Regression test
+        -- cmyk_images_composite_with_darken.
+}
+
+rule EvenOddClipAndRectangleAliasing {
+    when: ClipApplied(path, rule)
+    requires:
+        -- W/W* with a rectangular or general path.
+        Clip(path)
+    ensures:
+        -- W* clips even-odd and W nonzero.  A rectangle collapses to an
+        -- integral intersected rect with no anti-aliasing; any other path
+        -- builds an 8-bpp coverage mask; an empty clip path clips everything.
+        ClipRule(path) = DeclaredRule(path)
+        RectClipIsAliased(path)
+        -- evidence: pdfium cfx_renderdevice.cpp SetClip_Rect /
+        -- SetClip_PathFill (rect clips intersect the integral clip box);
+        -- pdf.js canvas.js clip() keeps the path's fill rule.
+        -- [implemented] 2026-11-09: W* stays even-odd and W winding through
+        -- DrawOp::Clip; a rectangular clip (including a form/image bbox with
+        -- no segments) collapses to the integral device rect with no
+        -- anti-aliasing, any other path builds an 8-bpp coverage mask, and
+        -- a degenerate path yields an empty mask.  Regression tests
+        -- even_odd_clip_keeps_its_rule, even_odd_clip_masks_the_overlap,
+        -- a_clip_group_masks_outside_pixels and
+        -- a_fractional_rectangle_clip_is_aliased.
+}
+
+rule PatternCellIsRasterisedOnceThenReplicated {
+    when: PathFilledWith(tiling_pattern)
+    requires:
+        -- PatternType 1.
+        TilingPattern(tiling_pattern)
+    ensures:
+        -- The cell is drawn once into an offscreen bitmap at ceil(device)
+        -- size, then replicated by sampling that bitmap.  Uncoloured
+        -- patterns render as an alpha mask painted with the fill colour.
+        CellRasterisedOnce(tiling_pattern)
+        TilesSampleTheCellBitmap(tiling_pattern)
+        -- evidence: pdfium cpdf_rendertiling.cpp:82-276 (one cell bitmap at
+        -- ceil(device) size, replicated by rounded /XStep-/YStep positions;
+        -- PaintType 2 is a k8bppMask composited with fill_argb).
+        -- [implemented] 2026-11-09: `DrawOp::TilingPattern` carries the cell
+        -- display list; the rasteriser renders it once into a cell pixmap,
+        -- replicates it over `/XStep`/`/YStep`, tints uncoloured cells and
+        -- composites the tiled result once with the op's alpha/blend.  The
+        -- cell pass exposed that axis-aligned image placement used the page
+        -- viewport instead of the cell transform; both were fixed together.
+        -- Regression tests tiling_pattern_cell_is_emitted_once,
+        -- uncoloured_tiling_pattern_carries_the_paint_colour,
+        -- a_tiling_pattern_cell_replicates_over_the_step_grid,
+        -- an_uncoloured_tiling_pattern_cell_is_tinted and
+        -- an_image_cell_tiling_pattern_paints_its_image.
+}
+
+rule GlyphOriginsAreSnappedWithAdvanceCorrection {
+    when: GlyphRenderedWithBitmaps(char_positions)
+    requires:
+        -- Bitmap glyph path (small text).
+        BitmapText(char_positions)
+    ensures:
+        -- Each glyph origin is snapped to the device pixel grid; a glyph is
+        -- shifted by one pixel when the accumulated fractional advance error
+        -- exceeds half a pixel; text above 50 device units uses outlines.
+        GlyphOriginSnapped(glyph)
+        AdvanceErrorBelowHalfPixel(glyph)
+        -- evidence: pdfium cfx_renderdevice.cpp:52-92 `AdjustGlyphSpace`
+        -- (rounding, one-pixel correction when the true spacing exceeds the
+        -- snapped spacing by more than 0.5, right-to-left propagation) and
+        -- 1185-1211 (outline path above 50 device units; bitmap otherwise).
+        -- [implemented] 2026-11-09: `DrawOp::Path.glyph` carries the
+        -- unsnapped page origin, the page advance to the next glyph, the
+        -- text-object run id and the effective size.  The rasteriser groups
+        -- consecutive glyph paths of one run, rounds every origin on the
+        -- device grid (all page rotations), applies the right-to-left
+        -- advance correction for axis-aligned runs, and leaves stroke/Type3/
+        -- pattern text and text above 50 device units at its exact outline
+        -- position, matching the reference's DrawNormalText/DrawTextPath
+        -- split.  Regression tests
+        -- glyph_run_snaps_origins_and_corrects_the_advance,
+        -- a_glyph_is_painted_at_its_snapped_device_origin,
+        -- fill_only_text_carries_glyph_snapping_data and
+        -- stroked_and_pattern_text_keeps_the_exact_outline_origin.
+}
+
+rule ContinuousViewerWorkingSetIsBounded {
+    when: ViewerScrolled(viewer, document)
+    requires:
+        -- A scrollable viewer keeps page rasters, display lists and DOM text
+        -- layers alive for pages near the viewport.
+        ContinuousScroll(viewer)
+    ensures:
+        -- The rendered-page working set is bounded independently of the
+        -- document's page count; visible and in-flight pages are retained.
+        RenderedPages(viewer) <= max(RENDER_WINDOW, VisiblePages(viewer))
+        -- Queued renders are cancelled when their page leaves the window, so
+        -- a rapid scroll cannot build an unbounded worker backlog.
+        QueuedRenders(viewer) <= RENDER_WINDOW
+        -- Thumbnails have their own bounded cache; only off-screen entries
+        -- are evicted, and an evicted one is requested again when visible.
+        ThumbnailCanvases(viewer) <= THUMB_RETENTION
+        -- Outline/label data is stored once, not per page.
+        OutlineCopies(viewer) = 1
+        -- evidence: crates/torcular-web/examples/viewer.js trimPageWindow,
+        -- releasePage, cancelPendingPage, trimThumbnails; worker.js
+        -- cancel/release/close and TorcularDocument::forget_page.  506-page
+        -- and 1658-page documents held 3-10 rendered pages, at most 64
+        -- thumbnails and a bounded cancel-aware render queue while scrolling.
+        -- [implemented] 2026-11-09.  Released pages get a fresh placeholder
+        -- canvas, drop their display list/raster in wasm, and rebuild their
+        -- text/link layers when they re-enter the viewport.
+}

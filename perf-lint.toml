@@ -1,0 +1,51 @@
+# Torcular high-performance Rust lint configuration.
+# Consumed by tools/rust-perf-lint (submodule: coreseekdev/rust-perf-lint).
+# Tiers must cover every workspace member; the gate fails on unclassified crates.
+
+[tiers]
+# Hot path of the translation/reading pipeline: parse -> interpret -> layout -> raster.
+strict = [
+    "crates/torcular-syntax",
+    "crates/torcular-content",
+    "crates/torcular-layout",
+    "crates/torcular-display",
+    "crates/torcular-display-svg",
+    "crates/torcular-gpu",
+    "crates/torcular-render",
+]
+relaxed = [
+    "crates/torcular-write",
+    "crates/torcular-xfa",
+    "crates/torcular-js",
+    "crates/torcular-web",
+    "crates/torcular-cli",
+    "crates/torcular-freetype",
+    "crates/torcular-harfbuzz",
+]
+# The GPUI desktop shell is an application surface, not a pipeline hot path.
+excluded = [
+    "crates/torcular-gui",
+]
+
+[clippy]
+strict_packages = [
+    "torcular-syntax",
+    "torcular-content",
+    "torcular-layout",
+    "torcular-display",
+    "torcular-display-svg",
+    "torcular-gpu",
+    "torcular-render",
+]
+relaxed_packages = [
+    "torcular-write",
+    "torcular-xfa",
+    "torcular-js",
+    "torcular-web",
+    "torcular-cli",
+    "torcular-freetype",
+    "torcular-harfbuzz",
+]
+
+[rules]
+inline_always_max_lines = 25

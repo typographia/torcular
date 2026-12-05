@@ -1,0 +1,16 @@
+Torcular is dual-licensed under either of
+
+  * Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+  * MIT license (https://opensource.org/licenses/MIT)
+
+at your option.  This is the Rust ecosystem's conventional dual licence: the
+permissive option matches the references we may adapt (pdfium, pdf.js, hayro,
+pdfcraft, pdf_oxide, lopdf, krilla, harumi, liteparse, pdf-inspector, anydoc,
+retain-pdf, pdfium-render), and the patent grant in Apache-2.0 covers the rest.
+
+The canonical licence texts are added alongside the first source file.  Until
+then this repository contains prose, shell scripts and crate skeletons.
+
+This repository *describes* a PDF engine but ships no PDFium, pdf.js or other
+reference source: those are read from `refs/` under their own licences.  See
+docs/03-licensing.md.
