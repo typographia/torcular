@@ -68,9 +68,10 @@
   测试 + 5 个单测）。2026-12-05 新增 **SemanticDoc**：Pandoc 形状的
   Block/Inline、Attrs、DocMeta、stable NodeId、SpanTable，以及从 VisualDoc
   的 text region 到 Para/Header/CodeBlock、非文本 region 到
-  Table/Figure/Opaque 的投影（3 个测试）。下一步：DisplayList 的
-  graphics/image region、table cell/caption 填充和 walk API，仍不改 reader
-  输出。
+  Table/Figure/Opaque 的投影（3 个测试；table row/cell 与 figure
+  caption/children 已进结构化节点，`walk`/`walk_blocks`/`walk_inlines` 可遍历）。
+  下一步：DisplayList 的 graphics/image region 和 TransDoc 消费 NodeId，仍不改
+  reader 输出。
 - M4 region 排版内核 PoC：Started — `crates/torcular-typeset` 用 Prelum
   `break_lines` + `HList::packed` + `visit_positions`，输入 region/style/items，
   输出 PlacedGlyph/PlacedLine/overflow；Natural 默认、Faithful 与分层验收待做。
