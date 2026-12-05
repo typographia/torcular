@@ -126,12 +126,14 @@ def main(argv):
     parser.add_argument('--out', required=True)
     parser.add_argument('--page-size', required=True, help='PDF page size in points, WxH')
     parser.add_argument('--image-size', help='detector image size in pixels, WxH')
+    parser.add_argument('--producer', default='ppocr', help='producer tag written to the output')
     args = parser.parse_args(argv)
     page_w, page_h = parse_size(args.page_size)
     img_w, img_h = parse_size(args.image_size) if args.image_size else (page_w, page_h)
     with open(args.input, encoding='utf-8') as handle:
         raw = json.load(handle)
     converted = convert(raw, page_w, page_h, img_w, img_h)
+    converted['producer'] = args.producer
     with open(args.out, 'w', encoding='utf-8') as handle:
         json.dump(converted, handle, ensure_ascii=False, indent=2)
         handle.write('\n')

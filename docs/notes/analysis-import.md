@@ -10,6 +10,7 @@ SLANet、人工标注）都可以把结果写成一个小而中性的 JSON，交
 
 ```json
 {
+  "producer": "ppocr",
   "pages": [
     {
       "page": 1,
@@ -40,28 +41,55 @@ SLANet、人工标注）都可以把结果写成一个小而中性的 JSON，交
 
 ## 分析结果的合并规则
 
-1. **分类覆盖**：段落中心落在区域框内（或覆盖率最高）时，`label` 经映射
-   覆盖段落 class；`TableCell` 不被覆盖，`table` 标签本身不映射（表格由 cell
-   分割处理）。
-2. **阅读顺序**：见上。
-3. **表格优先级**：显式 `--cell-grid`（SLANet）> 分析结果 tables > 页面矢量规则。
-   分析出的表格转成 `TableGrid` 后走同一条 cell 分割路径，每个 cell 变一个
-   Trans 单元。
+启发式与检测器**共用同一接口**：write 每页先用 `analysis::heuristic::analyze_page`
+生成一份启发式结果（段落标签、阅读顺序、矢量规则表格），外部 `--analysis` 的页
+若存在则替换其 regions；若外部页没有 tables，则沿用启发式的规则表格。最终
+`AnalyzedPage::apply` 统一执行分类覆盖与顺序重排，`table_grids()` 统一转换成
+`TableGrid`。
+
+1. **分类覆盖**：段落中心落在区域框内（或覆盖率最高）时，`label` 经映射覆盖
+   段落 class；`TableCell` 不被覆盖，`table` 标签不映射（表格由 cell 分割处理）。
+2. **阅读顺序**：页内有任意区域带 `order` 时，按覆盖率 >0.5 的最小 order 稳定
+   排序段落（行随段落移动）。启发式结果给出 `order = 段落序号`（幂等）。
+3. **表格优先级**：显式 `--cell-grid`（SLANet）> 外部分析 tables > 启发式规则表格。
+   分析出的表格转成 `TableGrid` 后走同一条 cell 分割路径，每个 cell 变一个 Trans
+   单元。
+4. `producer` 只是来源标记（`ppocr` / `slanet` / `torcular-heuristic`），
+   `confidence` 可选保留，不参与排序。
+
+
+## 启发式分析（同一接口）
+
+`torcular_docmodel::analysis::heuristic::analyze_page(page, rules)` 把引擎自身的
+启发式判断表达成同一份 `AnalyzedPage`：
+
+- regions：每个段落一个区域，`label = label_for_class(段落 class)`（canonical 反向
+  映射，保证经过 `apply` 后 class 不变），`order = 段落序号`；
+- tables：对多行、非页眉/页脚/公式/装饰的段落调用 `grid_from_rules_and_text`，
+  得到矢量规则表格，按 `AnalyzedTable` 输出（row/column/span/header 全带）。
+
+因此 write 不再维护两条流程：检测器缺省时启发式就是兜底分析；外部结果与启发式
+共用 `apply`/`table_grids`。`heuristic::PRODUCER`（`torcular-heuristic`）可作为
+`producer` 标记。
+
 
 ## 标签映射（`torcular_docmodel::analysis::class_for_label`）
+
+覆盖 PP-Structure、PubLayNet、DocLayNet、MinerU 常见拼写：
 
 | detector label | SemClass |
 | --- | --- |
 | text / paragraph / abstract / content / text_block | Body |
-| title / doc_title / paragraph_title / heading / section_title | Heading |
-| caption / figure_title / table_title / figure_caption / table_caption | Caption |
+| title / doc_title / paragraph_title / heading / section_title / section_header | Heading |
+| caption / figure_title / table_title / figure_caption / table_caption / image_caption / table_footnote | Caption |
 | header / page_header | Header |
-| footer / page_footer / number / page_number / footnote | Footer |
-| reference | Reference |
-| equation / formula / formula_number | Formula |
-| list / list_item | ListItem |
-| code | Code |
-| figure / image / chart / seal / header_image / footer_image | Abandon |
+| footer / page_footer / number / page_number / aside_text | Footer |
+| footnote / page_footnote | Footnote |
+| reference / ref_text | Reference |
+| equation / formula / formula_number / interline_equation | Formula |
+| list / list_item / list_item_body | ListItem |
+| code / algorithm | Code |
+| figure / picture / image / chart / seal / header_image / footer_image | Abandon |
 | table | 不覆盖（表格由 cells 处理） |
 
 未知标签忽略。标签会做小写化并把 `-`/空格归一成 `_`。
