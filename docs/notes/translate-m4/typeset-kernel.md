@@ -28,16 +28,17 @@ typeset(RegionBox, ParagraphStyle, &[Item], &dyn Metrics) -> TypesetRegion
   之间插 Penalty（最小禁则集合）。
 - 内部：`prelum_par::break_lines` → `prelum_box::HList::packed` →
   `visit_positions`。
-- 输出：`PlacedGlyph { ch, font, style, size, x, baseline, advance }`、
+- 输出：`PlacedGlyph { ch, font, style, size, source, x, baseline, advance }`、
   `PlacedLine` 和 region 高度/overflow。
+- 2026-12-05：顺序 cursor 已由 `Node::Tag` 映射替代；每个 glyph 后的 tag
+  指向输入 glyph 流，`PlacedGlyph::source` 指回输入 `Item` 索引；11 个单测通过。
 - 对齐用 TeX 的 leftskip/rightskip/parfillskip 组合：left/justify 的
   parfillskip 为 fil；center/right 为 0，让 skip 吸收 slack。
 
 ## 依赖
 
-- `prelum-box` / `prelum-par` 目前用目录引用
-  `../../src.tex/prelum/crates/...`；用户后续会通知 Prelum 重构/拆 repo，
-  之后切到 git rev pin。
+- `prelum-box` / `prelum-par` 已切到 typographia git pin：
+  `4c487d3` / `e856c68`（2026-12-05 Prelum 同步后的 host-seam API）。
 - 上游架构 issue：#1 box 去 tokenizer、#2 BreakPlan、#3 Node::Tag、#4 KP-only
   feature、#5 git 消费的根 manifest。Prelum 改动走 issue，不直接改其源码。
 - #2 的契约（2026-12-05 定）：`nodes` 保留 parfillskip 节点，最终
@@ -49,7 +50,8 @@ typeset(RegionBox, ParagraphStyle, &[Item], &dyn Metrics) -> TypesetRegion
 
 ## PoC 限制
 
-- 行样式映射用顺序 cursor（输入 glyph 流）；#2/#3 落地后替换为 break ranges/tags。
+- 行映射用 `Node::Tag`（每个 glyph 后一个零宽 tag，值是输入 glyph 索引）；
+  `BreakPlan::plain_ranges` 留给 hyphenation/shaping 插入节点后的映射。
 - 无 hyphenation、无 shaping；拉丁逐字符 advance，CJK 只做最小禁则。
 - 只做水平局部坐标；竖排/斜排由外层 region affine 旋转/变换。
 - 没有段落跨 region、分页或 Faithful 断点约束。
@@ -57,7 +59,7 @@ typeset(RegionBox, ParagraphStyle, &[Item], &dyn Metrics) -> TypesetRegion
 
 ## 下一步
 
-1. 用 Prelum #2/#3 的 BreakPlan/Tag 替换顺序 cursor；
+1. ~~用 Prelum #2/#3 的 BreakPlan/Tag 替换顺序 cursor~~ Done（2026-12-05：Tag + source；BreakPlan 留给 shaping/hyphenation）；
 2. `torcular-docmodel` 的 region 树，把现有 block/line 包成 TextRegion；
 3. Faithful 模式：源断点转 forced penalty/discretionary 约束；
 4. 分层验收 proposal（结构门禁 / 几何门禁 / 采样视觉 / 人工签收）。

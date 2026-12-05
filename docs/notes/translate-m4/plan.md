@@ -70,8 +70,11 @@
 - M4 region 排版内核 PoC：Started — `crates/torcular-typeset` 用 Prelum
   `break_lines` + `HList::packed` + `visit_positions`，输入 region/style/items，
   输出 PlacedGlyph/PlacedLine/overflow；Natural 默认、Faithful 与分层验收待做。
-  9 个单测覆盖换行/两端/居中/右对齐/CJK/样式/强制换行/缩进/overflow。
-  `prelum-box`/`prelum-par` 走目录引用，待 Prelum 拆 repo 后切 git pin。
+  11 个单测覆盖换行/两端/居中/右对齐/CJK/样式/强制换行/缩进/overflow，且
+  每个 glyph 带 `Node::Tag`、`PlacedGlyph::source` 指回输入 `Item` 索引
+  （2026-12-05 替换顺序 cursor）。
+  `prelum-box`/`prelum-par` 已切到 typographia git pin（`4c487d3`/`e856c68`）；
+  `BreakPlan::plain_ranges` 留给 hyphenation/shaping。
 - M4 源文去重：Done — 翻译 IR 的段落/行文本改用
   `dedup_run_texts`（与 pdfium 文本页同一套 7 字形窗口：源字符码、同字体、
   <0.07 em、非零 advance），`FlatLine.text`/`FlatRun.text`/`SourceLine.text`
