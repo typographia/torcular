@@ -392,3 +392,36 @@ rule LinePartitionFollowsPdfJsHasEol {
         -- gap a gutter) and the superscript merge fought the reference.
         -- T1 C3 full corpus: 619 pass / 0 fail.
 }
+
+-- Reference inputs: these extraction rules are triggered from outside this file.
+actor ReferenceReader {
+  name: String
+}
+
+value ReferenceInput {
+  name: String
+}
+
+surface TextFlowInputs {
+  facing reader: ReferenceReader
+  context input: ReferenceInput
+  exposes:
+    reader.name
+    input.name
+  provides:
+    AnnotationAppearancePrepared(a1)
+    BlockBuilt(a1, a2)
+    FormInvoked(a1, a2)
+    GlyphRecorded(a1)
+    LineBuilt(a1, a2)
+    LineWalkDecides(a1, a2)
+    MarkedContentClosed(a1, a2)
+    OverlappingPaintCollapsed(a1, a2)
+    RunBuilt(a1, a2)
+    RunConsideredForLineMembership(a1, a2)
+    RunsInOneLineShareTextObject(a1)
+    RunsJoinedOnLine(a1, a2, a3)
+    RunsShareBaseline(a1, a2)
+    TextSearchMatched(a1, a2)
+    TextShownWithRenderMode(a1, a2)
+}

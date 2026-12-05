@@ -333,3 +333,37 @@ rule RepeatedPageLeavesOccupyOneSlotPerKid {
         -- 1024), so shell and eager loading agree.  Regression test
         -- repeated_page_leaves_survive_shell_loading.
 }
+
+-- Reference inputs: these extraction rules are triggered from outside this file.
+actor ReferenceReader {
+  name: String
+}
+
+value ReferenceInput {
+  name: String
+}
+
+surface DocumentInputs {
+  facing reader: ReferenceReader
+  context input: ReferenceInput
+  exposes:
+    reader.name
+    input.name
+  provides:
+    DestinationResolved(a1)
+    DocumentMetadataExposed(a1)
+    EmbeddedFileEnumerated(a1)
+    LinesAndBlocksAssembled(a1)
+    LinkAnnotationsEnumerated(a1)
+    OptionalContentLayerPainted(a1)
+    OutlineItemRead(a1)
+    OutlineTreeWalked(a1)
+    PageGeometryNormalized(a1)
+    PageLabelsExpanded(a1)
+    PageListDerived(a1)
+    PageResourceResolved(a1, a2, a3)
+    PageTreeWalked(a1)
+    SameTextPaintedTwice(a1)
+    StructureElementContentAssociated(a1, a2)
+    StructureElementJoinedToPageContent(a1, a2)
+}

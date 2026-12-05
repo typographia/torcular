@@ -583,3 +583,43 @@ rule AllStandardFiltersAreDecoded {
         -- extracts "Hello, world! Goodbye, world!" (matching pdf.js).
         -- [implemented] 2026-11-09.
 }
+
+-- Reference inputs: these extraction rules are triggered from outside this file.
+actor ReferenceReader {
+  name: String
+}
+
+value ReferenceInput {
+  name: String
+}
+
+surface ParserSecurityInputs {
+  facing reader: ReferenceReader
+  context input: ReferenceInput
+  exposes:
+    reader.name
+    input.name
+  provides:
+    AesObjectDecrypted(a1)
+    CompressedObjectResolved(a1)
+    CrossrefRebuilt(a1)
+    CrossrefRecovered(a1)
+    CrossrefResolved(a1)
+    CrossrefStreamDecoded(a1)
+    DocumentDecryptedOrIncrementallyWritten(a1)
+    DocumentOpenedThroughRangeSource(a1)
+    DocumentRead(a1)
+    EncryptedDocumentLoaded(a1)
+    HeaderParsedOrWritten(a1)
+    IncrementalWrite(a1)
+    LazyCatalogLookup(a1, a2)
+    ObjectParsed(a1)
+    ObjectRemoved(a1, a2)
+    Saving(a1)
+    StandardSecurityHandlerAuthenticated(a1)
+    StreamDecoded(a1)
+    StreamDecrypted(a1)
+    StreamObjectRead(a1)
+    TrailerMerged(a1)
+    WriteRequested(a1, a2)
+}

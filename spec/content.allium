@@ -442,3 +442,42 @@ rule PaintingAZeroLengthPathFollowsItsCap {
         -- a_closed_move_with_round_cap_paints_a_dot; the TCPDF
         -- example_012/example_064 fixtures (which paint lone movetos) render.
 }
+
+-- Reference inputs: these extraction rules are triggered from outside this file.
+actor ReferenceReader {
+  name: String
+}
+
+value ReferenceInput {
+  name: String
+}
+
+surface ContentInputs {
+  facing reader: ReferenceReader
+  context input: ReferenceInput
+  exposes:
+    reader.name
+    input.name
+  provides:
+    ActualTextSpanClosed(a1)
+    ClipInstalled(a1, a2)
+    ContentOperatorRead(a1, a2)
+    FormInvoked(a1, a2)
+    GraphicsStateParameterSet(a1)
+    InlineImageEncountered(a1)
+    MarkedContentLayerVisited(a1)
+    PathFilledWith(a1)
+    PathPaintExecuted(a1, a2)
+    PathPainted(a1, a2)
+    PathStrokedWith(a1)
+    PatternPainted(a1, a2)
+    RestoreExecuted(a1)
+    ShadingPainted(a1, a2)
+    SoftMaskApplied(a1, a2)
+    StateSavedOrRestored(a1, a2)
+    TextObjectClosed(a1)
+    TextRenderModeSet(a1)
+    TextShownAfterTf(a1, a2)
+    TextShownWithType3Font(a1, a2)
+    TransparencyGroupEntered(a1)
+}

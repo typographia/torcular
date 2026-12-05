@@ -62,3 +62,24 @@ rule EditedTextIsExtractable {
         ExtractedText(page) = new_text
         RenderedText(page) = new_text
 }
+
+-- Reference inputs: these extraction rules are triggered from outside this file.
+actor ReferenceReader {
+  name: String
+}
+
+value ReferenceInput {
+  name: String
+}
+
+surface WriterInputs {
+  facing reader: ReferenceReader
+  context input: ReferenceInput
+  exposes:
+    reader.name
+    input.name
+  provides:
+    FullWrite(a1, a2)
+    IncrementalWrite(a1, a2)
+    TextRunReplaced(a1, a2, a3)
+}

@@ -184,3 +184,32 @@ rule XfaStaticPacketsAreReadable {
         XfaStaticValuesReadable(document)
         XfaLayoutNotClaimed(document)
 }
+
+-- Reference inputs: these extraction rules are triggered from outside this file.
+actor ReferenceReader {
+  name: String
+}
+
+value ReferenceInput {
+  name: String
+}
+
+surface ReferenceParityInputs {
+  facing reader: ReferenceReader
+  context input: ReferenceInput
+  exposes:
+    reader.name
+    input.name
+  provides:
+    AnnotationDrawn(a1)
+    FieldActionRequested(a1, a2)
+    FontResolved(a1, a2)
+    FormFieldInspected(a1)
+    GlyphRasterised(a1, a2)
+    NonEmbeddedFontResolved(a1, a2)
+    OutlineRequested(a1, a2)
+    PageInterpreted(a1)
+    ParityRuleUnmet(a1)
+    PathFilledWith(a1)
+    XfaDocumentInspected(a1)
+}

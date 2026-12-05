@@ -343,3 +343,39 @@ rule ReadOnlyAndPermissionsGateEditing {
         -- refused entirely, which is stricter than /P bit 9.  Regression
         -- test read_only_fields_are_left_untouched.
 }
+
+-- Reference inputs: these extraction rules are triggered from outside this file.
+actor ReferenceReader {
+  name: String
+}
+
+value ReferenceInput {
+  name: String
+}
+
+surface FormsInputs {
+  facing reader: ReferenceReader
+  context input: ReferenceInput
+  exposes:
+    reader.name
+    input.name
+  provides:
+    AfHelperEvaluated(a1)
+    AnnotationAppearanceDrawn(a1)
+    AppearanceCompositedIntoPage(a1)
+    ButtonFieldFilled(a1, a2)
+    ChoiceFieldValueRead(a1)
+    ChoiceOptionsRead(a1)
+    DocumentFormModelChosen(a1)
+    FieldAppearanceFlattened(a1)
+    FieldAppearanceFontResolved(a1)
+    FieldAttributeRead(a1, a2)
+    FieldChangeCommitted(a1)
+    FieldEditRequested(a1)
+    FieldTreeEnumerated(a1)
+    FieldValueRead(a1)
+    TextAppearanceGenerated(a1)
+    TextFieldAppearanceGenerated(a1)
+    WidgetAppearanceSelected(a1)
+    WidgetWithStoredAppearanceOpened(a1)
+}

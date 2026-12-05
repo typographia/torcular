@@ -40,6 +40,12 @@ out-of-band spans/diagnostics; `doc-ir-model` describes Torcular as a superset
 with geometry, source refs and translation units; `translation-doc-path` fixes
 the total semantic projection and the pdf -> text -> translated pdf contract.
 
+The extraction specs each end with a `<Name>Inputs` surface.  It declares the
+external stimuli their rules listen to; the rules describe reference behaviour,
+not a runnable process, so the surface is the only boundary declaration the
+checker needs.  This keeps `allium check spec` free of `unreachableTrigger`
+info diagnostics.
+
 The six files added 2026-11-08 are the reference extraction described in
 `docs/notes/spec-extraction.md`.  Each rule carries an
 `[implemented|partial|missing|violated]` marker with evidence; the extraction
