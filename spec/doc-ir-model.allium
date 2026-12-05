@@ -1,0 +1,620 @@
+-- allium: 3
+-- Torcular doc IR (2026-12-05).
+--
+-- Scope: the PDF facts the reader produces, the derived semantic document
+-- the translation layer consumes, the translation units, the typeset
+-- placement, and the single job that carries them from page facts to a
+-- written PDF.
+--
+-- Includes:
+-- - VisualDoc: pages, affine region trees, chars, text lines and source refs;
+-- - SemanticDoc: a Pandoc-shaped block/inline view with stable NodeId;
+-- - SpanTable / Diagnostic: source spans and structured diagnostics;
+-- - TransDoc: units, tagged text, placeholders, policy and constraints;
+-- - TypesetRegion: placed glyphs that point back at input items;
+-- - the reader -> semantic -> unit -> typeset -> write pipeline.
+--
+-- Excludes:
+-- - the PDF syntax/object layer and the display list: they are reader facts
+--   behind SourceRef;
+-- - font files, shaping implementations and renderer details;
+-- - the external translation provider and LLM orchestration.
+
+-- --- Geometry ------------------------------------------------------------
+
+value Point {
+  x_micro: Integer
+  y_micro: Integer
+}
+
+value Rect {
+  x0_micro: Integer
+  y0_micro: Integer
+  x1_micro: Integer
+  y1_micro: Integer
+}
+
+value Quad {
+  p0: Point
+  p1: Point
+  p2: Point
+  p3: Point
+}
+
+value Affine {
+  a: Integer
+  b: Integer
+  c: Integer
+  d: Integer
+  e: Integer
+  f: Integer
+}
+
+-- --- Source provenance ---------------------------------------------------
+
+value SourceRef {
+  page: Integer
+  object: Integer
+  stream_start: Integer
+  stream_end: Integer
+  char_start: Integer
+  char_end: Integer
+}
+
+value CharRange {
+  start: Integer
+  end: Integer
+}
+
+value SourceSpan {
+  page: Integer
+  object: Integer
+  stream_start: Integer
+  stream_end: Integer
+  char_start: Integer
+  char_end: Integer
+}
+
+value NodeSpan {
+  node: Integer
+  span: SourceSpan
+}
+
+value SpanTable {
+  spans: List<NodeSpan>
+}
+
+-- --- Visual facts --------------------------------------------------------
+
+value KeyValue {
+  key: String
+  value: String
+}
+
+value Attrs {
+  id: String
+  classes: List<String>
+  key_values: List<KeyValue>
+}
+
+value FontFace {
+  id: Integer
+  name: String
+  embedded: Boolean
+}
+
+value CharStyle {
+  font: Integer
+  size_micro: Integer
+  fill: String?
+  stroke: String?
+  flags: List<String>
+}
+
+value PaintCopies {
+  count: Integer
+  dx_micro: List<Integer>
+  dy_micro: List<Integer>
+}
+
+value Char {
+  unicode: String?
+  code: Integer
+  font: Integer
+  size_micro: Integer
+  origin: Point
+  advance: Point
+  quad: Quad
+  frame: Affine
+  style: CharStyle
+  paint: PaintCopies
+  bidi_level: Integer
+  source: SourceRef?
+}
+
+value TextLine {
+  bbox: Rect
+  origin: Point
+  direction: Point
+  chars: List<Char>
+  justify: Justify
+}
+
+value TextContent {
+  lines: List<TextLine>
+  leading_micro: Integer
+  align: TextAlign
+  writing_mode: WritingMode
+}
+
+enum Justify { left | center | right | justify }
+
+enum TextAlign { left | center | right | start | end }
+
+enum WritingMode { horizontal | vertical_rl | vertical_lr }
+
+enum RegionKind {
+  document
+  section
+  paragraph
+  text
+  heading
+  title
+  caption
+  footnote
+  reference
+  list
+  list_item
+  table
+  table_row
+  table_cell
+  figure
+  form
+  key_value_area
+  abstract
+  quote
+  formula
+  code
+  header
+  footer
+  page_number
+  margin_note
+  watermark
+  image
+  chart
+  drawing
+  separator
+  background
+  unknown
+}
+
+value Region {
+  id: Integer
+  parent: Integer?
+  kind: RegionKind
+  bbox: Rect
+  quad: Quad
+  frame: Affine
+  reading_order: Integer
+  z_order: Integer
+  children: List<Integer>
+  text: TextContent?
+  graphics_kind: String?
+  image_id: Integer?
+  source: SourceRef
+  confidence_milli: Integer?
+  raw_label: String?
+  attrs: Attrs?
+}
+
+value VisualPage {
+  index: Integer
+  box_page: Rect
+  regions: List<Region>
+  reading_order: List<Integer>
+}
+
+value VisualDoc {
+  fonts: List<FontFace>
+  pages: List<VisualPage>
+}
+
+-- --- Derived semantic document ------------------------------------------
+
+value DocMeta {
+  entries: List<DocMetaEntry>
+}
+
+value DocMetaEntry {
+  key: String
+  kind: DocMetaKind
+  text: String?
+  values: List<DocMetaEntry>?
+  blocks: List<SemanticBlock>?
+}
+
+enum DocMetaKind { map | list | boolean | string | inlines | blocks }
+
+value SemanticDoc {
+  meta: DocMeta
+  blocks: List<SemanticBlock>
+}
+
+value SemanticBlock {
+  id: Integer
+  kind: SemanticBlockKind
+  attrs: Attrs
+  inlines: List<SemanticInline>
+  blocks: List<SemanticBlock>
+  text: String?
+  list: ListAttributes?
+  table: SemanticTable?
+  figure: SemanticFigure?
+  region: Integer?
+}
+
+value ListAttributes {
+  start: Integer
+  style: ListNumberStyle
+  delim: ListNumberDelim
+}
+
+enum ListNumberStyle {
+  default
+  example
+  decimal
+  lower_roman
+  upper_roman
+  lower_alpha
+  upper_alpha
+}
+
+enum ListNumberDelim { default | period | one_paren | two_parens }
+
+enum SemanticBlockKind {
+  plain
+  para
+  line_block
+  code_block
+  raw_pdf
+  opaque
+  block_quote
+  ordered_list
+  bullet_list
+  definition_list
+  header
+  horizontal_rule
+  table
+  figure
+  div
+}
+
+value SemanticInline {
+  id: Integer
+  kind: SemanticInlineKind
+  attrs: Attrs
+  inlines: List<SemanticInline>
+  blocks: List<SemanticBlock>
+  text: String?
+  target: Target?
+  quote_type: QuoteType?
+  math_type: MathType?
+  citations: List<SemanticCitation>
+  region: Integer?
+  chars: CharRange?
+}
+
+enum QuoteType { single | double }
+
+enum MathType { inline | display }
+
+enum CitationMode { author_in_text | suppress_author | normal }
+
+value SemanticCitation {
+  id: String
+  prefix: List<SemanticInline>
+  suffix: List<SemanticInline>
+  mode: CitationMode
+  note_num: Integer
+  hash: Integer
+}
+
+enum SemanticInlineKind {
+  str
+  emph
+  underline
+  strong
+  strikeout
+  superscript
+  subscript
+  small_caps
+  quoted
+  cite
+  code
+  space
+  soft_break
+  line_break
+  math
+  raw_pdf
+  opaque
+  link
+  image
+  note
+  span
+}
+
+value Target {
+  url: String
+  title: String
+}
+
+value SemanticCaption {
+  short: List<SemanticInline>?
+  long: List<SemanticBlock>
+}
+
+value SemanticFigure {
+  attrs: Attrs
+  caption: SemanticCaption
+  blocks: List<SemanticBlock>
+}
+
+value SemanticTable {
+  attrs: Attrs
+  caption: SemanticCaption
+  columns: List<SemanticColSpec>
+  head: List<SemanticCell>
+  body: List<SemanticCell>
+  foot: List<SemanticCell>
+}
+
+value SemanticColSpec {
+  align: Alignment
+  width_milli: Integer?
+}
+
+enum Alignment { left | right | center | default }
+
+value SemanticCell {
+  attrs: Attrs
+  row: Integer
+  column: Integer
+  row_span: Integer
+  col_span: Integer
+  blocks: List<SemanticBlock>
+}
+
+-- --- Translation overlay -------------------------------------------------
+
+value StyleSpan {
+  start: Integer
+  end: Integer
+  style: CharStyle
+}
+
+value Placeholder {
+  id: Integer
+  kind: PlaceholderKind
+  text: String
+  source: SourceRef
+}
+
+enum PlaceholderKind { formula | citation | code | image | link | other }
+
+value TaggedText {
+  plain: String
+  spans: List<StyleSpan>
+  placeholders: List<Placeholder>
+}
+
+enum TextOverflow { shrink | expand | page }
+
+value LayoutBox {
+  rect: Rect
+  frame: Affine
+  align: TextAlign
+  direction: WritingMode
+  leading_micro: Integer
+  min_size_micro: Integer?
+  max_size_micro: Integer?
+  overflow: TextOverflow
+}
+
+enum PolicyAction { translate | keep | skip }
+
+value Policy {
+  action: PolicyAction
+  reason: String?
+}
+
+enum UnitKind {
+  paragraph
+  heading
+  caption
+  footnote
+  reference
+  list_item
+  table_cell
+  formula
+  code
+  header
+  footer
+  page_number
+  other
+}
+
+enum UnitStatus { pending | translated | reviewed | failed | skipped }
+
+value TransUnit {
+  id: Integer
+  page: Integer
+  regions: List<Integer>
+  node: Integer?
+  kind: UnitKind
+  source: TaggedText
+  target: TaggedText?
+  style: CharStyle
+  constraints: LayoutBox
+  status: UnitStatus
+  continuation: Integer?
+  policy: Policy
+  provenance: List<SourceRef>
+  breadcrumbs: List<String>
+  token_estimate: Integer?
+}
+
+value TransDoc {
+  units: List<TransUnit>
+  target_language: String?
+}
+
+-- --- Typeset placement ---------------------------------------------------
+
+value PlacedGlyph {
+  ch: String
+  font: Integer
+  style: Integer
+  size_micro: Integer
+  source_item: Integer
+  x_micro: Integer
+  baseline_micro: Integer
+  advance_micro: Integer
+}
+
+value PlacedLine {
+  glyphs: List<PlacedGlyph>
+  width_micro: Integer
+  badness: Integer
+  overfull: Boolean
+  hyphenated: Boolean
+}
+
+value TypesetRegion {
+  lines: List<PlacedLine>
+  height_micro: Integer
+  overflow: Boolean
+}
+
+-- --- Pipeline ------------------------------------------------------------
+
+enum TranslationMode { overlay | in_place | reflow | surgical | bilingual }
+
+enum Severity { error | warning | note }
+
+value Diagnostic {
+  rule_code: String
+  severity: Severity
+  message: String
+  primary: SourceSpan?
+  help: String?
+}
+
+actor Host {
+  name: String
+}
+
+entity TranslationJob {
+  visual: VisualDoc
+  semantic: SemanticDoc?
+  trans: TransDoc?
+  placements: List<TypesetRegion>
+  spans: SpanTable
+  diagnostics: List<Diagnostic>
+  mode: TranslationMode
+  state: idle | opened | visual | semantic | units | placed | written
+}
+
+surface TranslationWorkspace {
+  facing host: Host
+  context job: TranslationJob
+  exposes:
+    host.name
+    job.visual
+    job.semantic
+    job.trans
+    job.placements
+    job.spans
+    job.diagnostics
+    job.mode
+    job.state
+  provides:
+    TranslateRequested(job)
+}
+
+rule OpenDocument {
+  when: TranslateRequested(job)
+  requires: job.state = idle
+  ensures: job.state = opened
+  ensures: DocumentOpened(job)
+}
+
+rule BuildVisualFacts {
+  when: DocumentOpened(job)
+  requires: job.state = opened
+  ensures: job.state = visual
+  ensures: VisualFactsBuilt(job)
+}
+
+rule DeriveSemanticView {
+  when: VisualFactsBuilt(job)
+  requires: job.state = visual
+  ensures: job.state = semantic
+  ensures: SemanticViewBuilt(job)
+}
+
+rule BuildTranslationUnits {
+  when: SemanticViewBuilt(job)
+  requires: job.state = semantic
+  ensures: job.state = units
+  ensures: TranslationUnitsBuilt(job)
+}
+
+rule TypesetTranslatedUnits {
+  when: TranslationUnitsBuilt(job)
+  requires: job.state = units
+  ensures: job.state = placed
+  ensures: PlacementsBuilt(job)
+}
+
+rule WriteTranslatedPdf {
+  when: PlacementsBuilt(job)
+  requires: job.state = placed
+  ensures: job.state = written
+  ensures: TranslatedPdfWritten(job)
+}
+
+contract TorcularDocIr {
+  @invariant VisualFactsAreAuthoritative
+    -- Geometry, paint copies and page space are recorded once in VisualDoc;
+    -- semantic and translation layers refer to them, never replace them.
+
+  @invariant SemanticNodesUseStableIds
+    -- Every SemanticBlock/SemanticInline has a NodeId that survives line
+    -- breaking and translation; equal text is not identity.
+
+  @invariant SpansAreOutOfBand
+    -- Node spans and char ranges live in SpanTable/CharRange side data; a
+    -- semantic node does not grow a copy of its source geometry.
+
+  @invariant TranslationIsAnOverlay
+    -- TransDoc refers to VisualDoc regions and semantic nodes; it cannot
+    -- change the reader's facts or the display list.
+
+  @invariant PlacedGlyphsPointAtSourceItems
+    -- Every typeset glyph carries the index of the input item that produced
+    -- it; a line break or equal glyph does not lose that link.
+
+  @invariant NonTextContentIsVerbatim
+    -- Graphics, images and untouched text operators are replayed from
+    -- SourceRef; translation only adds or replaces its own text.
+
+  @invariant ModesAreBoundaryValues
+    -- TranslationMode is resolved by the caller; readers, translators and
+    -- writers receive options and never read ambient state.
+}
+
+open question "Should a PDF heading without tagged structure be a SemanticBlock header or only a RegionKind heading?"
+-- Decision: keep both. RegionKind is the visual classification; SemanticBlock
+-- header is the logical projection when its level can be inferred. The
+-- projection is total on Pandoc kinds but may be empty when the fact is not
+-- representable.

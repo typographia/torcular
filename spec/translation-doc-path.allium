@@ -1,0 +1,183 @@
+-- allium: 3
+-- Torcular <-> Pandoc bridge (2026-12-05).
+--
+-- Scope: the PDF -> text -> translated PDF path, and the embedding
+-- relationship between Torcular's facts and the Pandoc/Weavon semantic tree.
+--
+-- Includes:
+-- - Visual facts captured from a PDF page;
+-- - the total semantic projection of Pandoc-representable content;
+-- - translation units and their placeholders;
+-- - typeset placements and glyph -> input-item links;
+-- - the write-back stage that preserves non-text content.
+--
+-- Excludes:
+-- - the internal readers/writers of Pandoc and Weavon;
+-- - font shaping and rendering algorithms;
+-- - the external translation provider and its prompt policy.
+
+value SourceSpan {
+  page: Integer
+  object: Integer
+  stream_start: Integer
+  stream_end: Integer
+  char_start: Integer
+  char_end: Integer
+}
+
+value VisualFact {
+  page: Integer
+  region: Integer
+  char_start: Integer
+  char_end: Integer
+  source: SourceSpan
+}
+
+value SemanticNode {
+  id: Integer
+  kind: String
+  region: Integer?
+  source: SourceSpan?
+}
+
+value PandocProjection {
+  node: Integer
+  pandoc_kind: String
+  semantic_kind: String
+  visual_region: Integer?
+  source: SourceSpan?
+  extras: List<String>
+}
+
+value TranslationUnit {
+  id: Integer
+  node: Integer
+  kind: String
+  source_text: String
+  target_text: String?
+  placeholders: Integer
+  translated: Boolean
+}
+
+value Placement {
+  unit: Integer
+  glyph_source: Integer
+  page: Integer
+  region: Integer
+  x_micro: Integer
+  baseline_micro: Integer
+}
+
+value Diagnostic {
+  rule_code: String
+  severity: Severity
+  message: String
+  primary: SourceSpan?
+}
+
+enum Severity { error | warning | note }
+
+value PipelineState {
+  visual: List<VisualFact>
+  semantic: List<SemanticNode>
+  projections: List<PandocProjection>
+  units: List<TranslationUnit>
+  placements: List<Placement>
+  diagnostics: List<Diagnostic>
+}
+
+actor Host {
+  name: String
+}
+
+entity PdfTranslationJob {
+  mode: String
+  state: idle | visualized | semanticized | unitized | placed | written
+  data: PipelineState
+}
+
+surface TranslatePdf {
+  facing host: Host
+  context job: PdfTranslationJob
+  exposes:
+    host.name
+    job.mode
+    job.state
+    job.data.visual
+    job.data.semantic
+    job.data.projections
+    job.data.units
+    job.data.placements
+    job.data.diagnostics
+  provides:
+    TranslatePdfRequested(job)
+}
+
+rule CaptureVisualFacts {
+  when: TranslatePdfRequested(job)
+  requires: job.state = idle
+  ensures: job.state = visualized
+  ensures: VisualFactsCaptured(job)
+}
+
+rule ProjectSemanticNodes {
+  when: VisualFactsCaptured(job)
+  requires: job.state = visualized
+  ensures: job.state = semanticized
+  ensures: SemanticNodesProjected(job)
+  ensures: PandocSubsetCovered(job)
+}
+
+rule BuildTranslationUnits {
+  when: SemanticNodesProjected(job)
+  requires: job.state = semanticized
+  ensures: job.state = unitized
+  ensures: TranslationUnitsBuilt(job)
+}
+
+rule TypesetPlacements {
+  when: TranslationUnitsBuilt(job)
+  requires: job.state = unitized
+  ensures: job.state = placed
+  ensures: PlacementsLaidOut(job)
+}
+
+rule WriteTranslatedPdf {
+  when: PlacementsLaidOut(job)
+  requires: job.state = placed
+  ensures: job.state = written
+  ensures: TranslatedPdfWritten(job)
+  ensures: NonTextReplayedVerbatim(job)
+}
+
+contract PdfTextTranslatedPdf {
+  @invariant PandocIsAnEmbeddedSubset
+    -- Every Pandoc-representable block or inline has a semantic node with a
+    -- projection row; its kind is preserved even when the PDF adds geometry,
+    -- paint copies or source ranges that Pandoc cannot express.
+
+  @invariant TorcularFactsAreAdditive
+    -- Geometry, char ranges, source spans, display operations and placements
+    -- are Torcular extensions; adding them never changes the Pandoc kind or
+    -- its text order.
+
+  @invariant NoProjectionWithoutVisualFact
+    -- A semantic node is derived from one or more VisualFacts; an empty or
+    -- scanned page projects no invented text.
+
+  @invariant NoPlacementWithoutSourceItem
+    -- Every placed glyph carries the input item index that produced it, so a
+    -- line break, hyphenation or equal glyph keeps its provenance.
+
+  @invariant TranslationNeverMutatesVisual
+    -- The translation pass writes target text and placements; it cannot edit
+    -- VisualFacts, DisplayList operators or SourceSpans.
+
+  @invariant NonTextRoundTripsVerbatim
+    -- Graphics, images, annotations and untouched text operators are replayed
+    -- from their source refs; only translated text regions are replaced.
+
+  @invariant DiagnosticsAreStructured
+    -- Unsupported table cells, missing fonts, overflow and placeholder
+    -- mismatch become rule-coded diagnostics with a source span.
+}

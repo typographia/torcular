@@ -1,0 +1,309 @@
+-- allium: 3
+-- Pandoc / Weavon document model (reference extraction, 2026-12-05).
+--
+-- Scope: the semantic document tree that Pandoc 3.x and Weavon share, plus
+-- the out-of-band parts a PDF-aware engine must copy: source spans, structured
+-- diagnostics, and conversion modes.
+--
+-- Includes:
+-- - the Pandoc block/inline AST and its attributes (id/classes/key-values);
+-- - the rich table, figure, caption, note and citation shapes;
+-- - document metadata;
+-- - the SpanTable / Diagnostic side tables from Weavon's native mode;
+-- - the reader -> filter -> writer pipeline.
+--
+-- Excludes:
+-- - PDF geometry, paint operators and page space: Pandoc has no such facts;
+--   they belong to the Torcular doc-IR model;
+-- - format-specific readers and writers (Markdown, DOCX, HTML, LaTeX, ...);
+-- - templates, citation processing and Lua runtime details.
+
+-- --- Semantic tree -------------------------------------------------------
+
+value Attr {
+  id: String
+  classes: List<String>
+  key_values: List<KeyValue>
+}
+
+value KeyValue {
+  key: String
+  value: String
+}
+
+value Target {
+  url: String
+  title: String
+}
+
+value Document {
+  meta: Meta
+  blocks: List<Block>
+}
+
+value Meta {
+  entries: List<MetaEntry>
+}
+
+value MetaEntry {
+  key: String
+  kind: MetaKind
+  text: String?
+  values: List<MetaEntry>?
+  blocks: List<Block>?
+}
+
+enum MetaKind {
+  map
+  list
+  boolean
+  string
+  inlines
+  blocks
+}
+
+value Block {
+  kind: BlockKind
+  attr: Attr
+  inlines: List<Inline>
+  blocks: List<Block>
+  text: String?
+  table: Table?
+  figure: Figure?
+}
+
+enum BlockKind {
+  plain
+  para
+  line_block
+  code_block
+  raw_block
+  block_quote
+  ordered_list
+  bullet_list
+  definition_list
+  header
+  horizontal_rule
+  table
+  figure
+  div
+}
+
+value Inline {
+  kind: InlineKind
+  attr: Attr
+  inlines: List<Inline>
+  blocks: List<Block>
+  text: String?
+  target: Target?
+  quote_type: QuoteType?
+  math_type: MathType?
+  citations: List<Citation>
+}
+
+enum InlineKind {
+  str
+  emph
+  underline
+  strong
+  strikeout
+  superscript
+  subscript
+  small_caps
+  quoted
+  cite
+  code
+  space
+  soft_break
+  line_break
+  math
+  raw_inline
+  link
+  image
+  note
+  span
+}
+
+enum QuoteType { single | double }
+
+enum MathType { inline | display }
+
+enum CitationMode { author_in_text | suppress_author | normal }
+
+value Citation {
+  id: String
+  prefix: List<Inline>
+  suffix: List<Inline>
+  mode: CitationMode
+  note_num: Integer
+  hash: Integer
+}
+
+value Caption {
+  short: List<Inline>?
+  long: List<Block>
+}
+
+value Figure {
+  attr: Attr
+  caption: Caption
+  blocks: List<Block>
+}
+
+value Table {
+  attr: Attr
+  caption: Caption
+  col_specs: List<ColSpec>
+  head: TableHead
+  bodies: List<TableBody>
+  foot: TableFoot
+}
+
+value ColSpec {
+  align: Alignment
+  width_milli: Integer?
+}
+
+enum Alignment { left | right | center | default }
+
+value TableHead {
+  attr: Attr
+  rows: List<Row>
+}
+
+value TableBody {
+  attr: Attr
+  row_head_columns: Integer
+  head: List<Row>
+  body: List<Row>
+}
+
+value TableFoot {
+  attr: Attr
+  rows: List<Row>
+}
+
+value Row {
+  attr: Attr
+  cells: List<Cell>
+}
+
+value Cell {
+  attr: Attr
+  align: Alignment
+  row_span: Integer
+  col_span: Integer
+  content: List<Block>
+}
+
+-- --- Out-of-band facts ---------------------------------------------------
+
+value SourceSpan {
+  file: String
+  line: Integer
+  column: Integer
+  byte_start: Integer
+  byte_end: Integer
+}
+
+value NodeSpan {
+  walk_order: Integer
+  span: SourceSpan
+}
+
+value SpanTable {
+  spans: List<NodeSpan>
+}
+
+enum Severity { error | warning | note }
+
+value Diagnostic {
+  rule_code: String
+  severity: Severity
+  message: String
+  primary: SourceSpan?
+  secondary: List<SourceSpan>
+  help: String?
+}
+
+enum CompatMode { pandoc_3_13 | native }
+
+-- --- Conversion pipeline -------------------------------------------------
+
+actor Host {
+  name: String
+}
+
+value Format {
+  name: String
+  extensions: List<String>
+}
+
+entity ConversionJob {
+  mode: CompatMode
+  document: Document
+  spans: SpanTable?
+  diagnostics: List<Diagnostic>
+  reader: Format
+  writer: Format
+  state: requested | read | filtered | written
+}
+
+surface PandocConversion {
+  facing host: Host
+  context job: ConversionJob
+  exposes:
+    host.name
+    job.mode
+    job.document
+    job.spans
+    job.diagnostics
+    job.reader
+    job.writer
+    job.state
+  provides:
+    ConversionRequested(job)
+}
+
+rule ReadDocument {
+  when: ConversionRequested(job)
+  requires: job.state = requested
+  ensures: job.state = read
+  ensures: DocumentParsed(document: job.document, job: job)
+}
+
+rule ApplyFilters {
+  when: DocumentParsed(job)
+  requires: job.state = read
+  ensures: job.state = filtered
+  ensures: FiltersApplied(document: job.document, job: job)
+}
+
+rule WriteDocument {
+  when: FiltersApplied(job)
+  requires: job.state = filtered
+  ensures: job.state = written
+  ensures: DocumentWritten(document: job.document, job: job)
+}
+
+contract PandocDocumentModel {
+  @invariant AstIsTypedAndAttributed
+    -- Every block and inline is a typed node with an id, classes and
+    -- key-value attributes; a generic Div/Span is the extension container.
+
+  @invariant RawContentIsPreserved
+    -- RawBlock/RawInline carry format-specific content that the AST cannot
+    -- express; a writer may drop it only with a diagnostic.
+
+  @invariant SpansAreOutOfBand
+    -- Weavon records node spans in SpanTable, keyed by walk order, so the
+    -- AST and its JSON form stay unchanged and compat mode pays no cost.
+
+  @invariant ModeChangesAtTheBoundary
+    -- CompatMode is resolved once by the pipeline; readers and writers
+    -- receive options only and do not read global state.
+
+  @invariant ReadersAndWritersArePure
+    -- A reader or writer uses the supplied Host for files, network and
+    -- time, reports diagnostics instead of printing, and never panics.
+}

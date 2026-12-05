@@ -30,6 +30,15 @@ exact.  A floating-point value is quantised once, at the parse boundary.
 | `forms.allium` | L3 | field inheritance, appearances, flattening, field scripts, XFA |
 | `document.allium` | L1 | page tree, boxes, destinations, outlines, OCG, structure, metadata |
 | `parser-security.allium` | L0/W | recovery, xref generations, encryption, incremental writer invariants |
+| `pandoc-model.allium` | reference | Pandoc/Weavon semantic AST, table/figure/caption, SpanTable, diagnostics |
+| `doc-ir-model.allium` | doc IR | VisualDoc, SemanticDoc, TransDoc, placement, pipeline |
+| `translation-doc-path.allium` | bridge | pdf -> text -> translated pdf; Pandoc embedding and superset invariants |
+
+The three model/bridge files added 2026-12-05 are design models, not
+acceptance rules: `pandoc-model` describes the reference AST and its
+out-of-band spans/diagnostics; `doc-ir-model` describes Torcular as a superset
+with geometry, source refs and translation units; `translation-doc-path` fixes
+the total semantic projection and the pdf -> text -> translated pdf contract.
 
 The six files added 2026-11-08 are the reference extraction described in
 `docs/notes/spec-extraction.md`.  Each rule carries an
