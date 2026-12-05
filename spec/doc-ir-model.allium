@@ -396,6 +396,7 @@ value Placeholder {
   id: Integer
   kind: PlaceholderKind
   text: String
+  offset: Integer
   source: SourceRef
 }
 

@@ -78,7 +78,9 @@
   `docs/notes/doc-ir-pandoc-pdf-path.md`。
   DisplayList 的 `display-adapter` 已把非文本 op 投到 Image/Drawing/Background
   region；`torcular-write` 的 `docmodel_overlay` 已能消费 TransDoc + UnitPlacement
-  并走 surgical writer。2026-12-05：`layout::doc_ir` 已从 core 默认构建移出
+  并走 surgical writer；`Placeholder.offset` 保留字符位置，overlay 会把 target
+  placeholder 按 offset 拼回文本。UnitPlacement 仍由调用方提供，typeset 自动转换
+  待做。2026-12-05：`layout::doc_ir` 已从 core 默认构建移出
   （`translation-doc-ir` feature；write/cli 显式 opt in）。物理迁移到独立
   translate crate 仍待做：builder 还依赖 layout 的私有 dedup/join helper，需先
   公开或搬移，且 write/cli 的 Cargo pin 要一起切。
