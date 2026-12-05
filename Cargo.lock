@@ -6877,6 +6877,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "torcular-display",
  "torcular-layout",
 ]
 
@@ -7006,6 +7007,7 @@ dependencies = [
  "skrifa 0.45.1",
  "subsetter",
  "torcular-content",
+ "torcular-docmodel",
  "torcular-js",
  "torcular-layout",
  "torcular-render",
