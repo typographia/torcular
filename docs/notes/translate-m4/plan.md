@@ -76,8 +76,10 @@
   source；table row 的 raw_label 区分 head/body/foot。
   DisplayList 的 `display-adapter` 已把非文本 op 投到 Image/Drawing/Background
   region；`torcular-write` 的 `docmodel_overlay` 已能消费 TransDoc + UnitPlacement
-  并走 surgical writer。下一步：把 translation-facing `layout::doc_ir` 移出 core
-  layout，仍不改 reader 输出。
+  并走 surgical writer。2026-12-05：`layout::doc_ir` 已从 core 默认构建移出
+  （`translation-doc-ir` feature；write/cli 显式 opt in）。物理迁移到独立
+  translate crate 仍待做：builder 还依赖 layout 的私有 dedup/join helper，需先
+  公开或搬移，且 write/cli 的 Cargo pin 要一起切。
 - M4 region 排版内核 PoC：Started — `crates/torcular-typeset` 用 Prelum
   `break_lines` + `HList::packed` + `visit_positions`，输入 region/style/items，
   输出 PlacedGlyph/PlacedLine/overflow；Natural 默认、Faithful 与分层验收待做。
