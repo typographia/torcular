@@ -25,3 +25,39 @@ torcular-typeset = { path = "crates/torcular-typeset" }
 
 [patch."https://github.com/typographia/lopdf.git"]
 lopdf = { path = "vendor/lopdf" }
+
+[patch."https://github.com/typographia/torcular-freetype.git"]
+torcular-freetype = { path = "crates/torcular-freetype" }
+
+[patch."https://github.com/typographia/torcular-harfbuzz.git"]
+torcular-harfbuzz = { path = "crates/torcular-harfbuzz" }
+
+[patch."https://github.com/typographia/torcular-js.git"]
+torcular-js = { path = "crates/torcular-js" }
+
+[patch."https://github.com/typographia/torcular-xfa.git"]
+torcular-xfa = { path = "crates/torcular-xfa" }
+
+[patch."https://github.com/typographia/torcular-render.git"]
+torcular-render = { path = "crates/torcular-render" }
+
+[patch."https://github.com/typographia/torcular-content.git"]
+torcular-content = { path = "crates/torcular-content" }
+
+[patch."https://github.com/typographia/fax.git"]
+fax = { path = "vendor/fax" }
+
+[patch."https://github.com/typographia/pdf417.git"]
+pdf417 = { path = "vendor/pdf417" }
+
+[patch."https://github.com/typographia/datamatrix.git"]
+datamatrix = { path = "vendor/datamatrix" }
+
+[patch."https://github.com/typographia/image.git"]
+image = { path = "vendor/image" }
+
+[patch."https://github.com/typographia/gif.git"]
+gif = { path = "vendor/gif" }
+
+[patch."https://github.com/typographia/tiff.git"]
+tiff = { path = "vendor/tiff" }

@@ -3,7 +3,7 @@
 The unified development workspace for [Torcular](https://github.com/coreseekdev/torcular):
 the split crates and the vendored forks are git submodules, and the root
 `Cargo.toml` patches each published git dependency to its local checkout, so
-one checkout builds and tests the foundation together.
+one checkout builds and tests the libraries together.
 
 ```sh
 git clone --recurse-submodules https://github.com/typographia/torcular.git
@@ -14,8 +14,8 @@ cargo check --workspace
 Update a crate in its own repository, then bump the submodule:
 
 ```sh
-git -C crates/torcular-layout pull
-git add crates/torcular-layout
+git -C crates/torcular-content pull
+git add crates/torcular-content
 ```
 
 The vendor submodules track their upstream fork's `torcular` branch:
@@ -24,16 +24,25 @@ The vendor submodules track their upstream fork's `torcular` branch:
 git submodule update --remote vendor/lopdf
 ```
 
-The five foundation crates and `lopdf` are patched to their local submodules.
-`hayro` is a multi-crate Cargo workspace of its own, so the display crate still
-resolves `hayro-jpeg2000` from its pinned fork; the submodule is a reference
-checkout until the vendor workspaces get a local patch.
+## Libraries split so far
 
-Only the foundation crates are split so far: `torcular-layout`,
-`torcular-syntax`, `torcular-display`, `torcular-docmodel` and
-`torcular-typeset`.  The remaining twelve crates stay in the
-[workspace](https://github.com/coreseekdev/torcular) until their turn, and are
-added here when they split.  The vendor submodules for the later crates are
-already present.
+`torcular-layout`, `torcular-syntax`, `torcular-display`,
+`torcular-docmodel`, `torcular-typeset`, `torcular-content`,
+`torcular-render`, `torcular-write`, `torcular-display-svg`,
+`torcular-xfa`, `torcular-js`, `torcular-freetype`,
+`torcular-harfbuzz` and `torcular-gpu`.
+
+The three application shells stay in the
+[workspace](https://github.com/coreseekdev/torcular): `torcular-cli`,
+`torcular-gui` and `torcular-web`.  They are entry points, not libraries a
+host would reuse.
+
+## Vendor patches
+
+The standalone vendor packages are patched to their submodules: `lopdf`,
+`fax`, `pdf417`, `datamatrix`, `image`, `gif` and `tiff`.  `hayro`
+and `tiny-skia` are multi-crate Cargo workspaces of their own, so their
+submodules are reference checkouts and the engine resolves them from the pinned
+forks.
 
 Licensed under MIT OR Apache-2.0.

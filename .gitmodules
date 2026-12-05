@@ -54,3 +54,39 @@
 	path = vendor/datamatrix
 	url = https://github.com/typographia/datamatrix.git
 	branch = torcular
+[submodule "crates/torcular-freetype"]
+	path = crates/torcular-freetype
+	url = https://github.com/typographia/torcular-freetype.git
+	branch = main
+[submodule "crates/torcular-harfbuzz"]
+	path = crates/torcular-harfbuzz
+	url = https://github.com/typographia/torcular-harfbuzz.git
+	branch = main
+[submodule "crates/torcular-js"]
+	path = crates/torcular-js
+	url = https://github.com/typographia/torcular-js.git
+	branch = main
+[submodule "crates/torcular-xfa"]
+	path = crates/torcular-xfa
+	url = https://github.com/typographia/torcular-xfa.git
+	branch = main
+[submodule "crates/torcular-display-svg"]
+	path = crates/torcular-display-svg
+	url = https://github.com/typographia/torcular-display-svg.git
+	branch = main
+[submodule "crates/torcular-render"]
+	path = crates/torcular-render
+	url = https://github.com/typographia/torcular-render.git
+	branch = main
+[submodule "crates/torcular-content"]
+	path = crates/torcular-content
+	url = https://github.com/typographia/torcular-content.git
+	branch = main
+[submodule "crates/torcular-write"]
+	path = crates/torcular-write
+	url = https://github.com/typographia/torcular-write.git
+	branch = main
+[submodule "crates/torcular-gpu"]
+	path = crates/torcular-gpu
+	url = https://github.com/typographia/torcular-gpu.git
+	branch = main
