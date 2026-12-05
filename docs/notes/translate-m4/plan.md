@@ -73,7 +73,9 @@
   2026-12-05：`TransDoc::from_semantic` 已把可翻译 block（含 table cell、figure
   caption）投影成 unit，保留 NodeId/region/tagged text/placeholders/constraints；
   `PandocProjection` 行为 block/inline 给出 Pandoc kind、semantic kind、region 和
-  source；table row 的 raw_label 区分 head/body/foot。
+  source；table row 的 raw_label/attrs 区分 head/body/foot；`Region.attrs` 携带
+  rowspan/colspan/short_caption。Pandoc PDF 路径分析见
+  `docs/notes/doc-ir-pandoc-pdf-path.md`。
   DisplayList 的 `display-adapter` 已把非文本 op 投到 Image/Drawing/Background
   region；`torcular-write` 的 `docmodel_overlay` 已能消费 TransDoc + UnitPlacement
   并走 surgical writer。2026-12-05：`layout::doc_ir` 已从 core 默认构建移出
