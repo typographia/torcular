@@ -79,8 +79,9 @@
   DisplayList 的 `display-adapter` 已把非文本 op 投到 Image/Drawing/Background
   region；`torcular-write` 的 `docmodel_overlay` 已能消费 TransDoc + UnitPlacement
   并走 surgical writer；`Placeholder.offset` 保留字符位置，overlay 会把 target
-  placeholder 按 offset 拼回文本。UnitPlacement 仍由调用方提供，typeset 自动转换
-  待做。2026-12-05：translation DocIr 已物理迁到 `torcular-docmodel::doc_ir`
+  placeholder 按 offset 拼回文本。`TypesetRegion -> UnitPlacement` 已有自动转换
+  （typeset feature `placement`）；write 按 line placement 逐行出 overlay。
+  2026-12-05：translation DocIr 已物理迁到 `torcular-docmodel::doc_ir`
   （`translation-doc-ir` feature），layout 不再含翻译模块；write/cli 改为消费
   docmodel。`PageRules` 作为表格规则提取留在 layout core。2026-12-05：`layout::doc_ir` 已从 core 默认构建移出
   （`translation-doc-ir` feature；write/cli 显式 opt in）。物理迁移到独立
