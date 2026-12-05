@@ -35,3 +35,7 @@ verify/veraPDF-model	LICENSE.GPL
 verify/veraPDF-parser	LICENSE.GPL
 misc/tree-sitter-language-pack	LICENSE
 misc/code-review-graph	LICENSE
+
+# Document-model references: a semantic AST and a conversion pipeline.
+pandoc	COPYING.md
+weavon	LICENSE-MIT

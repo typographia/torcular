@@ -4,7 +4,7 @@ engines/pdfium	https://github.com/embedpdf/pdfium.git	72c5eb114d7e59b35eba3c0a4e
 engines/pdf.js	https://github.com/mozilla/pdf.js.git	f70fabbe791d151b720451c239564237855814a5	LICENSE	0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594
 rust/pdfium-render	https://github.com/ajrcarey/pdfium-render.git	68f165b991fe5f604a26aee29294b702b18c9a44	LICENSE.md	819dfb7c49a24bec7511f29304478d67f272bfd1f976b728095f2eb2c522791c
 rust/hayro	https://github.com/LaurenzV/hayro.git	075469ab55f5c31db8ca7d853ccfebfebde830c8	LICENSE-MIT	51b50e6120c344dcc146bbd6375ca1c78e079d97c8bea76e67a53d6ff0efebac
-rust/pdfcraft	https://github.com/storytold/pdfcraft.git	0839c1e76144e04765f43154394559aeafd39b9e	LICENSE-MIT	cd7032ea33b71427f188e34ffb4aee9d6868a57fd196037c5c8b2be03a2a0352
+rust/pdfcraft	file:///home/nzinfo/src.pdfium/pdfcraft	0839c1e76144e04765f43154394559aeafd39b9e	LICENSE-MIT	cd7032ea33b71427f188e34ffb4aee9d6868a57fd196037c5c8b2be03a2a0352
 rust/pdf_oxide	https://github.com/yfedoseev/pdf_oxide.git	ad49c4cb3638dc950a29350ef882161372fde473	LICENSE-MIT	33409f3fd68d9e95a48c751757782f468bb5c183f241d26bd1028678faa0baa3
 rust/lopdf	https://github.com/J-F-Liu/lopdf.git	15406c5f4fd2f6b934597eff452fbfb8b8f85545	LICENSE	2fb01e6708ea9d53e8b7e74bd82af23bce5256f19f4de93915027a53173c50d8
 rust/krilla	https://github.com/LaurenzV/krilla.git	50dcf832fa4e216521d75927ba51dda6e39b93d5	LICENSE_MIT	9d1eb142840c7acfd5511b4dd298cece3f0053f5809228906445cd8a3365592f
@@ -30,3 +30,5 @@ verify/veraPDF-model	https://github.com/veraPDF/veraPDF-model.git	4755738a2bb63c
 verify/veraPDF-parser	https://github.com/veraPDF/veraPDF-parser.git	b1aa3997093914ca7fd22a44ced669e690de9170	LICENSE.GPL	d62f065830aa3739cc031156b9690805c7b2e811b4a178c8b4acd8725d561c94
 misc/tree-sitter-language-pack	https://github.com/kreuzberg-dev/tree-sitter-language-pack.git	c0bd60e76697f5bd667ba4178fde66b61bde0b69	LICENSE	6fd43ee0e5bb05e5523a206c7ee9a9d323efbce565825f14f5bb17aabb33a558
 misc/code-review-graph	https://github.com/tirth8205/code-review-graph.git	44c0b99d31cd0db878cd6ebdb0a5b68577ef2553	LICENSE	4608284d776c4ca9b88d05c7210f71ab03400520bf7334d72404eba53f56dd4e
+pandoc	https://github.com/jgm/pandoc.git	2d19129e68272cb43b3416a175f7915b67ddf7dd	COPYING.md	3ebfbf9235b049d384cdba5a66a1a3434bb544391e720b76faa8e1b3ee61a4e5
+weavon	https://github.com/weavon/weavon.git	ee5c1721fce2a7c61e4a92eda9c678388d73b841	LICENSE-MIT	7e6fdbbb497fd30a4f5d13fd9377409df18c3244b4b3e6863f0f032a1b28a4d7
