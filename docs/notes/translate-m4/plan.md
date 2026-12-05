@@ -87,7 +87,8 @@
   `TransDoc::from_doc_ir` 已提供 legacy Paragraph -> unit 的 parity 桥，
   `TransDoc::from_layout_pages` 是一次调用从 reader page 得到 unit 的入口；
   `docmodel/tests/parity.rs` 对每个 legacy Paragraph 与其 unit 做 A/B：text、
-  target、size、region rect、status、placeholder 文本与 offset 必须一致。
+  target、size、region rect、status、placeholder 文本与 offset 必须一致，并覆盖
+  全部 SemClass 与 ParagraphStatus 的 kind/policy/status 映射。
   下一步按能力替换 doc_ir builder，最终删除 legacy 类型。2026-12-05：`layout::doc_ir` 已从 core 默认构建移出
   （`translation-doc-ir` feature；write/cli 显式 opt in）。物理迁移到独立
   translate crate 仍待做：builder 还依赖 layout 的私有 dedup/join helper，需先
