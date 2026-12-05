@@ -84,8 +84,9 @@
   2026-12-05：translation DocIr 已物理迁到 `torcular-docmodel::doc_ir`
   （`translation-doc-ir` feature），layout 不再含翻译模块；write/cli 改为消费
   docmodel。`PageRules` 作为表格规则提取留在 layout core。
-  `TransDoc::from_doc_ir` 已提供 legacy Paragraph -> unit 的 parity 桥；下一步用
-  它逐段替换 doc_ir builder，最终删除 legacy 类型。2026-12-05：`layout::doc_ir` 已从 core 默认构建移出
+  `TransDoc::from_doc_ir` 已提供 legacy Paragraph -> unit 的 parity 桥，
+  `TransDoc::from_layout_pages` 是一次调用从 reader page 得到 unit 的入口；
+  下一步用它逐段替换 doc_ir builder，最终删除 legacy 类型。2026-12-05：`layout::doc_ir` 已从 core 默认构建移出
   （`translation-doc-ir` feature；write/cli 显式 opt in）。物理迁移到独立
   translate crate 仍待做：builder 还依赖 layout 的私有 dedup/join helper，需先
   公开或搬移，且 write/cli 的 Cargo pin 要一起切。
