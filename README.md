@@ -3,7 +3,8 @@
 The unified development workspace for Torcular, the PDF engine from
 [Typographia](https://github.com/typographia): every crate, the vendored forks,
 the specification, the acceptance tooling and the fuzz harness live here as
-submodules or tracked files.
+submodules or tracked files.  The original project overview, status and command
+reference are kept in [README.project.md](README.project.md).
 
 ```sh
 git clone --recurse-submodules https://github.com/typographia/torcular.git
