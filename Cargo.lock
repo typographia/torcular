@@ -6798,6 +6798,7 @@ dependencies = [
  "torcular-content",
  "torcular-display",
  "torcular-display-svg",
+ "torcular-docmodel",
  "torcular-gpu",
  "torcular-js",
  "torcular-layout",
