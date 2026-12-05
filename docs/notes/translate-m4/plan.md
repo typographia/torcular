@@ -89,7 +89,9 @@
   `docmodel/tests/parity.rs` 对每个 legacy Paragraph 与其 unit 做 A/B：text、
   target、size、region rect、status、placeholder 文本与 offset 必须一致，并覆盖
   全部 SemClass 与 ParagraphStatus 的 kind/policy/status 映射。
-  下一步按能力替换 doc_ir builder，最终删除 legacy 类型。2026-12-05：`layout::doc_ir` 已从 core 默认构建移出
+  `write` 的 staged `pages/pairs` unit inventory 已经改由 `TransDoc::from_doc_ir`
+  生成（旧 DocIr 仍在 write stage 使用）。下一步按能力替换剩余 builder，最终
+  删除 legacy 类型。2026-12-05：`layout::doc_ir` 已从 core 默认构建移出
   （`translation-doc-ir` feature；write/cli 显式 opt in）。物理迁移到独立
   translate crate 仍待做：builder 还依赖 layout 的私有 dedup/join helper，需先
   公开或搬移，且 write/cli 的 Cargo pin 要一起切。
