@@ -571,7 +571,8 @@ rule AllStandardFiltersAreDecoded {
         -- Image-only filters (DCTDecode, JPXDecode, JBIG2Decode,
         -- CCITTFaxDecode) are decoded by the image path in the renderer,
         -- not by the generic stream decoder.
-        FilterDecoded(stream, name) for name in FilterNames(stream)
+        for name in FilterNames(stream):
+            FilterDecoded(stream, name)
         -- BrotliDecode is a non-standard filter used by some producers
         -- (pdf.js supports it via external/brotli; pdfium does NOT decode
         -- Brotli content streams).

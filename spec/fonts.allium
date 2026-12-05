@@ -404,9 +404,7 @@ rule NoEncodingDefaultsByConstruction {
         -- MacRomanEncoding for a symbolic font; Symbol/Dingbats/
         -- Wingdings name heuristics apply to non-embedded fonts only.
         DefaultEncoding(font) =
-            if Symbolic(font) then MacRomanEncoding
-            else if TrueType(font) and not Nonsymbolic(font) then WinAnsiEncoding
-            else StandardEncoding
+            EncodingLadder(Symbolic(font), TrueType(font), Nonsymbolic(font))
         -- issue894572 (TSCInaimathi MacRoman), issue7580 (nonsymbolic
         -- Standard "ae"/"oslash"), issue8697 regression guard.
         -- [implemented] 2026-11-11: descriptor parsed before the ladder;
