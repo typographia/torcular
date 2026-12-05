@@ -65,8 +65,12 @@
   BabelDOC IL。`crates/torcular-docmodel` 已有 Affine/Quad、RegionKind、
   CharStyle/PaintCopies、TaggedText，并新增 **LayoutPage -> VisualDoc** 适配器
   （text region、overlap 合并为 PaintCopies、style spans、source ref；2 个集成
-  测试 + 5 个单测）。下一步：DisplayList 的 graphics/image region，仍不改
-  reader 输出。
+  测试 + 5 个单测）。2026-12-05 新增 **SemanticDoc**：Pandoc 形状的
+  Block/Inline、Attrs、DocMeta、stable NodeId、SpanTable，以及从 VisualDoc
+  的 text region 到 Para/Header/CodeBlock、非文本 region 到
+  Table/Figure/Opaque 的投影（3 个测试）。下一步：DisplayList 的
+  graphics/image region、table cell/caption 填充和 walk API，仍不改 reader
+  输出。
 - M4 region 排版内核 PoC：Started — `crates/torcular-typeset` 用 Prelum
   `break_lines` + `HList::packed` + `visit_positions`，输入 region/style/items，
   输出 PlacedGlyph/PlacedLine/overflow；Natural 默认、Faithful 与分层验收待做。
