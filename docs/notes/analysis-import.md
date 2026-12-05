@@ -80,6 +80,15 @@ def to_pdf_bbox(b, page_w, page_h, img_w, img_h):
     return [x0 * sx, page_h - y1 * sy, x1 * sx, page_h - y0 * sy]
 ```
 
+仓库自带转换器（处理上述两种 PP-OCR/PP-Structure 输出）：
+
+```
+tools/ppocr-layout.py det.json --out layout.json --page-size 612x792 --image-size 2480x3508
+torcular translate-dual in.pdf out.pdf --font F.ttf --analysis layout.json
+```
+
+`--page-size` 为 PDF 点，`--image-size` 为检测图像像素；缺省时两者相同（无需缩放）。
+
 表格的 cell 坐标同样换算；若模型直接给出 row/column（PP-Structure 表格识别
 结果），带上它们即可，否则省略让 torcular 按几何推导。
 
