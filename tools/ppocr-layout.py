@@ -47,6 +47,19 @@ def flat_bbox(item):
     return [min(xs), min(ys), max(xs), max(ys)]
 
 
+def region_lines(item):
+    lines = []
+    for line in item.get('lines') or []:
+        bbox = flat_bbox(line)
+        if bbox and line.get('text'):
+            lines.append({'bbox': bbox, 'text': line['text']})
+    if not lines and item.get('text'):
+        bbox = flat_bbox(item)
+        if bbox:
+            lines.append({'bbox': bbox, 'text': item['text']})
+    return lines
+
+
 def page_blocks(raw):
     """Yield per-page dicts: {regions:[{label,bbox}], tables:[{bbox,cells}]}."""
     if isinstance(raw, dict) and 'pages' in raw:
@@ -57,12 +70,14 @@ def page_blocks(raw):
         pass
     for entry in raw:
         if isinstance(entry, list):
-            regions = [{'label': r.get('type', r.get('label', 'text')), 'bbox': r.get('bbox')}
+            regions = [{'label': r.get('type', r.get('label', 'text')), 'bbox': r.get('bbox'),
+                        'lines': region_lines(r)}
                        for r in entry]
             yield {'regions': [r for r in regions if r['bbox']], 'tables': []}
             continue
         if 'layout' in entry:
-            regions = [{'label': r.get('type', r.get('label', 'text')), 'bbox': r.get('bbox')}
+            regions = [{'label': r.get('type', r.get('label', 'text')), 'bbox': r.get('bbox'),
+                        'lines': region_lines(r)}
                        for r in entry['layout']]
             yield {'regions': [r for r in regions if r['bbox']], 'tables': []}
             continue
@@ -87,7 +102,7 @@ def page_blocks(raw):
                                       'col_span': cell.get('col_span', 1),
                                       'header': bool(cell.get('header', False))})
                 tables.append({'bbox': bbox, 'cells': cells})
-            regions.append({'label': label, 'bbox': bbox})
+            regions.append({'label': label, 'bbox': bbox, 'lines': region_lines(box)})
         yield {'regions': regions, 'tables': tables}
 
 
@@ -104,7 +119,10 @@ def convert(raw, page_w, page_h, img_w, img_h):
         regions = []
         for order, region in enumerate(block['regions']):
             bbox = to_pdf_bbox(region['bbox'], page_w, page_h, img_w, img_h)
-            regions.append({'label': region['label'], 'bbox': bbox, 'order': order})
+            lines = [{'bbox': to_pdf_bbox(line['bbox'], page_w, page_h, img_w, img_h),
+                      'text': line['text']} for line in region.get('lines', [])]
+            regions.append({'label': region['label'], 'bbox': bbox, 'order': order,
+                            'lines': lines})
         tables = []
         for table in block['tables']:
             cells = []

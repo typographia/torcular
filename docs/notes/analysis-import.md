@@ -76,6 +76,27 @@ SLANet、人工标注）都可以把结果写成一个小而中性的 JSON，交
 `producer` 标记。
 
 
+## 扫描页与 OCR 文本
+
+扫描件没有可提取文字，reader 提取为空。分析结果可以在 region 里带 `lines`：
+
+```json
+{"label": "text", "bbox": [70, 600, 520, 680], "order": 0,
+ "lines": [
+   {"bbox": [72, 640, 480, 660], "text": "Hello OCR world"},
+   {"bbox": [72, 610, 300, 630], "text": "second line"}]}
+```
+
+合并规则：
+
+- 段落文本为空且没有行几何 → 用区域 lines 填充文本与行（字号由行框高度估算，
+  基线落在行框下部）；已有 reader 文本永不覆盖；
+- 页面上没有任何段落重叠该区域 → 合成一个 `SourceParagraph`（class 来自 label），
+  整页因此可翻译，`scanned document` 警告不再触发；
+- 合成的行按普通 reflow 排版（`line_anchored=false`）。
+
+转换器会把检测框里的 `text`（单行，整框）或 `lines: [{bbox,text}]` 一并带入。
+
 ## 标签映射（`torcular_docmodel::analysis::class_for_label`）
 
 覆盖 PP-Structure、PubLayNet、DocLayNet、MinerU 常见拼写：
