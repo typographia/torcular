@@ -50,7 +50,9 @@ SLANet、人工标注）都可以把结果写成一个小而中性的 JSON，交
 1. **分类覆盖**：段落中心落在区域框内（或覆盖率最高）时，`label` 经映射覆盖
    段落 class；`TableCell` 不被覆盖，`table` 标签不映射（表格由 cell 分割处理）。
 2. **阅读顺序**：页内有任意区域带 `order` 时，按覆盖率 >0.5 的最小 order 稳定
-   排序段落（行随段落移动）。启发式结果给出 `order = 段落序号`（幂等）。
+   排序段落（行随段落移动）。若分析只覆盖部分段落（存在段落匹配不到带 order 的
+   区域），则整页保持构建器顺序，避免把未覆盖段落挤到页尾；分类仍会应用。
+   启发式结果给出 `order = 段落序号`（幂等，覆盖全部段落）。
 3. **表格优先级**：显式 `--cell-grid`（SLANet）> 外部分析 tables > 启发式规则表格。
    分析出的表格转成 `TableGrid` 后走同一条 cell 分割路径，每个 cell 变一个 Trans
    单元。
@@ -130,6 +132,9 @@ torcular translate-dual in.pdf out.pdf --font F.ttf --analysis layout.json
   保持不变。
 - CLI：`torcular translate-dual in.pdf out.pdf --font F.ttf --analysis layout.json`；
   可与 `--cell-grid` 同时使用（显式网格优先）。
+- 分阶段：`translate-dual ... --stage pages|pairs --analysis layout.json` 会让
+  pages/pairs 阶段导出的 unit 清单带上分析标签、顺序与表格单元（库入口
+  `translate_dual_staged_with_analysis`）。
 
 ## 未来的扩展点
 
