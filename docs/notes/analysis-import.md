@@ -55,7 +55,8 @@ SLANet、人工标注）都可以把结果写成一个小而中性的 JSON，交
    分析出的表格转成 `TableGrid` 后走同一条 cell 分割路径，每个 cell 变一个 Trans
    单元。
 4. `producer` 只是来源标记（`ppocr` / `slanet` / `torcular-heuristic`），
-   `confidence` 可选保留，不参与排序。
+   `confidence` 可选保留，不参与排序。QA 报告里的 `auto_grids` 记录由分析
+   seam（启发式或外部）推导出的表格数量，便于确认规则表格是否被识别。
 
 
 ## 启发式分析（同一接口）
