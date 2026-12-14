@@ -1,0 +1,308 @@
+# Reader work: TODO / ARCH-TODO with dependency-ordered construction
+
+Companion to `reader-surface-vs-references.md` (what is missing) and
+`reader-gap-plan.md` (what is already accepted/done).  This note splits the
+work into **ARCH-TODO** (architecture items that remove a root cause and
+unblock several features) and **TODO** (feature items that may only start once
+their architecture prerequisite landed), and fixes the construction order so a
+feature is never built on a temporary, per-call-site mechanism.
+
+Status: proposed 2026-12-14.  Nothing here is committed work until it has an
+acceptance entry and a gate command.
+
+## 0. Admission rules (derived from the five constraints)
+
+**R1 — behaviour is frozen while structure changes.**  Structural work must
+keep the recorded gates and byte-identical output for every mode it touches:
+
+```sh
+tools/golden-corpus.py        # raster: 829 checked / 808 pass / 20 golden-only / 1 known / 0 fail
+tools/xfa-gate.sh             # XFA: strict 13 pages exit 0
+tools/text-corpus.py          # T2: 836 checked / 460 pass / 0 fail / 376 skip
+torcular manifest <f>         # byte identity, per page content hash
+```
+
+A perf change additionally ships the same manifest hashes (no output drift)
+plus a before/after wall-clock and RSS number on the fixed pair
+`2202.05262.pdf` (text/search) and `9_shapes.pdf` (render).  `perf-lint.toml`
+stays ratcheted at the current baseline; new findings fail the gate.
+
+**R2 — one implementation per capability, per layer.**  A capability has
+exactly one public entry point in the layer that owns it.  The change that
+introduces a second implementation must delete the first in the same commit.
+The duplications this rule currently outlaws are listed in §1.
+
+**R3 — fix at the owning layer.**  Every defect names the invariant that was
+violated and adds the regression test **at that layer**, not at the call site
+that exposed it.  A call-site special case is rejected in review, even when it
+turns a gate green.
+
+**R4 — escalate when the fix shape repeats.**  Three call sites with the same
+shape mean the abstraction is missing: hoist it first, then re-apply.  Known
+cases: text matching policy (CLI + wasm), "open → mutate → save" (9 entry
+points), "layout text into an appearance stream" (5 generators).
+
+**R5 — acceptance precedes implementation.**  A task may not start without:
+oracle (reference/tool/fixture), metric, threshold, and the exact gate command
+that will be run.  `TBD` as a threshold means the task is not ready.
+
+## 1. Structural facts this plan is built on (evidence)
+
+| observation | evidence |
+| --- | --- |
+| Two host front-ends re-wire the same 8 crates, with no engine facade | `crates/torcular-cli/src/main.rs` (9100 lines, 45 command arms), `crates/torcular-web/src/lib.rs` (172 KB, 33 SDK methods), both `Cargo.toml` depend on syntax/content/layout/render/write/js/xfa directly |
+| Nine separate "open → mutate → save" entry points | `write_with_edit`, `write_with_annotations`, `write_with_widget_values`, `write_with_filled_form`, `write_with_dataset_edits`, `write_xfa_pages`, `write_xfa_pages_with_provider` (`torcular-write/src/{annotation,formfill,xfa_datasets,xfa_pages}.rs`) |
+| Three parallel annotation representations | read: `Annotation`/`LinkInfo`/`WidgetInfo` (wasm `sdk/torcular.d.ts`); write: `FreeTextAnnotation`, `InkAnnotation`, … (`annotation.rs`); content: `PageWidget`, `FormField` (`forms.rs`) |
+| Five independent appearance generators | `interp.rs:11600 generate_text_field_appearance`, `interp.rs:11768 emit_widget_text`, `annotation.rs:172/316 generate_free_text_appearance*`, `formfill.rs:1486 generate_widget_appearance`, `formfill.rs:1790 widget_appearance_stream` |
+| Search has two implementations | wasm `lib.rs:1692 search` → `search_hits_impl` (lowercases whole lines); CLI has its own matcher |
+| Two document loaders | native `LazyDocument` (`torcular-syntax/src/lazy.rs`) and wasm `PdfLoader` (`append`/`append_at`/`missing_ranges`) |
+| Page tree is read-only | `torcular-content/src/page.rs:52 document_info` + `PageTreeError`; no mutation API anywhere |
+| Errors leak as strings at model boundaries | `WriteError` + `PageTreeError` + 10 barcode `*Error` enums + `Result<_, String>` in `translate.rs` |
+| Render has band scheduling but no job/callback seam | PERF-1 bands live inside the render call (`reader-gap-plan.md`); no deadline/cancel/progress type |
+
+## 2. ARCH-TODO
+
+Each item states the root cause, the target shape, what it deletes, and its
+regression proof.  **No feature work starts in an item's area before it lands.**
+
+### A1 — Error and diagnostic taxonomy *(no dependencies)*
+
+- **Root cause.**  Model errors are `String` values or a dozen ad-hoc enums, so
+  every higher layer re-parses text to decide anything and the wasm adapter
+  stringifies again.  This is why typed failures cannot cross the facade.
+- **Target.**  One `EngineError { kind: ErrorKind, context: Option<&'static str>, source: Option<Box<dyn Error>> }`
+  with `ErrorKind` (Parse, Encryption, Unsupported, InvalidInput, Io,
+  Render, Edit, Limit).  Barcode/codec enums collapse into `InvalidInput`
+  payloads.  No `Result<_, String>` at a crate boundary.
+- **Deletes.**  the 10 `*Error` enums' public surface; `map_err(|e| e.to_string())` chains.
+- **Acceptance.**  `cargo test --workspace --release` green; gate scripts
+  byte-identical; a new `errors.rs` unit test that every public entry point
+  returns `EngineError` (compile-time, via a trait-bound test).
+
+### A2 — Engine facade (`torcular-engine`) *(needs A1)*
+
+- **Root cause.**  CLI and wasm each assemble the same pipeline; a feature
+  added to one is missing in the other, and fixes get patched twice (R2/R4).
+- **Target.**  A library crate with `Document`, `Page`, `Query`, `Edit`,
+  `Save` and `Viewer` types; CLI arms and wasm methods become ≤10-line
+  adapters.  No engine logic in the hosts.
+- **Deletes.**  duplicated open/render/extract wiring in `main.rs` and
+  `torcular-web/src/lib.rs`; the SDK keeps only marshalling.
+- **Acceptance.**  CLI output byte-identical for every command on the fixture
+  corpus (manifest + `text --json`/`--map`/`--chunks` diff); wasm `sdk`
+  methods keep their names and payload shapes (`torcular.d.ts` unchanged);
+  `main.rs` under 2000 lines, no `torcular_*::` calls outside the adapter.
+
+### A3 — Edit transaction and a single save pipeline *(needs A1)*
+
+- **Root cause.**  Each writer re-implements load → mutate → serialize and its
+  own cache invalidation; incremental vs full save is decided per feature.
+  This is the reason a page-tree edit has nowhere to live.
+- **Target.**  `DocumentEdit` (ordered mutations: content append/splice,
+  object set/remove, page dict change, annotation change, metadata change)
+  executed by one `apply(&mut Document, Edit)`, then one `save(SaveMode::{Full,
+  Incremental})`.  Mutations own their cache/data-availability invalidation.
+- **Deletes.**  the seven `write_with_*` + two `write_xfa_pages*` entry points
+  become thin wrappers over the transaction, then are removed.
+- **Acceptance.**  For every existing write path: output byte-identical
+  (`torcular manifest`) to today's writer on the write fixtures; incremental
+  mode still keeps the original prefix byte-for-byte; `cargo test --release`.
+
+### A4 — Page tree model and writer *(needs A3)*
+
+- **Root cause.**  There is no page-tree owner, so pages can only be appended
+  to; page identity, inherited attributes, `/Parent` links, `/Annots` and
+  destinations are handled ad hoc wherever they are needed.
+- **Target.**  `PageTree` over the object graph: `import_pages`,
+  `insert_page`, `remove_page`, `move_pages`, `rotate_page`, `extract_pages`,
+  `merge`.  It owns `/Pages` reconstruction, inherited
+  `/Resources,/MediaBox,/CropBox,/Rotate`, resource normalisation, annotation
+  and link retargeting, named-destination and `/PageLabels` fix-up, and
+  outline destination remapping.
+- **Acceptance (this is the acceptance for T1 as well).**  On a 3-document
+  fixture set: every untouched page keeps its `torcular manifest` hash;
+  imported pages render at 72 dpi within the existing page tolerance of the
+  source page (use `tools/pixel-diff.py`, threshold from the raster gate);
+  every link/outline destination resolves to the same *content* after a
+  reorder; T2 and the raster gate unchanged on unmodified documents.
+
+### A5 — Single annotation model *(needs A3; AP work from A6)*
+
+- **Root cause.**  Three representations and per-subtype constructors mean
+  editing an existing annotation has no code path at all, and every new
+  subtype costs four edits.
+- **Target.**  One `Annotation { subtype, rect, quad_points, flags, colour,
+  opacity, border, contents, author, uri, ap: Option<AppearanceSpec> }` with a
+  subtype registry: parse from dict → edit → serialise → regenerate AP.  Reads
+  (`Annotation`/`WidgetInfo`) and writes become views of the same model.
+- **Deletes.**  per-subtype authoring structs; the read-side walkers.
+- **Acceptance.**  Round-trip: parse → serialise an untouched annotation is
+  byte-identical; every supported subtype's regenerated AP renders with
+  `tools/raster-live-diff.py` MAE ≤ 0.001 against pdfium; editing `/C`, `/CA`,
+  `/BS`, `/F`, `/Contents` on an existing annotation changes only those keys.
+
+### A6 — Appearance emitter *(needs A3)*
+
+- **Root cause.**  Five generators each lay out text, pick a face, compute
+  metrics and emit a content stream.  Fixing a metric or a wrap rule in one
+  leaves the other four wrong (R4).
+- **Target.**  One `AppearanceBuilder`: text runs → wrapped lines → content
+  stream (with `/Resources` dedup via the existing `ResourceCache`), plus the
+  widget chrome (border, bevel, comb cells) as primitives.  FreeText, rich
+  text, text widget, stamp and XFA widget appearances call it; XFA keeps its
+  own layout but not its own emitter.
+- **Deletes.**  `generate_free_text_appearance*`, `generate_widget_appearance`,
+  `widget_appearance_stream`, `emit_widget_text` bodies.
+- **Acceptance.**  Current AP fixtures render identically (manifest hash of the
+  appearance stream, not just pixels); the `/RV` rich-text fixture and the
+  CJK widget fixture keep their goldens.
+
+### A7 — Content mutation kernel *(needs A3)*
+
+- **Root cause.**  Content-stream surgery exists only inside translation
+  (`strip_text_spans_in_place`, `append_content_stream`), so redaction,
+  text edit and AP splicing cannot reuse it and would grow their own copies.
+- **Target.**  `ContentEdit` primitives over an operation list: delete
+  operations by predicate, insert at a page-space point, wrap/unwrap marked
+  content, dedupe resources, renumber MCIDs.
+- **Acceptance.**  Translation output byte-identical after the kernel absorbs
+  `strip_*`; a synthetic redaction test shows the removed span is absent from
+  both the stream and the text layer.
+
+### A8 — Query layer *(needs A1; independent of A3)*
+
+- **Root cause.**  Text/line/region extraction exists per caller and search
+  policy is duplicated (CLI vs wasm) with two different matching rules; a
+  change to matching cannot be made once.
+- **Target.**  `PageQuery`: chars (unicode, box, origin, font), runs, lines,
+  regions, `search(policy)` with `{match_case, whole_word, regex, diacritics,
+  page_range}`, bounded text, plus a resource/image inventory.  CLI, wasm,
+  GUI and `translate` consume it.
+- **Deletes.**  `search_hits_impl`, CLI matcher, ad-hoc image walkers.
+- **Acceptance.**  `search` output on 20 fixtures matches pdfium's
+  `FPDFText_FindStart` hit sets (case-sensitive, whole-word, and plain); text
+  JSON modes stay byte-identical; wall clock on `2202.05262.pdf` ≤ 1.05× today.
+
+### A9 — Render job protocol *(no dependencies)*
+
+- **Root cause.**  Band scheduling exists but is internal to one call, so a
+  host cannot cancel, poll, or receive partial results; progressive rendering
+  and viewer responsiveness therefore cannot be added without a second
+  scheduler.
+- **Target.**  `RenderJob { spawn, poll, cancel, deadline, bands() }` with a
+  tile protocol shared by native CPU, GPU and wasm; the existing PERF-1
+  scheduler becomes its implementation.
+- **Acceptance.**  Final bitmap byte-identical to the synchronous render for
+  every gate page; a cancelled job returns within one band; `9_shapes` and the
+  829-page gate keep their timings.
+
+### A10 — Loader, byte ranges and linearisation *(needs A1)*
+
+- **Root cause.**  Two loaders with different capabilities; nothing reads
+  `/Linearized`, so a browser host cannot ask "which bytes first".
+- **Target.**  One `Source` trait (complete, range, streaming) with
+  `needed_ranges()`; `LazyDocument` and the wasm `PdfLoader` become its
+  adapters; a `/Linearized` hint reader feeds `needed_ranges()`; a
+  `RecoveryPolicy { Strict, Scan }` flag keeps today's spec-strict default.
+- **Acceptance.**  Linearised fixture loads with ≤ 2 range requests in the
+  hint order; non-linearised files behave exactly as today (manifest
+  identical); `RecoveryPolicy::Strict` keeps rejecting PARSE-1 fixtures.
+
+### A11 — Metadata and XMP model *(needs A3)*
+
+- **Root cause.**  Metadata is read-only and split between `/Info` and XMP
+  readers; writing it would create a second reader.
+- **Target.**  one `Metadata` model (both sources, precedence recorded),
+  `read()`, `write(Edit)`.
+- **Acceptance.**  Round-trip leaves untouched keys byte-identical; a written
+  XMP packet validates with veraPDF (`refs.lock` `verify/veraPDF-*`); pdfium
+  reads back the same values.
+
+### A12 — Signature creation seam *(needs A3)*
+
+- **Root cause.**  Verification is deep but signing has no home; adding it per
+  host would duplicate ByteRange/IncrementalSave logic.
+- **Target.**  `sign(document, provider, options)` building `/ByteRange`,
+  the CMS blob, and an incremental save through A3.
+- **Acceptance.**  torcular's own verifier accepts the output; pdfium and
+  `openssl smime -verify` also accept; the signed file's preceding bytes are
+  unchanged (incremental property).
+
+## 3. TODO (feature items)
+
+| id | feature | needs | acceptance (oracle / metric / threshold) |
+| --- | --- | --- | --- |
+| T1 | page operations: import, merge, split, extract, delete, rotate, reorder | A4 | see A4; plus `torcular pages` CLI round-trip on 3 docs |
+| T2 | annotation subtypes: Note, Underline, StrikeOut, Squiggly, Square, Circle, Line, Polygon, PolyLine | A5, A6 | each subtype: pdfium `tools/raster-live-diff.py` MAE ≤ 0.001; reopen shows the subtype and `/AP` |
+| T3 | edit existing annotations (`/C`, `/CA`, `/BS`, `/F`, `/Contents`, rect) | A5 | only the edited keys change (object diff); regenerated AP renders ≤ 0.001 |
+| T4 | search policies: match-case, whole-word, range, bounded text, char hit | A8 | hit sets equal pdfium on 20 fixtures; ≤ 1.05× time on `2202.05262` |
+| T5 | `/Info` + XMP write | A11, A3 | veraPDF pass on 5 fixtures; pdfium reads back equal values |
+| T6 | attachment add/remove/extract | A3 | name-tree correctness; reopen lists the same names; extracted bytes hash-equal |
+| T7 | image extraction (all XObjects incl. masks/smask, indexed, ICC) | A8 | extracted PNG vs pdfium `FPDFImageObj_GetRenderedBitmap` MAE ≤ 1/255 |
+| T8 | progressive render callback | A9 | final bitmap identical; first band within deadline; cancel ≤ 1 band |
+| T9 | linearised loading / needed-ranges | A10 | ≤ 2 requests on a linearised fixture; identical result otherwise |
+| T10 | signature creation (PAdES basic) | A12 | self-verified + pdfium + openssl; incremental prefix unchanged |
+| T11 | redaction apply (content + annotations removal) | A7, A5 | no text hit remains under any quad; pixels are paper-white; manifest of removed objects |
+| T12 | CLI/web parity sweep | A2 | every command has an SDK method (or a documented reason); no engine code in hosts |
+
+## 4. Construction order
+
+```
+A1 errors ─┬─> A2 facade ──────────────────────────────> T12
+           ├─> A3 edit/save ─┬─> A4 page tree ──────────> T1
+           │                 ├─> A6 AP emitter ─> A5 ───> T2, T3, T11(A7)
+           │                 ├─> A7 content kernel ──────> T11
+           │                 ├─> A11 metadata ───────────> T5, T6
+           │                 └─> A12 signatures ─────────> T10
+           ├─> A8 query ────────────────────────────────> T4, T7
+           └─> A10 loader ──────────────────────────────> T9
+A9 render job (no deps) ────────────────────────────────> T8
+```
+
+Phases, each ending in a green gate run:
+
+- **P0 — A1.**  One commit family, no behaviour change.  Gate: full tests +
+  the four gate scripts.
+- **P1 — A3** (critical path) **∥ A8, A9, A10** (independent lanes).  A3 must
+  land before any page/annotation/redaction work starts; until then those
+  features wait rather than grow a fourth save path.
+- **P2 — A2.**  Mechanical move of the hosts onto the facade, after the
+  facade has real `Edit`/`Save`/`Query` to expose.  Rule: from here on a new
+  CLI command without an engine method is rejected.
+- **P3 — feature lanes.**  A4→T1, A6→A5→(T2, T3), A8→(T4, T7),
+  A9→T8, A10→T9.  These may run in parallel; they touch disjoint crates.
+- **P4 — write-side extensions.**  A11→(T5, T6), A7→T11, A12→T10.
+
+Do **not** start T2/T3/T11 before A5/A6, do not start T1 before A4, and do not
+add a second writer for any of them "temporarily".
+
+## 5. Where the performance work lives (constraint 1)
+
+Perf is not a separate backlog; it is the acceptance of the structural item
+that creates the single code path:
+
+| perf item | owned by | measure | guard |
+| --- | --- | --- | --- |
+| one-pass page query (no second extraction per caller) | A8 | wall clock + RSS on `2202.05262.pdf` text/search | manifest/JSON byte identity |
+| band job reuse for viewport/tiles, no re-decode | A9 | `9_shapes` 1.30→0.72s baseline preserved; tile path ≤ sync path | final bitmap identical |
+| save only what changed; incremental by default where legal | A3 | write time and output size on translate/annotate fixtures | prefix bytes unchanged in incremental mode |
+| one AP emitter, no per-call font metrics | A6 | form-heavy fixture render time | AP stream byte identity |
+| storage/interning (extend `ResourceCache`) | A5 | RSS on the 1000-widget fixture | same rendered output |
+
+Each perf claim is recorded with the two numbers and the gate command in the
+same note that records the merge (`docs/02-acceptance.md` style).
+
+## 6. Out of scope (unchanged from `reader-gap-plan.md`)
+
+3D/PRC, rich media, measure/compare, OCR, dynamic XFA/FormCalc, redaction
+*editing UI*, a dedicated print pipeline, encryption on write, annotation
+editor UI.  The four accepted reference differences stay accepted.
+
+## 7. Open decisions that block scheduling
+
+1. **Facade crate name and semver policy** (`torcular-engine` vs `torcular-api`)
+   — decides A2's packaging, not its design.
+2. **`RecoveryPolicy::Scan`** — accepting damaged files is a product decision
+   that changes gate counts; A10 only provides the flag, not the default.
+3. **Signature profile** — PAdES-B is the smallest useful target; C/LT need
+   timestamps and OCSP responses written into the DSS (A12 scope question).
