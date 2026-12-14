@@ -7,8 +7,20 @@ unblock several features) and **TODO** (feature items that may only start once
 their architecture prerequisite landed), and fixes the construction order so a
 feature is never built on a temporary, per-call-site mechanism.
 
-Status: proposed 2026-12-14.  Nothing here is committed work until it has an
+Status: in progress 2026-12-14.  Nothing here is committed work until it has an
 acceptance entry and a gate command.
+
+Landed so far (branch `main`, umbrella commits in brackets):
+
+| item | where | note |
+| --- | --- | --- |
+| T1 page ops | `torcular-write/src/pages.rs` | library; CLI `pages` + wasm methods from a parallel line |
+| T2/T3 annotations | `torcular-write/src/annot_model.rs`, `appearance.rs` | model + new subtypes; AP regeneration on edit still open |
+| T4 search policy | `torcular-layout/src/search.rs` | match-case / whole-word / char hits, CLI + wasm on one engine |
+| T5 metadata | `content/metadata.rs`, `write/metadata.rs` | /Info + XMP read, write, sync; CLI `metadata` |
+| T8 render job | `torcular-render/src/job.rs` | cancellable bands, final bitmap byte-identical |
+| T9 linearization | `torcular-syntax/src/linearization.rs` | Annex F hints + `needed_ranges`, `RecoveryPolicy` |
+| A1..A3, A7, T6, T7, T10, T11, T12 | — | still open |
 
 ## 0. Admission rules (derived from the five constraints)
 
