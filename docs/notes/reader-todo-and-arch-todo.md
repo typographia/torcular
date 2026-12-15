@@ -107,15 +107,12 @@ six test modules; the 74 methods of the interpreter are split by concern and
 `torcular-xfa/src/layout.rs` (8,924 lines) is now `src/layout/` with the Builder
 split into `flow`, `repeat`, `table`, `leaf`, `field`, plus `xml`, `widgets`
 and `tests`; 140 xfa tests pass.
-
-Still over the line, to split the same way when touched:
-
-| File | Lines | Natural seams |
-|---|---:|---|
-| crates/torcular-write/src/translate.rs | 8,264 | reflow, placement, provider glue |
-| crates/torcular-content/src/font.rs | 6,775 | encoding, cmap, embedding |
-| crates/torcular-display/src/cmyk.rs | 6,658 | LUT tables vs transform |
-| crates/torcular-web/src/lib.rs | 5,680 | wasm bindings by API group |
+`write/src/translate.rs` (8,264), `content/src/font.rs` (6,775),
+`display/src/cmyk.rs` (6,658) and `web/src/lib.rs` (5,680) are split the same
+way (translate/ by stage, font/ by method family, cmyk/ by lookup plane,
+web/ by wasm call path).  No source file is over 4,300 logical lines now;
+the largest remain interp/appearance.rs (5,632) and two test files, which
+are cohesive by nature.
 
 main.rs line counts are a smell to remove on admission: new capability goes
 into the narrowest module that owns it, not back into a growing file.
