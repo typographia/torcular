@@ -6996,14 +6996,21 @@ dependencies = [
 name = "torcular-write"
 version = "0.1.0"
 dependencies = [
+ "cms",
+ "const-oid",
+ "der",
  "flate2",
  "jpeg-decoder",
+ "p256",
+ "p384",
  "png 0.18.1",
  "quick-xml 0.42.0",
  "reqwest",
+ "rsa",
  "rustybuzz 0.20.1",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "skrifa 0.45.1",
  "subsetter",
  "torcular-content",
@@ -7015,6 +7022,7 @@ dependencies = [
  "torcular-xfa",
  "unicode-normalization",
  "ureq",
+ "x509-cert",
 ]
 
 [[package]]
