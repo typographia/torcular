@@ -31,7 +31,7 @@ Landed so far (branch `main`, umbrella commits in brackets):
 | A2 (started) | `crates/torcular-engine` | facade with `Document::{open,page_count,metadata,save,page ops,set_metadata,redact,merge}` on `EngineError`; CLI/wasm still call the lower crates for most paths |
 | T12 (partial) | `torcular-web` | wasm gained page ops, XFDF, annotations (highlight/ink/free-text/`add_markup`), metadata write and redaction |
 | A7 (closed) | `torcular-write/src/content_edit.rs`, `select.rs` | the kernel is already single: `append_content_stream` is shared and redaction calls translate's span kernel instead of copying it; marked-content wrap and resource dedup are new primitives, not dedup work |
-| A2 remaining | `crates/torcular-engine` | facade exists; `metadata`, `redact` and `pages` (merge/extract/remove/rotate/move, with `--incremental` and `--password`) already run through it; what is left is the read paths (render/text/layout) and the form/annotation/image writers, which the facade does not expose yet |
+| A2 remaining | `crates/torcular-engine` | facade exists; `metadata`, `redact`, `pages` (merge/extract/remove/rotate/move with `--incremental`/`--password`), `images`, `manifest` and `a11y` run through it.  The rest of `main.rs` still names the lower crates directly (426 references, ~10k lines): the read/render paths, forms, `annotate` (needs a batch API for its legacy creators), `translate` and the signature CLI.  Each is a bounded migration once the facade grows the matching method |
 | T12 remaining | `torcular-web` | `xfa` needs the `torcular-xfa` crate in wasm (deliberately not added: new dependency); everything else has a binding |
 
 Reader now also has: properties dialog (`set_metadata`), redaction tool
