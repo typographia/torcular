@@ -104,6 +104,62 @@ impl Document {
         self.save_graph(parsed, None)
     }
 
+    /// The outline (bookmarks) tree.
+    pub fn outline(&self) -> Result<Vec<torcular_content::outline::OutlineItem>, EngineError> {
+        let parsed = self.parsed()?;
+        torcular_content::document_outlines(&parsed)
+            .map_err(|error| EngineError::new(ErrorKind::Parse).with_context("outline").with_detail(error.to_string()))
+    }
+
+    /// Link annotations across the document.
+    pub fn links(&self) -> Result<Vec<torcular_content::Link>, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(torcular_content::document_links(&parsed))
+    }
+
+    /// `/PageLabels` entries.
+    pub fn page_labels(&self) -> Result<Vec<torcular_content::PageLabel>, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(torcular_content::document_page_labels(&parsed))
+    }
+
+    /// Embedded files (metadata only; the payload is not loaded).
+    pub fn attachments(&self) -> Result<Vec<torcular_content::Attachment>, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(torcular_content::document_attachments(&parsed))
+    }
+
+    /// The tagged-PDF structure tree, or `None` when untagged.
+    pub fn structure(
+        &self,
+    ) -> Result<Option<torcular_content::structure::StructureTree>, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(torcular_content::structure::document_structure(&parsed))
+    }
+
+    /// AcroForm fields (values, flags and widget geometry).
+    pub fn form_fields(&self) -> Result<Vec<torcular_content::FormField>, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(torcular_content::document_form_fields(&parsed))
+    }
+    /// The decoded payload of an embedded file, or `None` when it has no stream
+    /// or the stream cannot be decoded.
+    pub fn attachment_payload(
+        &self,
+        attachment: &torcular_content::Attachment,
+    ) -> Result<Option<Vec<u8>>, EngineError> {
+        let Some(stream_id) = attachment.stream else {
+            return Ok(None);
+        };
+        let parsed = self.parsed()?;
+        let Ok(stream) = parsed
+            .get_object(stream_id)
+            .and_then(torcular_syntax::lopdf::Object::as_stream)
+        else {
+            return Ok(None);
+        };
+        Ok(stream.get_plain_content().ok())
+    }
     /// The canonical content manifest (file hash, per-page hashes, root).
     pub fn manifest(&self) -> Result<torcular_content::manifest::Manifest, EngineError> {
         let parsed = self.parsed()?;
