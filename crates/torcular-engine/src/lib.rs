@@ -179,6 +179,17 @@ impl Document {
         self.save_graph(parsed, Some(base))
     }
 
+    /// Image XObjects on a page, decoded through the caller's rasteriser (the
+    /// same `ImageRasterizer` the renderer implements), so the engine does not
+    /// depend on `torcular-render`.
+    pub fn page_images(
+        &self,
+        page: u32,
+        rasterizer: &dyn torcular_display::ImageRasterizer,
+    ) -> Result<Vec<torcular_content::images::ExtractedImage>, EngineError> {
+        let parsed = self.parsed()?;
+        torcular_content::images::page_images(&parsed, page, rasterizer).map_err(EngineError::from)
+    }
     /// Apply redaction; the report says what was removed.
     pub fn redact(
         &self,

@@ -13,6 +13,7 @@ rust-version = "1.88"
 # redirects those revisions to these paths.
 torcular-syntax = { path = "../torcular-syntax" }
 torcular-content = { path = "../torcular-content" }
+torcular-display = { path = "../torcular-display" }
 torcular-write = { path = "../torcular-write" }
 
 [lints.rust]

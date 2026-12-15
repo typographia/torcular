@@ -6887,6 +6887,7 @@ name = "torcular-engine"
 version = "0.1.0"
 dependencies = [
  "torcular-content",
+ "torcular-display",
  "torcular-syntax",
  "torcular-write",
 ]
