@@ -109,7 +109,6 @@ Still over the line, to split the same way when touched:
 
 | File | Lines | Natural seams |
 |---|---:|---|
-| crates/torcular-xfa/src/layout.rs | 8,924 | layout passes by construct |
 | crates/torcular-write/src/translate.rs | 8,264 | reflow, placement, provider glue |
 | crates/torcular-content/src/font.rs | 6,775 | encoding, cmap, embedding |
 | crates/torcular-display/src/cmyk.rs | 6,658 | LUT tables vs transform |
