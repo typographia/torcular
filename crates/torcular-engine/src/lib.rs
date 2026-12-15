@@ -20,6 +20,13 @@ pub use torcular_write::edit::SaveMode;
 pub use torcular_write::metadata::InfoEdits;
 pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport};
 
+/// How to open a document.
+#[derive(Clone, Debug, Default)]
+pub struct OpenOptions {
+    /// User password for an encrypted document.
+    pub password: Option<String>,
+}
+
 /// One metadata write: `/Info` keys, an optional replacement XMP packet, and
 /// whether the packet is regenerated from `/Info` afterwards.
 pub struct MetadataEdit<'a> {
@@ -38,9 +45,14 @@ impl Document {
     /// Open from bytes.  The page tree is resolved once here, so every later
     /// query is O(pages) without re-parsing.
     pub fn open(bytes: Vec<u8>) -> Result<Self, EngineError> {
+        Self::open_with(bytes, &OpenOptions::default())
+    }
+
+    /// Open with options (a user password for encrypted documents).
+    pub fn open_with(bytes: Vec<u8>, options: &OpenOptions) -> Result<Self, EngineError> {
         let file = PdfFile::from_bytes(bytes);
         let parsed = file
-            .document()
+            .document_with_password(options.password.as_deref())
             .map_err(|error| EngineError::new(ErrorKind::Parse).with_context("open").with_detail(error.to_string()))?;
         let info = document_info(&parsed).map_err(EngineError::from)?;
         Ok(Self {
@@ -54,6 +66,15 @@ impl Document {
     pub fn open_path(path: impl AsRef<Path>) -> Result<Self, EngineError> {
         let bytes = std::fs::read(path).map_err(EngineError::from)?;
         Self::open(bytes)
+    }
+
+    /// Open a file from disk with options.
+    pub fn open_path_with(
+        path: impl AsRef<Path>,
+        options: &OpenOptions,
+    ) -> Result<Self, EngineError> {
+        let bytes = std::fs::read(path).map_err(EngineError::from)?;
+        Self::open_with(bytes, options)
     }
 
     /// The raw bytes as opened.
@@ -86,24 +107,34 @@ impl Document {
     // ------------------------------------------------------------- page ops
 
     /// Remove 1-based pages.
-    pub fn remove_pages(&self, pages: &[u32]) -> Result<Vec<u8>, EngineError> {
+    pub fn remove_pages(&self, pages: &[u32], mode: SaveMode) -> Result<Vec<u8>, EngineError> {
         let mut parsed = self.parsed()?;
+        let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
         torcular_write::pages::remove_pages(&mut parsed, pages)?;
-        self.save_graph(parsed, None)
+        self.save_graph(parsed, base)
     }
 
-    /// Move a page to a 1-based destination index.
-    pub fn move_page(&self, from: u32, to: u32) -> Result<Vec<u8>, EngineError> {
+    /// Move pages (1-based list) to a 1-based destination index.
+    pub fn move_pages(&self, from: &[u32], to: u32, mode: SaveMode) -> Result<Vec<u8>, EngineError> {
         let mut parsed = self.parsed()?;
-        torcular_write::pages::move_pages(&mut parsed, PageSelection::Indices(vec![from]), to)?;
-        self.save_graph(parsed, None)
+        let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
+        torcular_write::pages::move_pages(&mut parsed, PageSelection::Indices(from.to_vec()), to)?;
+        self.save_graph(parsed, base)
     }
 
-    /// Rotate a page by `rotation` degrees (accumulates onto `/Rotate`).
-    pub fn rotate_page(&self, page: u32, rotation: i32) -> Result<Vec<u8>, EngineError> {
+    /// Rotate pages by `rotation` degrees (accumulates onto `/Rotate`).
+    pub fn rotate_pages(
+        &self,
+        pages: &[u32],
+        rotation: i32,
+        mode: SaveMode,
+    ) -> Result<Vec<u8>, EngineError> {
         let mut parsed = self.parsed()?;
-        torcular_write::pages::rotate_page(&mut parsed, page, rotation)?;
-        self.save_graph(parsed, None)
+        let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
+        for page in pages {
+            torcular_write::pages::rotate_page(&mut parsed, *page, rotation)?;
+        }
+        self.save_graph(parsed, base)
     }
 
     /// Extract 1-based pages into a new document.
@@ -231,7 +262,7 @@ mod tests {
     #[test]
     fn page_ops_and_metadata_round_trip() {
         let document = Document::open(two_page_pdf()).expect("opens");
-        let removed = document.remove_pages(&[2]).expect("removes");
+        let removed = document.remove_pages(&[2], SaveMode::Full).expect("removes");
         assert_eq!(Document::open(removed).unwrap().page_count(), 1);
 
         let edits = InfoEdits {
