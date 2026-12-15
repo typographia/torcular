@@ -109,7 +109,6 @@ Still over the line, to split the same way when touched:
 
 | File | Lines | Natural seams |
 |---|---:|---|
-| crates/torcular-content/src/interp.rs | 28,857 | impl Interpreter is one 3,300-line block; split by operator family (text, path, colour, image, shading, marked content) |
 | crates/torcular-xfa/src/layout.rs | 8,924 | layout passes by construct |
 | crates/torcular-write/src/translate.rs | 8,264 | reflow, placement, provider glue |
 | crates/torcular-content/src/font.rs | 6,775 | encoding, cmap, embedding |
