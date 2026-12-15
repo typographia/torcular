@@ -100,6 +100,10 @@ src/commands/{support,render,inspect,text,edit,translate}.rs.
 pi.rs, draw.rs, image.rs, geometry.rs and per-area test files.
 Both were mechanical moves (visibility widened, test asset paths fixed);
 behaviour and test counts are unchanged.
+`torcular-content/src/interp.rs` (28,857 lines) is now `src/interp/` with
+`api`, `run`, `ops`, `text`, `resources`, `appearance`, `color`, `util` and
+six test modules; the 74 methods of the interpreter are split by concern and
+242 interpreter tests pass.
 
 Still over the line, to split the same way when touched:
 
