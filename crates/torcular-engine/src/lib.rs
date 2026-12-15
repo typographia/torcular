@@ -160,6 +160,51 @@ impl Document {
         };
         Ok(stream.get_plain_content().ok())
     }
+    /// Signature fields in document order, with their verification state.
+    pub fn signatures(
+        &self,
+    ) -> Result<Vec<torcular_content::SignatureField>, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(torcular_content::document_signatures(&parsed))
+    }
+
+    /// The form field values as an XFDF document.
+    pub fn export_xfdf(&self) -> Result<String, EngineError> {
+        Ok(torcular_write::xfdf::export(&self.form_fields()?))
+    }
+
+    /// Fill form fields from an XFDF document; returns the saved bytes and the
+    /// number of values applied.
+    pub fn import_xfdf(
+        &self,
+        xml: &str,
+        flatten: bool,
+        incremental: bool,
+    ) -> Result<(Vec<u8>, usize), EngineError> {
+        let values = torcular_write::xfdf::parse(xml)
+            .map_err(|error| EngineError::new(ErrorKind::Edit).with_context("xfdf").with_detail(error))?;
+        let bytes = self.fill_forms(&values, flatten, incremental)?;
+        Ok((bytes, values.len()))
+    }
+
+    /// Fill form fields and return the saved bytes.
+    pub fn fill_forms(
+        &self,
+        values: &[torcular_write::formfill::FieldValue],
+        flatten: bool,
+        incremental: bool,
+    ) -> Result<Vec<u8>, EngineError> {
+        torcular_write::formfill::write_with_filled_form(&self.file, values, flatten, incremental)
+            .map_err(|error| EngineError::new(ErrorKind::Edit).with_context("fill_forms").with_detail(error.to_string()))
+    }
+
+    /// Regenerate rich-text widget appearances and return the saved bytes.
+    pub fn refresh_form_appearances(&self, incremental: bool) -> Result<Vec<u8>, EngineError> {
+        torcular_write::annotation::write_with_edit(&self.file, incremental, |document| {
+            torcular_write::annotation::refresh_rich_text_appearances(document).map(|_| ())
+        })
+        .map_err(|error| EngineError::new(ErrorKind::Edit).with_context("refresh_appearances").with_detail(error.to_string()))
+    }
     /// The canonical content manifest (file hash, per-page hashes, root).
     pub fn manifest(&self) -> Result<torcular_content::manifest::Manifest, EngineError> {
         let parsed = self.parsed()?;
