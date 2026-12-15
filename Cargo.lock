@@ -6882,6 +6882,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "torcular-engine"
+version = "0.1.0"
+dependencies = [
+ "torcular-content",
+ "torcular-syntax",
+ "torcular-write",
+]
+
+[[package]]
 name = "torcular-freetype"
 version = "0.1.0"
 dependencies = [
