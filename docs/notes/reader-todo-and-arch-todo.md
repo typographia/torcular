@@ -19,8 +19,18 @@ Landed so far (branch `main`, umbrella commits in brackets):
 | T4 search policy | `torcular-layout/src/search.rs` | match-case / whole-word / char hits, CLI + wasm on one engine |
 | T5 metadata | `content/metadata.rs`, `write/metadata.rs` | /Info + XMP read, write, sync; CLI `metadata` |
 | T8 render job | `torcular-render/src/job.rs` | cancellable bands, final bitmap byte-identical |
-| T9 linearization | `torcular-syntax/src/linearization.rs` | Annex F hints + `needed_ranges`, `RecoveryPolicy` |
-| A1..A3, A7, T6, T7, T10, T11, T12 | — | still open |
+| T9 linearization | `torcular-syntax/src/linearization.rs` | Annex F hints + `needed_ranges`, `RecoveryPolicy`; wasm `priority_ranges` |
+| T6 attachments | `torcular-write/src/attachments.rs` | add/remove, sorted name tree with `/Kids` split, UTF-16 `/UF` |
+| T7 image extraction | `torcular-content/src/images.rs`, CLI `images` | one decoder via `display::ImageRasterizer` (content does not depend on render) |
+| T10 signatures create | `torcular-write/src/sign.rs` | PAdES-Basic detached CMS over `/ByteRange`, incremental save |
+| T11 redaction apply | `torcular-write/src/redact.rs`, CLI `redact` | text ops, annotations, paint, image prune, object sweep |
+| A3 scaffold | `torcular-write/src/edit.rs` | `EditTransaction`/`SaveMode`; metadata, attachments, annotations migrated byte-identically |
+| XFDF | `torcular-write/src/xfdf.rs`, `torcular-web` | export/import through the wasm SDK; reader UI |
+| A1, A2, A3 remainder (6 writers), A7, T12 | — | still open |
+
+Reader product: `typographia/torcular-reader` (separate repo) — WebGPU→WebGL2
+tiles, text layer, find, outline, thumbnails, links, annotations list,
+signature panel, AcroForm fill/save and XFDF, all verified headlessly.
 
 ## 0. Admission rules (derived from the five constraints)
 
