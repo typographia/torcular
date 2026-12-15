@@ -1,0 +1,22 @@
+[package]
+name = "torcular-engine"
+description = "One host-facing API over the torcular crates: open, query, edit, save."
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/typographia/torcular-engine"
+rust-version = "1.88"
+
+[dependencies]
+# Path dependencies inside the workspace.  A published release swaps these for
+# the git revisions the other crates pin; the umbrella [patch] section already
+# redirects those revisions to these paths.
+torcular-syntax = { path = "../torcular-syntax" }
+torcular-content = { path = "../torcular-content" }
+torcular-write = { path = "../torcular-write" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

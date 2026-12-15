@@ -1,0 +1,234 @@
+//! One host-facing API over the torcular crates (ARCH-TODO A2).
+//!
+//! A host used to wire `torcular-syntax`, `-content`, `-layout`, `-render` and
+//! `-write` itself, so every capability had to be added twice (CLI and wasm)
+//! and fixed twice.  [`Document`] is the single seam: it opens a file, answers
+//! queries, applies the edits the writer supports, and saves through the one
+//! transaction, with [`torcular_syntax::EngineError`] as the only error type.
+//!
+//! This is a foundation, not the finished facade: the CLI's read paths
+//! (render, text, layout) still call the lower crates directly and move onto
+//! [`Document`] as they are touched.
+
+use std::path::Path;
+
+use torcular_content::{document_info, document_metadata, DocumentMetadata, PageInfo};
+use torcular_syntax::lopdf::Document as LopdfDocument;
+use torcular_syntax::{EngineError, ErrorKind, PdfFile};
+
+pub use torcular_write::edit::SaveMode;
+pub use torcular_write::metadata::InfoEdits;
+pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport};
+
+/// An opened document.  Cheap to construct from bytes the host already holds.
+pub struct Document {
+    file: PdfFile,
+    version: String,
+    pages: Vec<PageInfo>,
+}
+
+impl Document {
+    /// Open from bytes.  The page tree is resolved once here, so every later
+    /// query is O(pages) without re-parsing.
+    pub fn open(bytes: Vec<u8>) -> Result<Self, EngineError> {
+        let file = PdfFile::from_bytes(bytes);
+        let parsed = file
+            .document()
+            .map_err(|error| EngineError::new(ErrorKind::Parse).with_context("open").with_detail(error.to_string()))?;
+        let info = document_info(&parsed).map_err(EngineError::from)?;
+        Ok(Self {
+            file,
+            version: info.version,
+            pages: info.pages,
+        })
+    }
+
+    /// Open a file from disk.
+    pub fn open_path(path: impl AsRef<Path>) -> Result<Self, EngineError> {
+        let bytes = std::fs::read(path).map_err(EngineError::from)?;
+        Self::open(bytes)
+    }
+
+    /// The raw bytes as opened.
+    pub fn bytes(&self) -> &[u8] {
+        &self.file.bytes
+    }
+
+    /// The header version string, e.g. `"1.7"`.
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// Number of pages in the resolved tree.
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// `/Info` merged with the XMP packet (per-key precedence: `/Info` wins).
+    pub fn metadata(&self) -> Result<DocumentMetadata, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(document_metadata(&parsed))
+    }
+
+    /// Serialise the document as opened (no edits).
+    pub fn save(&self) -> Result<Vec<u8>, EngineError> {
+        let parsed = self.parsed()?;
+        self.save_graph(parsed, None)
+    }
+
+    // ------------------------------------------------------------- page ops
+
+    /// Remove 1-based pages.
+    pub fn remove_pages(&self, pages: &[u32]) -> Result<Vec<u8>, EngineError> {
+        let mut parsed = self.parsed()?;
+        torcular_write::pages::remove_pages(&mut parsed, pages)?;
+        self.save_graph(parsed, None)
+    }
+
+    /// Move a page to a 1-based destination index.
+    pub fn move_page(&self, from: u32, to: u32) -> Result<Vec<u8>, EngineError> {
+        let mut parsed = self.parsed()?;
+        torcular_write::pages::move_pages(&mut parsed, PageSelection::Indices(vec![from]), to)?;
+        self.save_graph(parsed, None)
+    }
+
+    /// Rotate a page by `rotation` degrees (accumulates onto `/Rotate`).
+    pub fn rotate_page(&self, page: u32, rotation: i32) -> Result<Vec<u8>, EngineError> {
+        let mut parsed = self.parsed()?;
+        torcular_write::pages::rotate_page(&mut parsed, page, rotation)?;
+        self.save_graph(parsed, None)
+    }
+
+    /// Extract 1-based pages into a new document.
+    pub fn extract_pages(&self, pages: &[u32]) -> Result<Vec<u8>, EngineError> {
+        let parsed = self.parsed()?;
+        torcular_write::pages::extract_pages(&parsed, pages).map_err(EngineError::from)
+    }
+
+    /// Concatenate documents in order.
+    pub fn merge(documents: &[Document]) -> Result<Vec<u8>, EngineError> {
+        let mut parsed = Vec::with_capacity(documents.len());
+        for document in documents {
+            parsed.push(document.parsed()?);
+        }
+        torcular_write::pages::merge(&parsed).map_err(EngineError::from)
+    }
+
+    // ---------------------------------------------------------------- edits
+
+    /// Update `/Info` and keep the XMP packet in sync.
+    pub fn set_metadata(&self, edits: &InfoEdits) -> Result<Vec<u8>, EngineError> {
+        let mut parsed = self.parsed()?;
+        // Snapshot before the mutation: the incremental revision is the diff
+        // between this base and the edited graph.
+        let base = parsed.clone();
+        torcular_write::metadata::set_document_info(&mut parsed, edits)?;
+        torcular_write::metadata::sync_xmp_from_info(&mut parsed)?;
+        self.save_graph(parsed, Some(base))
+    }
+
+    /// Apply redaction; the report says what was removed.
+    pub fn redact(
+        &self,
+        plan: &RedactionPlan,
+    ) -> Result<(Vec<u8>, RedactionReport), EngineError> {
+        torcular_write::redact::apply_redactions(&self.file.bytes, plan).map_err(EngineError::from)
+    }
+
+    // -------------------------------------------------------------- private
+
+    fn parsed(&self) -> Result<LopdfDocument, EngineError> {
+        self.file
+            .document()
+            .map_err(|error| EngineError::new(ErrorKind::Parse).with_context("parse").with_detail(error.to_string()))
+    }
+
+    /// The one save path: the writer's transaction owns the mode decision.
+    ///
+    /// `base` is the graph as it was *before* the mutation; `None` means a full
+    /// rewrite.  Passing a base cloned after the mutation would append an empty
+    /// revision, which is why every caller snapshots first.
+    fn save_graph(
+        &self,
+        parsed: LopdfDocument,
+        base: Option<LopdfDocument>,
+    ) -> Result<Vec<u8>, EngineError> {
+        torcular_write::edit::EditTransaction::save_document(parsed, &self.file, base)
+            .map_err(EngineError::from)
+    }
+}
+
+use torcular_write::pages::PageSelection;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use torcular_syntax::lopdf::{dictionary, Object, Stream};
+
+    fn two_page_pdf() -> Vec<u8> {
+        let mut document = LopdfDocument::new();
+        let pages_id = document.new_object_id();
+        let mut kids = Vec::new();
+        for _ in 0..2 {
+            let content = document.add_object(Stream::new(dictionary! {}, b"".to_vec()));
+            let page = document.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+                "Contents" => content,
+            });
+            kids.push(Object::Reference(page));
+        }
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => kids,
+                "Count" => 2,
+            }),
+        );
+        let catalog = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        document.trailer.set("Root", catalog);
+        let info = document.add_object(dictionary! { "Title" => Object::string_literal("Original") });
+        document.trailer.set("Info", info);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("writes");
+        bytes
+    }
+
+    #[test]
+    fn opens_and_reports_pages_and_metadata() {
+        let document = Document::open(two_page_pdf()).expect("opens");
+        assert_eq!(document.page_count(), 2);
+        assert_eq!(document.metadata().unwrap().title.as_deref(), Some("Original"));
+        assert!(document.save().unwrap().starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn page_ops_and_metadata_round_trip() {
+        let document = Document::open(two_page_pdf()).expect("opens");
+        let removed = document.remove_pages(&[2]).expect("removes");
+        assert_eq!(Document::open(removed).unwrap().page_count(), 1);
+
+        let edits = InfoEdits {
+            title: Some("Renamed".to_string()),
+            ..InfoEdits::default()
+        };
+        let renamed = document.set_metadata(&edits).expect("metadata");
+        assert_eq!(
+            Document::open(renamed).unwrap().metadata().unwrap().title.as_deref(),
+            Some("Renamed")
+        );
+    }
+
+    #[test]
+    fn merge_concatenates_page_counts() {
+        let a = Document::open(two_page_pdf()).unwrap();
+        let b = Document::open(two_page_pdf()).unwrap();
+        let merged = Document::merge(&[a, b]).expect("merges");
+        assert_eq!(Document::open(merged).unwrap().page_count(), 4);
+    }
+}

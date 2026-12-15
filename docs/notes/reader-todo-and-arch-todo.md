@@ -26,7 +26,14 @@ Landed so far (branch `main`, umbrella commits in brackets):
 | T11 redaction apply | `torcular-write/src/redact.rs`, CLI `redact` | text ops, annotations, paint, image prune, object sweep |
 | A3 scaffold | `torcular-write/src/edit.rs` | `EditTransaction`/`SaveMode`; metadata, attachments, annotations migrated byte-identically |
 | XFDF | `torcular-write/src/xfdf.rs`, `torcular-web` | export/import through the wasm SDK; reader UI |
-| A1, A2, A3 remainder (6 writers), A7, T12 | — | still open |
+| A3 complete | `torcular-write/src/edit.rs` | `save_edited` deleted; all 11 writers end in `EditTransaction::save_document`; the six `TODO(A3)` markers are gone |
+| A1 | `torcular-syntax/src/error.rs` | `EngineError{kind,context,detail,source}` + `ErrorKind`; write and content errors convert with `From` |
+| A2 (started) | `crates/torcular-engine` | facade with `Document::{open,page_count,metadata,save,page ops,set_metadata,redact,merge}` on `EngineError`; CLI/wasm still call the lower crates for most paths |
+| T12 (partial) | `torcular-web` | wasm gained page ops, XFDF, annotations (highlight/ink/free-text/`add_markup`), metadata write and redaction |
+| A7, full CLI migration to the facade | — | still open |
+
+Reader now also has: properties dialog (`set_metadata`), redaction tool
+(region draw + report), underline/strike-out via `add_markup`, print.
 
 Reader product: `typographia/torcular-reader` (separate repo) — WebGPU→WebGL2
 tiles, text layer, find, outline, thumbnails, links, annotations list,
