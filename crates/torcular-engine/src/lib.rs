@@ -104,6 +104,20 @@ impl Document {
         self.save_graph(parsed, None)
     }
 
+    /// The canonical content manifest (file hash, per-page hashes, root).
+    pub fn manifest(&self) -> Result<torcular_content::manifest::Manifest, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(torcular_content::manifest::document_manifest(
+            &parsed,
+            &self.file.bytes,
+        ))
+    }
+
+    /// The accessibility report, or `None` when the document is not tagged.
+    pub fn a11y(&self) -> Result<Option<torcular_content::a11y::A11yReport>, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(torcular_content::a11y::accessibility_report(&parsed))
+    }
     // ------------------------------------------------------------- page ops
 
     /// Remove 1-based pages.
