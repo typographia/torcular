@@ -104,6 +104,9 @@ behaviour and test counts are unchanged.
 `api`, `run`, `ops`, `text`, `resources`, `appearance`, `color`, `util` and
 six test modules; the 74 methods of the interpreter are split by concern and
 242 interpreter tests pass.
+`torcular-xfa/src/layout.rs` (8,924 lines) is now `src/layout/` with the Builder
+split into `flow`, `repeat`, `table`, `leaf`, `field`, plus `xml`, `widgets`
+and `tests`; 140 xfa tests pass.
 
 Still over the line, to split the same way when touched:
 
