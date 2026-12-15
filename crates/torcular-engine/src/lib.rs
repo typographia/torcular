@@ -20,6 +20,13 @@ pub use torcular_write::edit::SaveMode;
 pub use torcular_write::metadata::InfoEdits;
 pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport};
 
+/// One metadata write: `/Info` keys, an optional replacement XMP packet, and
+/// whether the packet is regenerated from `/Info` afterwards.
+pub struct MetadataEdit<'a> {
+    pub info: &'a InfoEdits,
+    pub xmp: Option<&'a str>,
+    pub sync_xmp: bool,
+}
 /// An opened document.  Cheap to construct from bytes the host already holds.
 pub struct Document {
     file: PdfFile,
@@ -115,6 +122,20 @@ impl Document {
     }
 
     // ---------------------------------------------------------------- edits
+    /// Update `/Info`, optionally replace the XMP packet, optionally resync it.
+    pub fn apply_metadata(&self, edit: &MetadataEdit<'_>) -> Result<Vec<u8>, EngineError> {
+        let mut parsed = self.parsed()?;
+        let base = parsed.clone();
+        torcular_write::metadata::set_document_info(&mut parsed, edit.info)?;
+        if let Some(packet) = edit.xmp {
+            torcular_write::metadata::set_xmp_packet(&mut parsed, packet)?;
+        }
+        if edit.sync_xmp {
+            torcular_write::metadata::sync_xmp_from_info(&mut parsed)?;
+        }
+        self.save_graph(parsed, Some(base))
+    }
+
 
     /// Update `/Info` and keep the XMP packet in sync.
     pub fn set_metadata(&self, edits: &InfoEdits) -> Result<Vec<u8>, EngineError> {
