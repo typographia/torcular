@@ -91,6 +91,29 @@ that will be run.  `TBD` as a threshold means the task is not ready.
 | Errors leak as strings at model boundaries | `WriteError` + `PageTreeError` + 10 barcode `*Error` enums + `Result<_, String>` in `translate.rs` |
 | Render has band scheduling but no job/callback seam | PERF-1 bands live inside the render call (`reader-gap-plan.md`); no deadline/cancel/progress type |
 
+## 1b. Oversized-unit refactors (in progress)
+
+	orcular-cli/src/main.rs (10,176 lines) now holds only USAGE, the dispatch
+and module wiring (422 lines); command bodies and their tests live in
+src/commands/{support,render,inspect,text,edit,translate}.rs.
+	orcular-render/src/cpu.rs (10,127 lines) is now src/cpu/ with
+pi.rs, draw.rs, image.rs, geometry.rs and per-area test files.
+Both were mechanical moves (visibility widened, test asset paths fixed);
+behaviour and test counts are unchanged.
+
+Still over the line, to split the same way when touched:
+
+| File | Lines | Natural seams |
+|---|---:|---|
+| crates/torcular-content/src/interp.rs | 28,857 | impl Interpreter is one 3,300-line block; split by operator family (text, path, colour, image, shading, marked content) |
+| crates/torcular-xfa/src/layout.rs | 8,924 | layout passes by construct |
+| crates/torcular-write/src/translate.rs | 8,264 | reflow, placement, provider glue |
+| crates/torcular-content/src/font.rs | 6,775 | encoding, cmap, embedding |
+| crates/torcular-display/src/cmyk.rs | 6,658 | LUT tables vs transform |
+| crates/torcular-web/src/lib.rs | 5,680 | wasm bindings by API group |
+
+main.rs line counts are a smell to remove on admission: new capability goes
+into the narrowest module that owns it, not back into a growing file.
 ## 2. ARCH-TODO
 
 Each item states the root cause, the target shape, what it deletes, and its
