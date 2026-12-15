@@ -6888,6 +6888,8 @@ version = "0.1.0"
 dependencies = [
  "torcular-content",
  "torcular-display",
+ "torcular-layout",
+ "torcular-render",
  "torcular-syntax",
  "torcular-write",
 ]
