@@ -538,6 +538,51 @@ impl Document {
 use torcular_write::pages::PageSelection;
 
 #[test]
+fn annotate_spec_creates_edits_and_deletes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../torcular-content/tests/fixtures/a11y_160f.pdf");
+    let document = Document::open_path(root).expect("open fixture");
+    let create = serde_json::json!({
+        "annotations": [{
+            "type": "text",
+            "page": 1,
+            "rect": [40.0, 40.0, 90.0, 70.0],
+            "contents": "first note"
+        }]
+    });
+    let bytes = document.annotate_spec(&create, false).expect("create");
+    let created = Document::open(bytes).expect("reopen created");
+    let annotations = torcular_content::document_annotations(&created.graph().expect("graph"));
+    let note = annotations
+        .iter()
+        .find(|annotation| annotation.contents.as_deref() == Some("first note"))
+        .expect("created note");
+    let id = note.id.expect("object id");
+
+    let edit = serde_json::json!({
+        "edits": [{
+            "id": [id.0, id.1],
+            "contents": "edited note",
+            "color": [1.0, 0.0, 0.0],
+            "opacity": 0.5,
+            "width": 2.0
+        }]
+    });
+    let bytes = created.annotate_spec(&edit, false).expect("edit");
+    let edited = Document::open(bytes).expect("reopen edited");
+    let annotations = torcular_content::document_annotations(&edited.graph().expect("graph"));
+    assert!(annotations
+        .iter()
+        .any(|annotation| annotation.contents.as_deref() == Some("edited note")));
+
+    let delete = serde_json::json!({ "deletes": [[id.0, id.1]] });
+    let bytes = edited.annotate_spec(&delete, false).expect("delete");
+    let deleted = Document::open(bytes).expect("reopen deleted");
+    let annotations = torcular_content::document_annotations(&deleted.graph().expect("graph"));
+    assert!(!annotations.iter().any(|annotation| annotation.id == Some(id)));
+}
+
+#[test]
 fn open_with_pubsec_key_keeps_the_decrypted_graph() {
     // The credentialed parse must survive: re-parsing the raw bytes without
     // the key would hand the readers an empty/undecryptable graph.

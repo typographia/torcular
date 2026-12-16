@@ -6997,6 +6997,7 @@ name = "torcular-web"
 version = "0.1.0"
 dependencies = [
  "js-sys",
+ "serde_json",
  "torcular-content",
  "torcular-js",
  "torcular-layout",
