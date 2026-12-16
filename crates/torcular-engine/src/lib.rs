@@ -20,6 +20,7 @@ pub use torcular_write::edit::SaveMode;
 pub use torcular_write::metadata::InfoEdits;
 pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport};
 
+mod annotate;
 mod render;
 mod text;
 
