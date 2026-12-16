@@ -1,5 +1,7 @@
 # PDF 翻译分支开发计划（M4 操作化）
 
+> 行号引用锚定拆分前的工作树；`interp.rs` 现为 `crates/torcular-content/src/interp/`，单页渲染在 `crates/torcular-render/src/cpu/`，CLI 命令在 `crates/torcular-cli/src/commands/`。
+
 > 目标：**1 vs 1 版面对齐的翻译页面**——原页所有非文本内容逐像素保留，原文按段落区域替换为译文。
 > 本计划把 roadmap M4「Translation write-back」（docs/04-roadmap.md:225-242）操作化为可执行的切片序列。
 > 依据：[[cross-translate-reader-requirements]]（缺口 P0-P3）、[[cross-layout-head-sota]]（PP-DocLayoutV3）、retain-pdf 方法论（cross-pdf-translate-toolchain.md）。

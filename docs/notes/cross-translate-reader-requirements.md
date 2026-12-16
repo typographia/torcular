@@ -1,5 +1,7 @@
 # 翻译软件对 PDF reader / torcular 的需求分析
 
+> 行号引用锚定拆分前的工作树；内容解释器现为 `crates/torcular-content/src/interp/`，web 适配器为 `crates/torcular-web/src/` 下的模块，CLI 为 `crates/torcular-cli/src/commands/`。
+
 > 目标：**1 vs 1 版面完全对齐的翻译页面** —— 输出页与原页同尺寸、同坐标系，所有 PDF 绘制的插图（路径、图像、 shading、pattern、透明白组、剪裁）逐像素保真，原文按段落区域被替换为译文。
 >
 > 本地参考：`refs/translate/BabelDOC`（v0.6.4，翻译引擎）与 `refs/translate/PDFMathTranslate-next`（v2.9.0，pdf2zh_next 壳）。工具链整体目录见 [[cross-pdf-translate-toolchain]]（retain-pdf / harumi / pdfcraft 等）。

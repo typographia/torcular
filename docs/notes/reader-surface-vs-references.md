@@ -129,7 +129,7 @@ everything a reader does **to** a document:
 Everything a "reader + light editor" product needs — extract pages, build a
 combined packet, rotate a scan, drop a blank page — requires a page-tree
 writer.  torcular has `clone_page_without_text`
-(`crates/torcular-write/src/translate.rs:98`) and an append-only overlay path,
+(`crates/torcular-write/src/translate/clone.rs`, `clone_page_without_text`) and an append-only overlay path,
 but no public page operations.  The pieces exist (the writer already rewrites
 page dicts, resources and xref); what is missing is an API and the
 `/Pages` rebuild, inherited-attribute resolution and annotation/link retarget.

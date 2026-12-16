@@ -1,5 +1,7 @@
 # 翻译版面保持提交审计：规则计算 vs 数值耦合
 
+> 行号引用锚定拆分前的提交 `eb52cff`；模块拆分后的对应位置见 `crates/torcular-write/src/translate/`（clone/typeset/heuristics/anchor/report/dual/verify）与 `crates/torcular-cli/src/commands/`。
+
 范围：`translate-m4` 上本阶段的 9 个提交（`2562c2f`..`95cfd0b`，
 词槽镜像/每词样式、TJ 顺序、代码清单、跨行 URL、旋转锚定、文本状态拟合、
 字体 companion、区间并集、探针基线化）。

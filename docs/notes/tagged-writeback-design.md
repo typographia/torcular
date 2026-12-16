@@ -7,21 +7,21 @@ cross-crate project for a separate branch.
 
 ## Current state
 
-- `clone_page_without_text` (translate.rs:96-132) copies only a page attribute
+- `clone_page_without_text` (translate/clone.rs) copies only a page attribute
   whitelist and deliberately drops `/Annots` and `/StructParents`.  Dual pages
-  therefore have no tags; `convert_dual_to_mono` (translate.rs:5837-5912)
+  therefore have no tags; `convert_dual_to_mono` (translate/verify.rs)
   deletes source pages but leaves catalog `/StructTreeRoot`, producing dangling
   `/Pg` references.
-- `strip_text_in_place` (translate.rs:277-354) keeps the page object,
-  `/StructParents` and `/Annots`, and its `spliced_contents` (translate.rs:142-262)
+- `strip_text_in_place` (translate/clone.rs) keeps the page object,
+  `/StructParents` and `/Annots`, and its `spliced_contents` (translate/clone.rs)
   removes only show operators (`Tj/TJ/'/"`).  BDC/EMC markers survive but their
   marked content is emptied; translated overlay text is appended unmarked, so
   `text --order structure` cannot see it.
 - Read side is complete: `torcular-content/src/structure.rs` parses
   `/StructTreeRoot`, `/RoleMap`, `/ParentTree`, `/StructElem`, `/MCID`;
   `structure_text_page` (textpage.rs) extracts in structure order;
-  `LayoutPage.mcids` (layout.rs:801) and `Line.mcid_start/mcid_len`
-  (layout.rs:760-777) carry MCIDs.  Write side has no structure-tree writer.
+  `LayoutPage.mcids` and `Line.mcid_start/mcid_len`
+  carry MCIDs.  Write side has no structure-tree writer.
 - Rules: ISO 32000-1 §9.6/§14.8; pdfium `cpdf_structtree.cpp:58-114` maps
   page `/StructParents` to a ParentTree array whose index is the MCID;
   pdf.js `struct_tree.js:267-303` requires `Nums`/`StructParents` to update

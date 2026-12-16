@@ -15,7 +15,7 @@ Landed so far (branch `main`, umbrella commits in brackets):
 | item | where | note |
 | --- | --- | --- |
 | T1 page ops | `torcular-write/src/pages.rs` | library; CLI `pages` + wasm methods from a parallel line |
-| T2/T3 annotations | `torcular-write/src/annot_model.rs`, `appearance.rs` | model + new subtypes; AP regeneration on edit still open |
+| T2/T3 annotations | `torcular-write/src/annot_model.rs`, `appearance.rs` | the model plus all nine subtypes; `AnnotEdit { regenerate_appearance }` rebuilds the appearance when an annotation is edited |
 | T4 search policy | `torcular-layout/src/search.rs` | match-case / whole-word / char hits, CLI + wasm on one engine |
 | T5 metadata | `content/metadata.rs`, `write/metadata.rs` | /Info + XMP read, write, sync; CLI `metadata` |
 | T8 render job | `torcular-render/src/job.rs` | cancellable bands, final bitmap byte-identical |
@@ -93,41 +93,40 @@ that will be run.  `TBD` as a threshold means the task is not ready.
 
 | observation | evidence |
 | --- | --- |
-| Two host front-ends re-wire the same 8 crates, with no engine facade | `crates/torcular-cli/src/main.rs` (9100 lines, 45 command arms), `crates/torcular-web/src/lib.rs` (172 KB, 33 SDK methods), both `Cargo.toml` depend on syntax/content/layout/render/write/js/xfa directly |
-| Nine separate "open → mutate → save" entry points | `write_with_edit`, `write_with_annotations`, `write_with_widget_values`, `write_with_filled_form`, `write_with_dataset_edits`, `write_xfa_pages`, `write_xfa_pages_with_provider` (`torcular-write/src/{annotation,formfill,xfa_datasets,xfa_pages}.rs`) |
+| Two host front-ends, both on the engine facade | `crates/torcular-cli/src/main.rs` is 422 lines plus `src/commands/{support,render,inspect,text,edit,translate}.rs`; `crates/torcular-web/src/lib.rs` is 133 lines plus per-call-path modules; neither host opens or saves a PDF outside `torcular-engine` (A2) |
+| One open-mutate-save pipeline | every writer ends in `EditTransaction::save_document` (`write/src/edit.rs`); the engine exposes them as typed requests (A3) |
 | Three parallel annotation representations | read: `Annotation`/`LinkInfo`/`WidgetInfo` (wasm `sdk/torcular.d.ts`); write: `FreeTextAnnotation`, `InkAnnotation`, … (`annotation.rs`); content: `PageWidget`, `FormField` (`forms.rs`) |
-| Five independent appearance generators | `interp.rs:11600 generate_text_field_appearance`, `interp.rs:11768 emit_widget_text`, `annotation.rs:172/316 generate_free_text_appearance*`, `formfill.rs:1486 generate_widget_appearance`, `formfill.rs:1790 widget_appearance_stream` |
-| Search has two implementations | wasm `lib.rs:1692 search` → `search_hits_impl` (lowercases whole lines); CLI has its own matcher |
+| Appearance generation, now with an edit-time regeneration hook | `content/src/interp/appearance.rs` (`generate_text_field_appearance` and the widget text emitter); `write/src/annotation.rs` (`generate_free_text_appearance*`); `write/src/formfill.rs` (`generate_widget_appearance`, `widget_appearance_stream`); `annot_model::AnnotEdit { regenerate_appearance }` rebuilds the AP on edit |
+| One search engine | `torcular-layout/src/search.rs` (`search_page`/`search_text_page` with `SearchPolicy`); the CLI `search` command and the wasm `search_hits_impl` both call it |
 | Two document loaders | native `LazyDocument` (`torcular-syntax/src/lazy.rs`) and wasm `PdfLoader` (`append`/`append_at`/`missing_ranges`) |
-| Page tree is read-only | `torcular-content/src/page.rs:52 document_info` + `PageTreeError`; no mutation API anywhere |
-| Errors leak as strings at model boundaries | `WriteError` + `PageTreeError` + 10 barcode `*Error` enums + `Result<_, String>` in `translate.rs` |
-| Render has band scheduling but no job/callback seam | PERF-1 bands live inside the render call (`reader-gap-plan.md`); no deadline/cancel/progress type |
+| Page tree has one writer | `torcular-write/src/pages.rs` plus `Document::{extract,merge,remove,rotate,move}_pages` on the facade (A4/T1); reads still come from `document_info` |
+| Errors are typed at the boundary | `torcular_syntax::EngineError { kind, context, detail, source }` (A1); the layer error enums remain implementation details behind `From` |
+| Render has a cancellable job seam | `torcular-render/src/job.rs`: `RenderJob` with `JobState`, `cancel`, progress and band scheduling (T8) |
 
-## 1b. Oversized-unit refactors (in progress)
+## 1b. Oversized-unit refactors (complete)
 
-	orcular-cli/src/main.rs (10,176 lines) now holds only USAGE, the dispatch
+`torcular-cli/src/main.rs` (10,176 lines) now holds only `USAGE`, the dispatch
 and module wiring (422 lines); command bodies and their tests live in
-src/commands/{support,render,inspect,text,edit,translate}.rs.
-	orcular-render/src/cpu.rs (10,127 lines) is now src/cpu/ with
-pi.rs, draw.rs, image.rs, geometry.rs and per-area test files.
-Both were mechanical moves (visibility widened, test asset paths fixed);
-behaviour and test counts are unchanged.
+`src/commands/{support,render,inspect,text,edit,translate}.rs`.
+`torcular-render/src/cpu.rs` (10,127 lines) is now `src/cpu/` with `api.rs`,
+`draw.rs`, `image.rs`, `geometry.rs` and per-area test files.
 `torcular-content/src/interp.rs` (28,857 lines) is now `src/interp/` with
-`api`, `run`, `ops`, `text`, `resources`, `appearance`, `color`, `util` and
-six test modules; the 74 methods of the interpreter are split by concern and
-242 interpreter tests pass.
-`torcular-xfa/src/layout.rs` (8,924 lines) is now `src/layout/` with the Builder
-split into `flow`, `repeat`, `table`, `leaf`, `field`, plus `xml`, `widgets`
-and `tests`; 140 xfa tests pass.
+`api`, `run`, `ops`, `text`, `resources`, `appearance`, `color`, `util` and six
+test modules.
+`torcular-xfa/src/layout.rs` (8,924 lines) is now `src/layout/` with the
+Builder split into `flow`, `repeat`, `table`, `leaf`, `field`, plus `xml`,
+`widgets` and `tests`.
 `write/src/translate.rs` (8,264), `content/src/font.rs` (6,775),
 `display/src/cmyk.rs` (6,658) and `web/src/lib.rs` (5,680) are split the same
 way (translate/ by stage, font/ by method family, cmyk/ by lookup plane,
-web/ by wasm call path).  No source file is over 4,300 logical lines now;
-the largest remain interp/appearance.rs (5,632) and two test files, which
-are cohesive by nature.
+web/ by wasm call path).
 
-main.rs line counts are a smell to remove on admission: new capability goes
-into the narrowest module that owns it, not back into a growing file.
+All moves are mechanical (visibility widened, asset paths fixed) and keep the
+behaviour and test counts.  The largest module is now `interp/appearance.rs`
+(5,632 lines of cohesive generated-appearance emitters); the largest files are
+test modules (`interp/tests.rs`, `cpu/tests.rs`), cohesive by nature.  New
+capability goes into the narrowest module that owns it, never back into a
+growing file.
 ## 2. ARCH-TODO
 
 Each item states the root cause, the target shape, what it deletes, and its
