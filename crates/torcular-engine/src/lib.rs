@@ -21,11 +21,13 @@ pub use torcular_write::metadata::InfoEdits;
 pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport};
 
 mod annotate;
+mod edit;
 mod render;
 mod sign;
 mod text;
 
 pub use render::{DisplayOptions, DisplayReport, RenderOptions, RenderReport};
+pub use edit::{OverlayRequest, WriteReport, WriteRequest};
 pub use sign::SignRequest;
 pub use text::{structure_text_page_for, text_page_layout_for, text_page_layout_with_diagnostics};
 
