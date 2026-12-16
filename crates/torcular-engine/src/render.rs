@@ -96,7 +96,7 @@ impl Document {
         page: u32,
         options: &DisplayOptions<'_>,
     ) -> Result<DisplayReport, EngineError> {
-        let info = self.resolve_page(page)?;
+        let info = self.page_info(page)?;
         let parsed = self.page_scope(&info)?;
         let mut interpreter = Interpreter::for_page_with_search(
             &parsed,
@@ -151,7 +151,7 @@ impl Document {
         render: &RenderOptions,
     ) -> Result<RenderReport, EngineError> {
         let report = self.page_display_list(page, &DisplayOptions { fonts, ..DisplayOptions { fonts, ..clone_display(display) } })?;
-        let info = self.resolve_page(page)?;
+        let info = self.page_info(page)?;
         let viewport = Viewport::from_page_box(&info.page_box, render.dpi);
         let parallel = render.parallel.unwrap_or_else(|| {
             let pixels = u64::from(viewport.pixel_width()) * u64::from(viewport.pixel_height());
@@ -211,7 +211,7 @@ fn clone_display<'a>(display: &DisplayOptions<'a>) -> DisplayOptions<'a> {
 impl Document {
     /// The page's box; dynamic XFA logical pages N>1 resolve to the single
     /// placeholder page with the requested index.
-    fn resolve_page(&self, page: u32) -> Result<torcular_content::PageInfo, EngineError> {
+    pub fn page_info(&self, page: u32) -> Result<torcular_content::PageInfo, EngineError> {
         if let Some(info) = self.pages.iter().find(|candidate| candidate.index == page) {
             return Ok(info.clone());
         }

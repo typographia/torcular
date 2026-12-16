@@ -18,6 +18,20 @@ pub fn text_page_layout_for(
     fonts: &FontSearch,
     cache: &mut FontCache,
 ) -> Result<LayoutPage, EngineError> {
+    text_page_layout_with_diagnostics(info, document, blocks, bind_datasets, wrap_fixed, fonts, cache)
+        .map(|(layout, _diagnostics)| layout)
+}
+
+/// The text pass plus the interpreter diagnostics it collected.
+pub fn text_page_layout_with_diagnostics(
+    info: &torcular_content::PageInfo,
+    document: &torcular_syntax::lopdf::Document,
+    blocks: bool,
+    bind_datasets: bool,
+    wrap_fixed: bool,
+    fonts: &FontSearch,
+    cache: &mut FontCache,
+) -> Result<(LayoutPage, Vec<String>), EngineError> {
     let layout = LayoutPage::new(info.index, info.page_box.clone());
     let mut interpreter = Interpreter::for_text_with_search_and_fonts_on_page(
         document,
@@ -30,6 +44,7 @@ pub fn text_page_layout_for(
     interpreter.set_line_text(false);
     interpreter.set_paint_glyphs(false);
     run_page_or_xfa(interpreter_ref(&mut interpreter), document, info, fonts, bind_datasets, wrap_fixed)?;
+    let diagnostics: Vec<String> = interpreter.diagnostics().to_vec();
     let finished = if interpreter.glyph_count() == 0 && page_is_xfa_fallback(document, info.object_id)
     {
         drop(interpreter);
@@ -51,7 +66,7 @@ pub fn text_page_layout_for(
     } else {
         finish_layout(interpreter, blocks)
     };
-    Ok(finished)
+    Ok((finished, diagnostics))
 }
 
 /// The structure-ordered text page for a layout built from a scoped document.
@@ -80,6 +95,29 @@ impl Document {
         let info = self.text_page_info(page)?;
         let document = self.page_scope(&info)?;
         text_page_layout_for(&info, &document, blocks, bind_datasets, wrap_fixed, fonts, cache)
+    }
+
+    /// The text pass for one page with the interpreter diagnostics.
+    pub fn text_page_layout_with_diagnostics(
+        &self,
+        page: u32,
+        blocks: bool,
+        bind_datasets: bool,
+        wrap_fixed: bool,
+        fonts: &FontSearch,
+        cache: &mut FontCache,
+    ) -> Result<(LayoutPage, Vec<String>), EngineError> {
+        let info = self.text_page_info(page)?;
+        let document = self.page_scope(&info)?;
+        text_page_layout_with_diagnostics(
+            &info,
+            &document,
+            blocks,
+            bind_datasets,
+            wrap_fixed,
+            fonts,
+            cache,
+        )
     }
 
     /// The structure-ordered text page for a layout built from this document.
