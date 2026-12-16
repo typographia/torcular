@@ -34,6 +34,8 @@ pub use text::{structure_text_page_for, text_page_layout_for, text_page_layout_w
 pub struct OpenOptions {
     /// User password for an encrypted document.
     pub password: Option<String>,
+    /// PEM private key that unwraps a pubsec-encrypted document.
+    pub pubsec_pem: Option<String>,
 }
 
 /// One metadata write: `/Info` keys, an optional replacement XMP packet, and
@@ -63,9 +65,25 @@ impl Document {
     /// Open with options (a user password for encrypted documents).
     pub fn open_with(bytes: Vec<u8>, options: &OpenOptions) -> Result<Self, EngineError> {
         let file = PdfFile::from_bytes(bytes);
-        let parsed = file
-            .document_with_password(options.password.as_deref())
-            .map_err(|error| EngineError::new(ErrorKind::Parse).with_context("open").with_detail(error.to_string()))?;
+        let parsed = match options.pubsec_pem.as_deref() {
+            Some(pem) => torcular_content::unlock_pubsec(&file, pem)
+                .and_then(|key| {
+                    file.document_with_pubsec_key(key)
+                        .map_err(|error| error.to_string())
+                })
+                .map_err(|error| {
+                    EngineError::new(ErrorKind::Encryption)
+                        .with_context("open pubsec")
+                        .with_detail(error)
+                })?,
+            None => file
+                .document_with_password(options.password.as_deref())
+                .map_err(|error| {
+                    EngineError::new(ErrorKind::Parse)
+                        .with_context("open")
+                        .with_detail(error.to_string())
+                })?,
+        };
         let info = document_info(&parsed).map_err(EngineError::from)?;
         Ok(Self {
             file: Some(file),
@@ -115,6 +133,14 @@ impl Document {
             version,
             pages: info.pages,
         })
+    }
+
+    /// The parsed object graph (re-parsed on each call).
+    ///
+    /// Prefer the typed methods; this exists for hosts that run their own
+    /// per-page loops over the graph.
+    pub fn graph(&self) -> Result<LopdfDocument, EngineError> {
+        self.parsed()
     }
 
     /// The raw bytes as opened (fails for a lazily opened document).
@@ -354,6 +380,57 @@ impl Document {
     }
 
     // -------------------------------------------------------------- private
+
+    /// A document scope holding one page's objects (lazy) or the whole graph.
+    pub fn page_document(&self, page: u32) -> Result<LopdfDocument, EngineError> {
+        match (&self.file, &self.lazy) {
+            (Some(file), _) => file.document().map_err(|error| {
+                EngineError::new(ErrorKind::Parse).with_context("parse").with_detail(error.to_string())
+            }),
+            (None, Some(lazy)) => {
+                let id = self.page_id(page)?;
+                lazy.borrow_mut().page_document(id).map_err(|error| {
+                    EngineError::new(ErrorKind::Parse).with_context("page_document").with_detail(error.to_string())
+                })
+            }
+            (None, None) => Err(EngineError::new(ErrorKind::Parse).with_context("page_document")),
+        }
+    }
+
+    /// Like [`Self::page_document`], keeping the structure tree when lazy.
+    pub fn page_document_with_structure(&self, page: u32) -> Result<LopdfDocument, EngineError> {
+        match (&self.file, &self.lazy) {
+            (Some(_), _) => self.page_document(page),
+            (None, Some(lazy)) => {
+                let id = self.page_id(page)?;
+                lazy.borrow_mut().page_document_with_structure(id).map_err(|error| {
+                    EngineError::new(ErrorKind::Parse)
+                        .with_context("page_document_with_structure")
+                        .with_detail(error.to_string())
+                })
+            }
+            (None, None) => Err(EngineError::new(ErrorKind::Parse).with_context("page_document_with_structure")),
+        }
+    }
+
+    /// Drops per-page caches a lazily opened document keeps.
+    pub fn clear_page_caches(&self) {
+        if let Some(lazy) = &self.lazy {
+            lazy.borrow_mut().clear_page_caches();
+        }
+    }
+
+    fn page_id(&self, page: u32) -> Result<torcular_syntax::ObjectId, EngineError> {
+        self.pages
+            .iter()
+            .find(|candidate| candidate.index == page)
+            .map(|info| info.object_id)
+            .ok_or_else(|| {
+                EngineError::new(ErrorKind::InvalidInput)
+                    .with_context("page")
+                    .with_detail(format!("page {page} not found (1..={})", self.pages.len()))
+            })
+    }
 
     fn file(&self) -> Result<&PdfFile, EngineError> {
         self.file.as_ref().ok_or_else(|| {
