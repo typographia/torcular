@@ -6892,6 +6892,7 @@ dependencies = [
  "torcular-render",
  "torcular-syntax",
  "torcular-write",
+ "torcular-xfa",
 ]
 
 [[package]]

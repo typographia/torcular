@@ -17,6 +17,7 @@ torcular-display = { path = "../torcular-display" }
 torcular-layout = { path = "../torcular-layout" }
 torcular-render = { path = "../torcular-render" }
 torcular-write = { path = "../torcular-write" }
+torcular-xfa = { path = "../torcular-xfa" }
 
 [lints.rust]
 unsafe_code = "forbid"

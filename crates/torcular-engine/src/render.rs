@@ -96,14 +96,8 @@ impl Document {
         page: u32,
         options: &DisplayOptions<'_>,
     ) -> Result<DisplayReport, EngineError> {
-        let parsed = self.parsed()?;
-        let info = self
-            .pages
-            .iter()
-            .find(|candidate| candidate.index == page)
-            .ok_or_else(|| {
-                EngineError::new(ErrorKind::InvalidInput).with_context("page_display_list").with_detail(format!("page {page} not found"))
-            })?;
+        let info = self.resolve_page(page)?;
+        let parsed = self.page_scope(&info)?;
         let mut interpreter = Interpreter::for_page_with_search(
             &parsed,
             info.object_id,
@@ -157,11 +151,7 @@ impl Document {
         render: &RenderOptions,
     ) -> Result<RenderReport, EngineError> {
         let report = self.page_display_list(page, &DisplayOptions { fonts, ..DisplayOptions { fonts, ..clone_display(display) } })?;
-        let info = self
-            .pages
-            .iter()
-            .find(|candidate| candidate.index == page)
-            .ok_or_else(|| EngineError::new(ErrorKind::InvalidInput).with_context("render_page_png"))?;
+        let info = self.resolve_page(page)?;
         let viewport = Viewport::from_page_box(&info.page_box, render.dpi);
         let parallel = render.parallel.unwrap_or_else(|| {
             let pixels = u64::from(viewport.pixel_width()) * u64::from(viewport.pixel_height());
@@ -216,4 +206,44 @@ fn clone_display<'a>(display: &DisplayOptions<'a>) -> DisplayOptions<'a> {
         bind_datasets: display.bind_datasets,
         paint_annotations: display.paint_annotations,
     }
+}
+
+impl Document {
+    /// The page's box; dynamic XFA logical pages N>1 resolve to the single
+    /// placeholder page with the requested index.
+    fn resolve_page(&self, page: u32) -> Result<torcular_content::PageInfo, EngineError> {
+        if let Some(info) = self.pages.iter().find(|candidate| candidate.index == page) {
+            return Ok(info.clone());
+        }
+        let placeholder = self.pages.first().ok_or_else(|| {
+            EngineError::new(ErrorKind::InvalidInput).with_context("page").with_detail("document has no pages")
+        })?;
+        if self.pages.len() == 1 && page > 0 {
+            let parsed = self.page_scope(placeholder)?;
+            if torcular_content::page_is_xfa_fallback(&parsed, placeholder.object_id) {
+                if let Some(count) = xfa_page_count(&parsed, placeholder) {
+                    if page <= count {
+                        let mut info = placeholder.clone();
+                        info.index = page;
+                        return Ok(info);
+                    }
+                }
+            }
+        }
+        Err(EngineError::new(ErrorKind::InvalidInput)
+            .with_context("page")
+            .with_detail(format!("page {page} not found (1..={})", self.pages.len())))
+    }
+}
+
+/// How many logical pages a dynamic XFA placeholder resolves to.
+fn xfa_page_count(
+    document: &torcular_syntax::lopdf::Document,
+    page: &torcular_content::PageInfo,
+) -> Option<u32> {
+    if !torcular_content::page_is_xfa_fallback(document, page.object_id) {
+        return None;
+    }
+    let form = torcular_xfa::XfaForm::from_document(document).ok().flatten()?;
+    torcular_xfa::layout::page_count(&form).ok()
 }

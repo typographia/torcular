@@ -40,7 +40,10 @@ pub struct MetadataEdit<'a> {
 }
 /// An opened document.  Cheap to construct from bytes the host already holds.
 pub struct Document {
-    file: PdfFile,
+    /// The whole file, present unless the document was opened lazily.
+    file: Option<PdfFile>,
+    /// On-demand object reader for `open_path_lazy`; page-scoped parses only.
+    lazy: Option<std::cell::RefCell<torcular_syntax::LazyDocument>>,
     version: String,
     pages: Vec<PageInfo>,
 }
@@ -60,7 +63,8 @@ impl Document {
             .map_err(|error| EngineError::new(ErrorKind::Parse).with_context("open").with_detail(error.to_string()))?;
         let info = document_info(&parsed).map_err(EngineError::from)?;
         Ok(Self {
-            file,
+            file: Some(file),
+            lazy: None,
             version: info.version,
             pages: info.pages,
         })
@@ -81,9 +85,36 @@ impl Document {
         Self::open_with(bytes, options)
     }
 
-    /// The raw bytes as opened.
-    pub fn bytes(&self) -> &[u8] {
-        &self.file.bytes
+    /// Opens only the file's shell and resolves page objects on demand.
+    ///
+    /// The result is read-only: writes need the whole file, so `save` and the
+    /// edit methods return `Unsupported`.  Reads (`pages`, `page_display_list`,
+    /// `metadata`, `outline`, …) work on the shell and the touched pages.
+    pub fn open_path_lazy(
+        path: impl AsRef<Path>,
+        options: &OpenOptions,
+    ) -> Result<Self, EngineError> {
+        let lazy = torcular_syntax::LazyDocument::open_file_with_password(
+            path,
+            options.password.as_deref(),
+        )
+        .map_err(|error| {
+            EngineError::new(ErrorKind::Parse).with_context("open_lazy").with_detail(error.to_string())
+        })?;
+        let shell = lazy.shell();
+        let version = shell.version.clone();
+        let info = document_info(shell).map_err(EngineError::from)?;
+        Ok(Self {
+            file: None,
+            lazy: Some(std::cell::RefCell::new(lazy)),
+            version,
+            pages: info.pages,
+        })
+    }
+
+    /// The raw bytes as opened (fails for a lazily opened document).
+    pub fn bytes(&self) -> Result<&[u8], EngineError> {
+        Ok(&self.file()?.bytes)
     }
 
     /// The header version string, e.g. `"1.7"`.
@@ -198,13 +229,13 @@ impl Document {
         flatten: bool,
         incremental: bool,
     ) -> Result<Vec<u8>, EngineError> {
-        torcular_write::formfill::write_with_filled_form(&self.file, values, flatten, incremental)
+        torcular_write::formfill::write_with_filled_form(self.file()?, values, flatten, incremental)
             .map_err(|error| EngineError::new(ErrorKind::Edit).with_context("fill_forms").with_detail(error.to_string()))
     }
 
     /// Regenerate rich-text widget appearances and return the saved bytes.
     pub fn refresh_form_appearances(&self, incremental: bool) -> Result<Vec<u8>, EngineError> {
-        torcular_write::annotation::write_with_edit(&self.file, incremental, |document| {
+        torcular_write::annotation::write_with_edit(self.file()?, incremental, |document| {
             torcular_write::annotation::refresh_rich_text_appearances(document).map(|_| ())
         })
         .map_err(|error| EngineError::new(ErrorKind::Edit).with_context("refresh_appearances").with_detail(error.to_string()))
@@ -214,7 +245,7 @@ impl Document {
         let parsed = self.parsed()?;
         Ok(torcular_content::manifest::document_manifest(
             &parsed,
-            &self.file.bytes,
+            self.bytes()?,
         ))
     }
 
@@ -314,15 +345,48 @@ impl Document {
         &self,
         plan: &RedactionPlan,
     ) -> Result<(Vec<u8>, RedactionReport), EngineError> {
-        torcular_write::redact::apply_redactions(&self.file.bytes, plan).map_err(EngineError::from)
+        torcular_write::redact::apply_redactions(self.bytes()?, plan).map_err(EngineError::from)
     }
 
     // -------------------------------------------------------------- private
 
+    fn file(&self) -> Result<&PdfFile, EngineError> {
+        self.file.as_ref().ok_or_else(|| {
+            EngineError::new(ErrorKind::Unsupported)
+                .with_context("document")
+                .with_detail("opened lazily: saving and editing need the whole file")
+        })
+    }
+
     fn parsed(&self) -> Result<LopdfDocument, EngineError> {
-        self.file
-            .document()
-            .map_err(|error| EngineError::new(ErrorKind::Parse).with_context("parse").with_detail(error.to_string()))
+        match &self.file {
+            Some(file) => file.document().map_err(|error| {
+                EngineError::new(ErrorKind::Parse).with_context("parse").with_detail(error.to_string())
+            }),
+            None => Ok(self
+                .lazy
+                .as_ref()
+                .expect("lazy document has a reader")
+                .borrow()
+                .shell()
+                .clone()),
+        }
+    }
+
+    /// The document scope for one page: the whole graph, or just that page's
+    /// objects when opened lazily.
+    pub(crate) fn page_scope(&self, page: &PageInfo) -> Result<LopdfDocument, EngineError> {
+        match (&self.file, &self.lazy) {
+            (Some(file), _) => file.document().map_err(|error| {
+                EngineError::new(ErrorKind::Parse).with_context("parse").with_detail(error.to_string())
+            }),
+            (None, Some(lazy)) => lazy.borrow_mut().page_document(page.object_id).map_err(|error| {
+                EngineError::new(ErrorKind::Parse)
+                    .with_context("page_scope")
+                    .with_detail(error.to_string())
+            }),
+            (None, None) => Err(EngineError::new(ErrorKind::Parse).with_context("page_scope")),
+        }
     }
 
     /// The one save path: the writer's transaction owns the mode decision.
@@ -335,7 +399,7 @@ impl Document {
         parsed: LopdfDocument,
         base: Option<LopdfDocument>,
     ) -> Result<Vec<u8>, EngineError> {
-        torcular_write::edit::EditTransaction::save_document(parsed, &self.file, base)
+        torcular_write::edit::EditTransaction::save_document(parsed, self.file()?, base)
             .map_err(EngineError::from)
     }
 }
