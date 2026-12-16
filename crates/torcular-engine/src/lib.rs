@@ -25,10 +25,20 @@ mod edit;
 mod render;
 mod sign;
 mod text;
+mod translate;
 
 pub use render::{DisplayOptions, DisplayReport, RenderOptions, RenderReport};
 pub use edit::{OverlayRequest, WriteReport, WriteRequest};
 pub use sign::SignRequest;
+pub use translate::{
+    AnnotationTextEdit, ClonePageStats, DualTranslateReport, DualTranslateRequest, LayoutStrategy,
+    OverlayText, StrippedPageStats, TextApplyReport, TextApplyRequest, TextReplacement,
+    TranslateMock, TranslateStage, TypesetOptions, VerifyDualReport, WidgetValueEdit,
+};
+pub use translate::{
+    convert_dual_to_mono, read_association_file, strip_source_pages, strip_text_in_place,
+    strip_text_spans_in_place, verify_dual,
+};
 pub use text::{structure_text_page_for, text_page_layout_for, text_page_layout_with_diagnostics};
 
 /// How to open a document.
@@ -428,6 +438,24 @@ impl Document {
                 })
             }
             (None, None) => Err(EngineError::new(ErrorKind::Parse).with_context("page_document_with_structure")),
+        }
+    }
+
+    /// A catalog-scoped view (lazy: shell plus the requested catalog keys).
+    ///
+    /// `keys` names catalog entries to load eagerly (e.g. `b"Metadata"`,
+    /// `b"PageLabels"`); an eager document ignores them and returns the graph.
+    pub fn catalog_document(&self, keys: &[&[u8]]) -> Result<LopdfDocument, EngineError> {
+        match (&self.file, &self.lazy) {
+            (Some(file), _) => file.document().map_err(|error| {
+                EngineError::new(ErrorKind::Parse).with_context("parse").with_detail(error.to_string())
+            }),
+            (None, Some(lazy)) => lazy.borrow_mut().catalog_document(keys).map_err(|error| {
+                EngineError::new(ErrorKind::Parse)
+                    .with_context("catalog_document")
+                    .with_detail(error.to_string())
+            }),
+            (None, None) => Err(EngineError::new(ErrorKind::Parse).with_context("catalog_document")),
         }
     }
 
