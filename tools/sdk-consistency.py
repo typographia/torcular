@@ -15,39 +15,67 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = ROOT / 'crates/torcular-web/sdk'
-PKG = ROOT / 'crates/torcular-web/examples/pkg'
+WEB = ROOT / 'crates/torcular-web'
 
 def fail(message: str) -> int:
     print(f'sdk-consistency: FAIL: {message}')
     return 1
 
+def generated_dts() -> Path | None:
+    """The wasm-bindgen declaration file: explicit argument or first candidate."""
+    if len(sys.argv) > 1:
+        candidate = Path(sys.argv[1])
+        return candidate if candidate.is_file() else None
+    candidates = [
+        WEB / 'examples/pkg/torcular_web.d.ts',
+        ROOT / 'target/wasm-bindgen-check/torcular_web.d.ts',
+        ROOT.parent / 'torcular-reader/vendor/torcular-web/examples/pkg/torcular_web.d.ts',
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
 def main() -> int:
-    # 1. version sync
+    # 1. version sync: the web crate's version against the SDK package.
     cargo_version = re.search(
-        r'^version = "([^"]+)"', (ROOT / 'Cargo.toml').read_text(), re.M,
+        r'^version = "([^"]+)"', (WEB / 'Cargo.toml').read_text(encoding='utf-8'), re.M,
     ).group(1)
-    package_json = json.loads((SDK / 'package.json').read_text())
+    package_json = json.loads((SDK / 'package.json').read_text(encoding='utf-8'))
     if package_json['version'] != cargo_version:
         return fail(
             f'sdk/package.json version {package_json["version"]} != '
-            f'Cargo.toml version {cargo_version}',
+            f'torcular-web Cargo.toml version {cargo_version}',
         )
 
     # 2. facade covers the generated bindings
-    facade = (SDK / 'torcular.d.ts').read_text()
-    generated = (PKG / 'torcular_web.d.ts').read_text()
-    facade_methods = set(re.findall(r'^  (\w+)\(', facade, re.M))
+    generated_path = generated_dts()
+    if generated_path is None:
+        return fail(
+            'generated torcular_web.d.ts not found: run tools/check-wasm.sh --bundle '
+            'or pass its path as the first argument',
+        )
+    facade = (SDK / 'torcular.d.ts').read_text(encoding='utf-8')
+    generated = generated_path.read_text(encoding='utf-8')
+    facade_methods = set(re.findall(r'^\s+(\w+)\(', facade, re.M))
     generated_methods = set(
-        re.findall(r'^    (\w+)\(', generated, re.M),
-    ) - {'constructor'}
+        re.findall(r'^\s+(\w+)\(', generated, re.M),
+    ) - {'constructor', 'free'}
     missing = sorted(generated_methods - facade_methods - {'free'})
     if missing:
         return fail(f'facade is missing runtime methods: {missing}')
 
+    facade_functions = set(re.findall(r'^export function (\w+)\(', facade, re.M))
+    generated_functions = set(re.findall(r'^export function (\w+)\(', generated, re.M))
+    missing_functions = sorted(generated_functions - facade_functions)
+    if missing_functions:
+        return fail(f'facade is missing exported functions: {missing_functions}')
+
     print(
         f'sdk-consistency: OK (version {cargo_version}, '
         f'{len(facade_methods)} facade methods cover all '
-        f'{len(generated_methods)} runtime methods)',
+        f'{len(generated_methods)} runtime methods, '
+        f'{len(facade_functions)} functions cover {len(generated_functions)})',
     )
     return 0
 
