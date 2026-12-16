@@ -203,6 +203,22 @@ impl Document {
         Ok(torcular_content::structure::document_structure(&parsed))
     }
 
+    /// Document and page `/AA` actions and `/OpenAction` scripts.
+    pub fn actions(&self) -> Result<torcular_content::DocumentActions, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(torcular_content::document_actions(&parsed))
+    }
+
+    /// The XFA form packets, or `None` when the document has no `/XFA`.
+    pub fn xfa_form(&self) -> Result<Option<torcular_xfa::XfaForm>, EngineError> {
+        let parsed = self.parsed()?;
+        torcular_xfa::XfaForm::from_document(&parsed).map_err(|error| {
+            EngineError::new(ErrorKind::Parse)
+                .with_context("xfa")
+                .with_detail(error.to_string())
+        })
+    }
+
     /// AcroForm fields (values, flags and widget geometry).
     pub fn form_fields(&self) -> Result<Vec<torcular_content::FormField>, EngineError> {
         let parsed = self.parsed()?;
