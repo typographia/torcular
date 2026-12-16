@@ -21,8 +21,10 @@ pub use torcular_write::metadata::InfoEdits;
 pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport};
 
 mod render;
+mod text;
 
 pub use render::{DisplayOptions, DisplayReport, RenderOptions, RenderReport};
+pub use text::{structure_text_page_for, text_page_layout_for};
 
 /// How to open a document.
 #[derive(Clone, Debug, Default)]
