@@ -47,11 +47,23 @@ signature panel, AcroForm fill/save and XFDF, all verified headlessly.
 keep the recorded gates and byte-identical output for every mode it touches:
 
 ```sh
-tools/golden-corpus.py        # raster: 829 checked / 808 pass / 20 golden-only / 1 known / 0 fail
-tools/xfa-gate.sh             # XFA: strict 13 pages exit 0
-tools/text-corpus.py          # T2: 836 checked / 460 pass / 0 fail / 376 skip
-torcular manifest <f>         # byte identity, per page content hash
+# Reference-corpus gates (need the refs/ clones, see tools/refresh-refs.sh):
+python3 tools/golden-corpus.py --corpus ../refs/engines/pdfium/testing/corpus   # raster MAE
+python3 tools/xfa-page-gate.py --corpus ../refs/engines/pdfium/testing/corpus/xfa_specific \
+    --baseline tools/xfa-page-baseline.json                                    # strict XFA pages
+python3 tools/text-corpus.py --corpus ../refs/engines/pdfium/testing/resources # line text
+# Gates that run in this checkout without refs/:
+python3 tools/sdk-consistency.py   # every wasm binding is declared (69 methods / 67 runtime, 6 functions / 5)
+tools/reader-smoke.sh              # reader dev server + CDP smoke; the exit code is the result
+torcular manifest <f>              # byte identity, per page content hash
 ```
+
+Local run of the workspace library tests (`cargo test --workspace --exclude
+torcular-harfbuzz --lib`): display 47, docmodel 5, engine 3, freetype 7, js 11,
+layout 122, render 100, typeset 11, web 51, write 272, xfa 140 all green;
+content 545 pass with the 3 known environment failures (2 expired OCSP
+fixtures, 1 CJK family alias) and syntax 55 pass with the known Windows
+lazy-source failure.
 
 A perf change additionally ships the same manifest hashes (no output drift)
 plus a before/after wall-clock and RSS number on the fixed pair
