@@ -61,6 +61,10 @@ pub struct MetadataEdit<'a> {
 pub struct Document {
     /// The whole file, present unless the document was opened lazily.
     file: Option<PdfFile>,
+    /// The credentialed parse (user password / pubsec key) `file` was opened
+    /// with, so later reads see the decrypted graph instead of re-parsing the
+    /// raw bytes without credentials.
+    opened: Option<LopdfDocument>,
     /// On-demand object reader for `open_path_lazy`; page-scoped parses only.
     lazy: Option<std::cell::RefCell<torcular_syntax::LazyDocument>>,
     version: String,
@@ -99,6 +103,7 @@ impl Document {
         let info = document_info(&parsed).map_err(EngineError::from)?;
         Ok(Self {
             file: Some(file),
+            opened: Some(parsed),
             lazy: None,
             version: info.version,
             pages: info.pages,
@@ -141,6 +146,7 @@ impl Document {
         let info = document_info(shell).map_err(EngineError::from)?;
         Ok(Self {
             file: None,
+            opened: None,
             lazy: Some(std::cell::RefCell::new(lazy)),
             version,
             pages: info.pages,
@@ -412,9 +418,7 @@ impl Document {
     /// A document scope holding one page's objects (lazy) or the whole graph.
     pub fn page_document(&self, page: u32) -> Result<LopdfDocument, EngineError> {
         match (&self.file, &self.lazy) {
-            (Some(file), _) => file.document().map_err(|error| {
-                EngineError::new(ErrorKind::Parse).with_context("parse").with_detail(error.to_string())
-            }),
+            (Some(_), _) => self.parsed(),
             (None, Some(lazy)) => {
                 let id = self.page_id(page)?;
                 lazy.borrow_mut().page_document(id).map_err(|error| {
@@ -447,9 +451,7 @@ impl Document {
     /// `b"PageLabels"`); an eager document ignores them and returns the graph.
     pub fn catalog_document(&self, keys: &[&[u8]]) -> Result<LopdfDocument, EngineError> {
         match (&self.file, &self.lazy) {
-            (Some(file), _) => file.document().map_err(|error| {
-                EngineError::new(ErrorKind::Parse).with_context("parse").with_detail(error.to_string())
-            }),
+            (Some(_), _) => self.parsed(),
             (None, Some(lazy)) => lazy.borrow_mut().catalog_document(keys).map_err(|error| {
                 EngineError::new(ErrorKind::Parse)
                     .with_context("catalog_document")
@@ -487,6 +489,9 @@ impl Document {
     }
 
     fn parsed(&self) -> Result<LopdfDocument, EngineError> {
+        if let Some(opened) = &self.opened {
+            return Ok(opened.clone());
+        }
         match &self.file {
             Some(file) => file.document().map_err(|error| {
                 EngineError::new(ErrorKind::Parse).with_context("parse").with_detail(error.to_string())
@@ -504,10 +509,8 @@ impl Document {
     /// The document scope for one page: the whole graph, or just that page's
     /// objects when opened lazily.
     pub(crate) fn page_scope(&self, page: &PageInfo) -> Result<LopdfDocument, EngineError> {
-        match (&self.file, &self.lazy) {
-            (Some(file), _) => file.document().map_err(|error| {
-                EngineError::new(ErrorKind::Parse).with_context("parse").with_detail(error.to_string())
-            }),
+        match (&self.opened, &self.lazy) {
+            (Some(opened), _) => Ok(opened.clone()),
             (None, Some(lazy)) => lazy.borrow_mut().page_document(page.object_id).map_err(|error| {
                 EngineError::new(ErrorKind::Parse)
                     .with_context("page_scope")
@@ -533,6 +536,24 @@ impl Document {
 }
 
 use torcular_write::pages::PageSelection;
+
+#[test]
+fn open_with_pubsec_key_keeps_the_decrypted_graph() {
+    // The credentialed parse must survive: re-parsing the raw bytes without
+    // the key would hand the readers an empty/undecryptable graph.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../torcular-content/tests/fixtures/pubsec");
+    let bytes = std::fs::read(root.join("pubsec_s5_compliant.pdf")).expect("fixture");
+    let pem = std::fs::read_to_string(root.join("recipient.pem")).expect("key");
+    let document = Document::open_with(
+        bytes,
+        &OpenOptions { password: None, pubsec_pem: Some(pem) },
+    )
+    .expect("open pubsec");
+    let graph = document.graph().expect("graph");
+    assert!(!graph.is_encrypted(), "the opened graph must be decrypted");
+    assert_eq!(document.page_count(), 1);
+}
 
 #[cfg(test)]
 mod tests {
