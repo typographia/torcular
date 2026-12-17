@@ -460,6 +460,27 @@ source test produced `s1 -> IMAGE-A`, `s2 -> IMAGE-B`, `s3` unmatched.
   reflow still translates (and strips) a whole block even when the segment
   selected one of its lines.
 
+### T-DECISIONS-1 — per-paragraph decision log (P2 — CLOSED)
+
+`torcular translate-dual --decisions FILE` writes `translate_decisions.jsonl`:
+one line per paragraph in final reading order with `page`, `block`, `order`,
+`id`, `role` (cell-aware) / `class`, `bbox` (points, 3 decimals), `action`
+(`translate` / `translate_continued` / `skip_policy` / `skip_empty` /
+`skip_provider` / `pending`), `status`, `src_hash` / `dst_hash` (FNV-1a 64)
+and `layout` / `reordered`.  The policy predicate is one function
+(`Paragraph::is_translatable`) shared by the provider path, the pair-import
+path and the log, so the three can never disagree.
+
+- The log enters the report as `decisions` and the CLI strips it from the QA
+  JSON (it is a separate artifact); without `--decisions` nothing is emitted.
+- Determinism: `a11y_160f.pdf`, `--mock zh`, two runs → identical log bytes;
+  the log is JSONL with sorted keys, so a diff is per-paragraph.
+- XyCut now shares Native typography (`native_prose` matches both), so a
+  single-column page is byte-identical across `--layout native|xycut`
+  (`tricky.pdf`, both mocks) while a reordered page differs; the log records
+  `reordered=true` on the reordered pages only (`a11y_160f.pdf`).
+- Evidence: write 275 lib tests + 3 decisions tests green; CLI 73 tests green.
+
 ## Accepted / out of scope
 
 - OCR of scanned pages (external provider), formulas (TeX sibling engine),

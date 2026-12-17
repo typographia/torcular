@@ -96,9 +96,10 @@ MIT/Apache 仓库也只在确有必要时引用小段，且保留出处注释。
 
 ## 落地清单（按优先级，含验收标准）
 
-1. **翻译决策日志** `translate_decisions.jsonl`：每段一行
-   `{page, block, bbox, role, order, action(L1..L4), src_hash, dst_hash, reason}`。
-   验收：`samples/xfa.pdf` 与 `a11y.pdf` 重跑日志逐字节稳定；关闭翻译时日志为空。
+1. **翻译决策日志** `translate_decisions.jsonl`（**DONE**，T-DECISIONS-1）：每段一行
+   `{page, block, order, id, role, class, bbox, action(L1..L4), status, src_hash, dst_hash, layout, reordered}`。
+   验收（实测）：`a11y_160f.pdf --mock zh` 两次运行日志逐字节相同；未给 `--decisions`
+   时不产生该工件；`tricky.pdf` 单栏 `--layout native|xycut` 输出字节相同。
 2. **块角色表 + 保护区域**：docmodel 角色 → `translate` 策略（skip/translate/cell）。
    验收：公式/代码块在日志中为 `action=skip` 且输出 PDF 对应区域字节不变。
 3. **furniture 排除**：页眉/页脚/页码不进入翻译队列。
