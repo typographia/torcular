@@ -444,7 +444,8 @@ source test produced `s1 -> IMAGE-A`, `s2 -> IMAGE-B`, `s3` unmatched.
   is out of scope.  `continuation` is echoed only.
 - placements gain `id` (plus `continuation` / `font` when present); the v2
   report gains `unmatched` entries with `page`, `id`, `source`, `target`,
-  `bbox` and a reason (`no matching line or block` / `empty target`).
+  `bbox` and a reason (
+o matching line or block` / `empty target`).
   v1 reports get no new keys.
 - Evidence on `3bigpreview.pdf` p1 (debug build): a 2-segment map with the
   same source `RGB Image` at `[162.46,209.66,225.53,223.21]` and
@@ -475,11 +476,16 @@ path and the log, so the three can never disagree.
   JSON (it is a separate artifact); without `--decisions` nothing is emitted.
 - Determinism: `a11y_160f.pdf`, `--mock zh`, two runs → identical log bytes;
   the log is JSONL with sorted keys, so a diff is per-paragraph.
-- XyCut now shares Native typography (`native_prose` matches both), so a
+- XyCut now shares Native typography (
+ative_prose` matches both), so a
   single-column page is byte-identical across `--layout native|xycut`
   (`tricky.pdf`, both mocks) while a reordered page differs; the log records
   `reordered=true` on the reordered pages only (`a11y_160f.pdf`).
-- Evidence: write 275 lib tests + 3 decisions tests green; CLI 73 tests green.
+- Role protection is the same predicate: formula/code/table/header/footer stay
+  skip_policy (role_table_skips_furniture_formulas_code_and_tables); XY-Cut
+  column order is pinned by xy_cut_orders_two_columns_after_a_full_width_band
+  (header band, then left column, then right column; second call is a no-op).
+- Evidence: write 277 lib tests + 3 decisions tests green; CLI 73 tests green.
 
 ## Accepted / out of scope
 

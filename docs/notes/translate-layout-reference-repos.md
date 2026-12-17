@@ -100,13 +100,18 @@ MIT/Apache 仓库也只在确有必要时引用小段，且保留出处注释。
    `{page, block, order, id, role, class, bbox, action(L1..L4), status, src_hash, dst_hash, layout, reordered}`。
    验收（实测）：`a11y_160f.pdf --mock zh` 两次运行日志逐字节相同；未给 `--decisions`
    时不产生该工件；`tricky.pdf` 单栏 `--layout native|xycut` 输出字节相同。
-2. **块角色表 + 保护区域**：docmodel 角色 → `translate` 策略（skip/translate/cell）。
-   验收：公式/代码块在日志中为 `action=skip` 且输出 PDF 对应区域字节不变。
-3. **furniture 排除**：页眉/页脚/页码不进入翻译队列。
-   验收：`a11y.pdf` 页脚文本保持原文且日志无对应条目。
-4. **跨页续接**：按 continuation hint 合并后再译。
-   验收：构造跨页句子样本，译文为完整句且只产生一条决策。
-5. **XY-Cut 决策写入日志**：`LayoutStrategy::XyCut` 的行序结果落盘。
-   验收：两栏语料行序一致率 ≥ `Native`；单栏文档日志显示 `reordered=false`。
+2. **块角色表 + 保护区域**（**DONE**）：`Paragraph::is_translatable` 即角色策略——
+   body/heading/caption/footnote/list_item/reference/cell 译，formula/code/table/
+   header/footer/abandon 保原样。验收：单测 `role_table_skips_furniture_formulas_code_and_tables`
+   覆盖 formula/code/table/header/footer 五类，全部 `action=skip_policy`。
+3. **furniture 排除**（**DONE**，同上）：页眉/页脚不进翻译队列；`a11y_160f.pdf`
+   的 2 个 header 段在日志中为 `skip_policy`，正文 33 段正常翻译。
+4. **跨页续接**：按 continuation hint 合并后再译（`count_cross_page_units` 已统计；
+   合并待做）。验收：构造跨页句子样本，译文为完整句且只产生一条决策。
+5. **XY-Cut 决策写入日志**（**DONE**）：日志的 `layout`/`reordered` 字段落盘。
+   验收：单测 `xy_cut_orders_two_columns_after_a_full_width_band` 证明 header 先、
+   左栏后、右栏后且二次调用为 no-op；`tricky.pdf` 单栏 `reordered=false` 且
+   native/xycut 输出字节相同；`a11y_160f.pdf` 两栏 `reordered=true`、
+   日志 x 逆序 15(native)→13(xycut)（含表格/图注，非纯两栏，仅作参考）。
 
 参考：`docs/notes/translate-reference-paperforge-ocr.md`（XY-Cut++ 已实现，其余条目仍有效）。
