@@ -487,6 +487,27 @@ ative_prose` matches both), so a
   (header band, then left column, then right column; second call is a no-op).
 - Evidence: write 277 lib tests + 3 decisions tests green; CLI 73 tests green.
 
+### T-XPAGE-1 — cross-page continuation merge (P2 — CLOSED)
+
+A sentence that runs from the bottom of one page to the top of the next is
+translated once: cross_page_pairs detects the pair (eligible class, not a
+cell, no placeholder, ends_open + starts_continuation, not code),
+merge_cross_page_units sends the joined text to the provider, and
+split_translation splits the translation back at the page break by source
+length ratio, snapped to the nearest sentence end or word boundary within
+40 % of the offset.  Both paragraphs are marked merged and the decision log
+records ction=translate_merged.  count_cross_page_units is now the same
+detection (one implementation), and one fixture exercised the old path with
+no continuation at all.
+
+- Acceptance: cross_page_merge_translates_once_and_splits_back (one
+  provider call with the joined sentence, both halves non-empty and rejoining
+  to the translation, second pass merges nothing);
+  _sentence_split_across_pages_is_translated_once (two-page PDF,
+  cross_page_units=1, two 	ranslate_merged decisions with distinct
+  target hashes).
+- Evidence: layout 125 (feature build), write 283 lib, CLI 73 green.
+
 ## Accepted / out of scope
 
 - OCR of scanned pages (external provider), formulas (TeX sibling engine),

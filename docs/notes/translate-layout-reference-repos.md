@@ -106,8 +106,13 @@ MIT/Apache 仓库也只在确有必要时引用小段，且保留出处注释。
    覆盖 formula/code/table/header/footer 五类，全部 `action=skip_policy`。
 3. **furniture 排除**（**DONE**，同上）：页眉/页脚不进翻译队列；`a11y_160f.pdf`
    的 2 个 header 段在日志中为 `skip_policy`，正文 33 段正常翻译。
-4. **跨页续接**：按 continuation hint 合并后再译（`count_cross_page_units` 已统计；
-   合并待做）。验收：构造跨页句子样本，译文为完整句且只产生一条决策。
+4. **跨页续接**（**DONE**）：`cross_page_pairs` 一处检测，`merge_cross_page_units`
+   先给 provider 一次合并句、`split_translation` 按源长度比例在句界/词界切回两页
+   （两侧各一条决策，`action=translate_merged`，`merged=true`）。验收：
+   单测 `cross_page_merge_translates_once_and_splits_back`（1 次 provider 调用、
+   两段非空且拼回等于译文、二次调用 0）；端到端
+   `a_sentence_split_across_pages_is_translated_once`（两页 PDF，`cross_page_units=1`，
+   日志 2 条 `translate_merged`）。
 5. **XY-Cut 决策写入日志**（**DONE**）：日志的 `layout`/`reordered` 字段落盘。
    验收：单测 `xy_cut_orders_two_columns_after_a_full_width_band` 证明 header 先、
    左栏后、右栏后且二次调用为 no-op；`tricky.pdf` 单栏 `reordered=false` 且
