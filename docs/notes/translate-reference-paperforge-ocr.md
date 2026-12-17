@@ -31,11 +31,16 @@
    - 借鉴：给翻译 provider 加能力协商 + 统一的“观测归一化”，为后续
      接入多个 MT/LLM 后端（含本地模型）提供同一入口。
 
-4. **XY-Cut++ 快速阅读序（多栏/跨栏）**
+4. **XY-Cut++ 快速阅读序（多栏/跨栏）** — *已实现（v1）*
    - 现状：`doc_ir` 的段落/栏合并是启发式；双栏学术 PDF 的阅读序仍是弱项。
    - 借鉴：作为 `LayoutStrategy` 的一个新候选（`Native`/`Exact` 之外的
      `XyCut`），用同一批两栏 fixture 与现有顺序做 A/B，门禁=行序列一致率与
      段落边界 IoU。
+- **当前实现**：`torcular_layout::xy_cut_order`（最近切分优先：先判列——垂直
+  空隙两侧在 y 上重叠且无跨越框；否则取最上方带切分；叶子自上而下、自左而右）
+  ；`LayoutStrategy::XyCut` 在 `translate_dual_core` 里按段落 region 重排，
+  现有顺序已等于 XY 顺序时不动（单栏字节不变，`samples/xfa.pdf` 与 Native
+  输出 sha256 相同；a11y/tricky 因存在并列区域会重排，属预期）。
 
 5. **图表归属（OwnershipLedger + 配对求解 + Seam 4 回写）**
    - 现状：表格有单元格网格；图/表标题与周边文字的归属没有显式模型，翻译时
