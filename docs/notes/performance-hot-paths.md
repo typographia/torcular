@@ -1652,6 +1652,21 @@ the stretch pass drops 136 ms -> 72 ms (1.9x).  `10228056` page 5 varies every
 cell's size, so it stays within noise there (zoom re-render 470 -> 445 ms);
 the win is on layouts that repeat a size.  Pixels are unchanged.
 
+### 109. Rejected: deferring the `W` clip-path clone
+
+Every `W`/`W*` cloned `self.path` so the clip segments survived the paint that
+may follow.  `W n` (the common case) then moved those segments into the frame
+and threw the original away, so the clone looked pure waste.  Storing only the
+delta and resolving at `n` was implemented and measured: `n` must then take
+`self.path`, which loses the buffer `clear()` normally reuses, so every
+subsequent path regrows from zero and the moved Vec keeps its doubling slack.
+On `10228056` page 5 the display list grew 41.3 -> 45.3 MB and the wasm
+display build went 414 -> 454-475 ms.  Reverted.
+
+A real fix would clone into an exact-capacity buffer while keeping the path
+buffer reusable (e.g. swap with a recycled `Vec` and shrink the result), but
+the clone itself is not the measured bottleneck.
+
 ## Remaining opportunities
 
 - **Encrypted multi-page scans**: single-page encrypted reads are lazy;
