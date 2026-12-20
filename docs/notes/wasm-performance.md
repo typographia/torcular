@@ -34,13 +34,13 @@ within ±8%; the 12k-image page dominates the variance):
 
 | metric | scalar baseline | current | change |
 |---|---:|---:|---:|
-| mean page render (5 files) | 203 | 150 | **−26%** |
-| `1710.02187` render | 210 | 133 | −37% |
-| `10228056` render | 348 | 279 | −20% |
-| `125944523` render | 189 | 145 | −23% |
-| `2303.17568` render | 146 | 108 | −26% |
-| `gpt-llm-latest` render | 123 | 71 | −42% |
-| cold render, `10228056` page 5 | 17.4 s | 2.38 s | **7.3×** |
+| mean page render (5 files) | 203 | 137 | **−32%** |
+| `1710.02187` render | 210 | 147 | −30% |
+| `10228056` render | 348 | 217 | −38% |
+| `125944523` render | 189 | 144 | −24% |
+| `2303.17568` render | 146 | 117 | −20% |
+| `gpt-llm-latest` render | 123 | 61 | −50% |
+| cold render, `10228056` page 5 | 17.4 s | 1.2 s | **14×** |
 | zoom re-render, `10228056` page 5 (110-130 dpi) | 3.5-3.9 s | 0.41-0.52 s | **~8×** |
 | open / text / search / thumb | — | — | unchanged within noise |
 
@@ -102,7 +102,11 @@ default stays.
    canvases now start at 1x1 (the CSS box carries the final size) and the
    worker sizes the bitmap when it renders; `.page` also uses
    `content-visibility: auto` so offscreen pages skip layout and paint.
-8. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
+8. **sRGB OutputIntent images use their bytes directly.**  The embedded
+   profile round-trips every 8-bit sRGB value to itself, so the per-pixel
+   TRC/matrix/encode chain is skipped.  Page 5's raster drops 1.88 s -> 0.76 s
+   with identical pixels (see `performance-hot-paths.md` #107).
+9. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
    removes the `target_features` section, so binaryen cannot infer SIMD /
    bulk-memory / saturating-float; the bundle step now passes the matching
    `--enable-*` flags and accepts `TORCULAR_WASM_OPT_LEVEL` (default `-Oz`).

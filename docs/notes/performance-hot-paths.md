@@ -1616,6 +1616,30 @@ Wasm, 96 dpi then re-render at 110/120/130/96 dpi:
 Typical pages gain 5-10% on zoom (`2303.17568`: 102 ms -> 88 ms at 120 dpi);
 the cost was invisible when a page had few distinct images.
 
+### 107. sRGB OutputIntent images skip the per-pixel transform
+
+`10228056.pdf` declares an sRGB /OutputIntent, so every DeviceRGB image
+carried an `IccTransform` and `decode_image_rgba` ran the full
+TRC -> colorant matrix -> D50 -> sRGB encode chain for each pixel.  Its page 5
+holds 3.6M image pixels; the chain was ~1.4 s of the 1.88 s raster.
+
+`IccTransform::with_matrix` now round-trips a 16x16x16 grid once at profile
+construction; when every value comes back within one 8-bit step the shaper
+*is* the output space, and `apply_with_policy` returns the input bytes
+directly.  That is the correct answer for an sRGB OutputIntent (the document
+says its device RGB is sRGB), not an approximation.  Non-sRGB profiles keep
+the full path.
+
+| `10228056.pdf` page 5 | before | after |
+|---|---:|---:|
+| native serial render | 1.38 s | 0.94 s |
+| wasm raster (display list prepared) | 1.88 s | 0.76 s |
+| wasm first render incl. display build | 2.3 s | 1.2 s |
+
+Pixels are identical (max channel diff 0) on `10228056`, `1710.02187`,
+`125944523` and `2303.17568`; the sRGB round trip was already exact for these
+inputs.
+
 ## Remaining opportunities
 
 - **Encrypted multi-page scans**: single-page encrypted reads are lazy;
