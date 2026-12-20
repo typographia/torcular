@@ -96,7 +96,13 @@ default stays.
    seconds there on each zoom re-render.  Hits now leave the order alone
    (FIFO eviction); page 5 zoom re-render drops from 3.5-3.9 s to 0.41-0.52 s.
    See `performance-hot-paths.md` #106.
-7. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
+7. **Large documents open without reserving every page bitmap.**  The
+   continuous viewer created a full-size `<canvas>` per page at build time; a
+   1000-page document reserved gigabytes before the first paint.  Page
+   canvases now start at 1x1 (the CSS box carries the final size) and the
+   worker sizes the bitmap when it renders; `.page` also uses
+   `content-visibility: auto` so offscreen pages skip layout and paint.
+8. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
    removes the `target_features` section, so binaryen cannot infer SIMD /
    bulk-memory / saturating-float; the bundle step now passes the matching
    `--enable-*` flags and accepts `TORCULAR_WASM_OPT_LEVEL` (default `-Oz`).
