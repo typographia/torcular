@@ -1640,6 +1640,18 @@ Pixels are identical (max channel diff 0) on `10228056`, `1710.02187`,
 `125944523` and `2303.17568`; the sRGB round trip was already exact for these
 inputs.
 
+### 108. Stretch weight tables are cached
+
+`pdfium_stretch` rebuilt its 16.16 weight table with f64 area math for every
+image placement.  Documents commonly place one image size many times (a grid
+of cells, a repeated logo), so the tables are now keyed by
+`(dest_len, src_len, interpolate)` in a bounded (512-entry) thread-local cache.
+
+On a synthetic 12,000-placement workload with 48 distinct destination sizes
+the stretch pass drops 136 ms -> 72 ms (1.9x).  `10228056` page 5 varies every
+cell's size, so it stays within noise there (zoom re-render 470 -> 445 ms);
+the win is on layouts that repeat a size.  Pixels are unchanged.
+
 ## Remaining opportunities
 
 - **Encrypted multi-page scans**: single-page encrypted reads are lazy;

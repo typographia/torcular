@@ -106,7 +106,11 @@ default stays.
    profile round-trips every 8-bit sRGB value to itself, so the per-pixel
    TRC/matrix/encode chain is skipped.  Page 5's raster drops 1.88 s -> 0.76 s
    with identical pixels (see `performance-hot-paths.md` #107).
-9. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
+9. **Stretch weight tables are cached.**  `pdfium_stretch` rebuilt its
+   weight table per image placement; a bounded cache keyed by
+   (dest, source, interpolate) is 1.9x faster on a synthetic 12k-placement
+   workload with repeated sizes (no pixel change).
+10. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
    removes the `target_features` section, so binaryen cannot infer SIMD /
    bulk-memory / saturating-float; the bundle step now passes the matching
    `--enable-*` flags and accepts `TORCULAR_WASM_OPT_LEVEL` (default `-Oz`).
