@@ -107,6 +107,25 @@ default stays.
    bulk-memory / saturating-float; the bundle step now passes the matching
    `--enable-*` flags and accepts `TORCULAR_WASM_OPT_LEVEL` (default `-Oz`).
 
+## Perceived latency ("instant")
+
+Throughput numbers are not what a reader feels; these changes target the time
+from open to first paint:
+
+- The worker compiles the wasm module at load (`core()` is cached), so module
+  compilation overlaps page setup and the file pick instead of starting on the
+  first open message.
+- CPU-heavy worker jobs (page raster, thumbnail, text extraction) are
+  serialized by a queue.  The handlers are async and yield between tiles, so
+  without the queue a sidebar thumbnail could run inside the first page's
+  render and delay its paint.  Cancellation stays outside the queue and still
+  lands immediately.
+- A whole page is rendered and uploaded once when it fits, and the viewer no
+  longer reserves a full-size canvas per page: page canvases start at 1x1 and
+  are sized by the worker on first render, and `.page` uses
+  `content-visibility: auto`.  Opening a long document now costs work
+  proportional to the visible pages, not to page count.
+
 ## Reproduce
 
 ```sh
