@@ -1,0 +1,120 @@
+# WebAssembly / browser performance baseline
+
+> 2026-12-20.  Measured pass on the wasm display and data-processing paths.
+> Reference peers: PdfCraft's web build (`.cargo/config.toml` enables
+> `+simd128` for wasm) and Darkline/hayro (runtime SIMD dispatch in the image
+> decoders).  The clip change is shared with native.  Every change below is
+> raster- or adapter-side; layout geometry and text extraction are unchanged,
+> which is what layout-preserving translation depends on.
+
+## Method
+
+`tools/bench-wasm.sh` builds `torcular-web` for
+`wasm32-unknown-unknown`, emits Node bindings with `wasm-bindgen --target
+nodejs`, and runs `tools/bench-wasm.mjs`.  Node executes the same wasm module
+the browser loads, so the measured CPU paths (parse, display list, raster,
+text extraction, search, thumbnails) are the browser's paths without a DOM or
+a headless browser.  `render` is one cold 96-dpi full-page raster; `warm` is
+the same page again against the display/raster caches.
+
+Corpus (five shapes; first eight pages each):
+
+| file | shape |
+|---|---|
+| `1710.02187.pdf` | text-heavy academic paper, 5 pages |
+| `10228056.pdf` | figure-heavy survey; page 5 has 12,306 tiny images |
+| `125944523.pdf` | CMYK / vector cover, 5 pages |
+| `2303.17568.pdf` | 21 MB, 30 pages, large mixed content |
+| `gpt-llm-latest.pdf` | translated sample, 14 pages |
+
+## Results
+
+One representative run, medians per file, milliseconds (repeated runs stay
+within ±8%; the 12k-image page dominates the variance):
+
+| metric | scalar baseline | current | change |
+|---|---:|---:|---:|
+| mean page render (5 files) | 203 | 150 | **−26%** |
+| `1710.02187` render | 210 | 133 | −37% |
+| `10228056` render | 348 | 279 | −20% |
+| `125944523` render | 189 | 145 | −23% |
+| `2303.17568` render | 146 | 108 | −26% |
+| `gpt-llm-latest` render | 123 | 71 | −42% |
+| cold render, `10228056` page 5 | 17.4 s | 2.38 s | **7.3×** |
+| zoom re-render, `10228056` page 5 (110-130 dpi) | 3.5-3.9 s | 0.41-0.52 s | **~8×** |
+| open / text / search / thumb | — | — | unchanged within noise |
+
+The pathological page (12,306 separate 3–6 px images, 25,548 clips) is where
+both changes matter most: SIMD accelerates the tiny decode/composite kernels,
+and the clip change removes a page-sized mask per clip.  Ordinary pages move
+by 20–42%.
+
+Text-layer parity: `page_text_items` JSON is byte-identical between the
+scalar baseline and the current build on every tested page (1710, 125944523,
+10228056; three more documents under the native A/B).  Raster parity:
+`10228056` page 5 differs from the pre-clip renderer by MAE 0.000091 (max
+channel 5, no pixel above 8) from crop-edge rounding; seven other documents
+are byte-identical.  The native corpus gates are untouched because
+`.cargo/config.toml` only adds `+simd128` for `wasm32-unknown-unknown`.
+
+Bundle size is unchanged within build noise (about 12.2 MB after the existing
+`wasm-opt -Oz` step); `-O3` measured only ~3% faster than `-Oz`, so the size
+default stays.
+
+## What changed
+
+1. **`.cargo/config.toml` enables `+simd128` for wasm.**  tiny-skia already
+   has a `simd128` implementation, but it is behind
+   `cfg(target_feature = "simd128")` and was never compiled in.  Browser
+   WebAssembly has no runtime feature detection, so this has to be a build
+   flag.  PdfCraft's web build does the same.
+2. **The web adapter consumes the finished pixmap instead of copying it.**
+   `render()` already flattens onto white, so every pixel is opaque;
+   `straight_alpha` was allocating a second page-sized vector and scanning it
+   to un-premultiply a no-op.  `straight_alpha_owned` takes the pixmap's
+   buffer (`torcular_render::Pixmap` is re-exported for this) and only runs
+   the un-premultiply loop if a non-opaque pixel appears.
+3. **Worker uploads a page once.**  A page that fits one raster (≤ 48 MB and
+   ≤ 4096 px per side) is rendered and uploaded in a single call; on WebGL it
+   is one texture upload instead of one per 256 px tile, which also removes
+   seams from `LINEAR` filtering across tile edges.  Larger pages keep the
+   bounded tile loop.  The `Uint8Array` returned by wasm-bindgen is wrapped in
+   a view for `ImageData` and passed to `texImage2D` directly, removing the
+   second per-tile copy.
+4. **Clip masks are bounded by the clip region (native + wasm).**  The
+   renderer allocated a page-sized `Mask` for every clip (and a second one to
+   combine with a parent), so 25,548 clips on page 5 walked the page 25,548
+   times.  A clip whose subtree is one normal-blend paint is now rendered into
+   a pixmap sized to the clip bounds and composited back with SourceOver
+   (associative, so exact); an integral rectangular clip needs no mask, and a
+   full-canvas rectangle is a no-op.  See `performance-hot-paths.md` #105.
+5. **hayro's JBIG2/JPEG 2000 SIMD is enabled.**  The workspace MSRV moved to
+   1.89 to compile `fearless_simd`; scanned documents now reach the vector
+   decoders on both native and wasm.
+6. **Image-cache hits are O(1).**  A hit rewrote the LRU order with an
+   `order.retain` over every cached image, so a page with 12,304 images spent
+   seconds there on each zoom re-render.  Hits now leave the order alone
+   (FIFO eviction); page 5 zoom re-render drops from 3.5-3.9 s to 0.41-0.52 s.
+   See `performance-hot-paths.md` #106.
+7. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
+   removes the `target_features` section, so binaryen cannot infer SIMD /
+   bulk-memory / saturating-float; the bundle step now passes the matching
+   `--enable-*` flags and accepts `TORCULAR_WASM_OPT_LEVEL` (default `-Oz`).
+
+## Reproduce
+
+```sh
+# current build (SIMD on)
+tools/bench-wasm.sh ../test-corpus/*.pdf
+
+# scalar baseline for an A/B
+tools/bench-wasm.sh --no-simd ../test-corpus/*.pdf
+
+# a single file, reusing an existing binding directory
+TORCULAR_BENCH_BINDINGS=target/wasm-bench-node \
+  node tools/bench-wasm.mjs /path/to/pkg file.pdf
+```
+
+Keep the harness in sync with the browser: if a new hot path is added to
+`worker.js`, add its Rust entry point to `tools/bench-wasm.mjs` so the
+baseline keeps covering it.

@@ -1,0 +1,14 @@
+# WebAssembly SIMD (128-bit) for the browser build.
+#
+# The render hot path (tiny-skia's blend/coverage pipeline) and the image
+# decoders (hayro JBIG2/JPEG 2000 through fearless_simd) only instantiate
+# their vector kernels when the target feature is enabled.  Every browser
+# that ships WebAssembly today also ships SIMD, and wasm has no runtime
+# feature detection, so enabling it at compile time is the only way to reach
+# those kernels.  This mirrors the reference projects (PdfCraft enables
+# `+simd128` for its web build).
+#
+# Raster output can differ from the scalar build by at most one 8-bit step on
+# antialiased edges; layout geometry and text extraction are unchanged.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

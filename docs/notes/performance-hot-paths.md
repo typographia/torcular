@@ -1,6 +1,7 @@
 # Torcular performance — measured hot paths
 
-> See also: [[TODO]], [[production-gap-vs-pdfjs]]
+> See also: [[TODO]], [[production-gap-vs-pdfjs]], [[wasm-performance]] (the
+> wasm/browser baseline: `tools/bench-wasm.sh`)
 
 A first profiling pass on the read/render pipeline (2026-11-14).  The goals
 were to remove accidental work rather than change the rendering model: every
@@ -1556,6 +1557,64 @@ reusing one operand vector across pages, were within measurement noise; both
 were reverted.  Replacing the name terminator scan, hex-pair decoding and the
 `space` fast path with table-driven variants was neutral or slower and was
 reverted as well.
+
+### 105. Clip masks only over the clip region
+
+`DrawOp::Clip` allocated a full-page `tiny_skia::Mask` per clip, filled the
+clip path into it and, for a nested clip, allocated a second full-page mask
+and combined the two entry by entry.  A figure assembled from thousands of
+cell clips is therefore O(clips x page area): the page 5 of `10228056.pdf`
+has 25,548 clips (12,304 `clip -> clip -> image` cells) and spent 3.20 s in
+`draw_ops` alone, 2.4 s of it in mask allocation, zeroing and combining.
+
+tiny-skia requires a `Mask` to have exactly the pixmap's size, so a smaller
+mask is not expressible.  The renderer now detects a clip whose subtree is
+exactly one normal-blend paint (`single_normal_leaf`, Path with both fill and
+stroke excluded, groups/soft masks/StencilMask excluded).  For such a clip
+`(paint * mask) over backdrop` equals `masked paint over backdrop`, so the
+subtree can be rendered into a pixmap sized to the clip bounds and composited
+back with SourceOver; SourceOver is associative, so the two are the same
+layer.  An integral rectangular clip needs no mask at all, and a rectangle
+covering the canvas is a no-op clip.
+
+Measured on `10228056.pdf` page 5 (native, serial, same pixels):
+
+| | before | after |
+|---|---:|---:|
+| `draw_ops` | 3,202 ms | 894 ms |
+| whole render (serial) | 1.83 s | 1.25 s |
+| wasm render (SIMD, page 5) | 5.85 s | 2.38 s |
+| wasm render vs scalar baseline | 17.4 s | 2.38 s (7.3x) |
+
+Pixel parity: the page differs from the previous renderer by MAE 0.000091,
+max channel 5, no pixel above 8 (crop-edge rounding); seven other documents
+tested are byte-identical.  Text-layer JSON is unchanged on all of them.
+
+### 106. Image cache hits are O(1)
+
+The decoded-image cache is an LRU: `HashMap<ImageCacheKey, Entry>` plus a
+`VecDeque<Key>` order.  A hit did `order.retain(|k| *k != key)` and then
+`push_back`, i.e. walked the whole cache for every reused image.  That is
+quadratic for a page with thousands of images: `10228056.pdf` page 5 has
+12,304 images, so zooming (a new dpi invalidates the raster cache and
+re-walks the display list) spent seconds in the cache bookkeeping alone.
+
+Hits no longer rewrite the order; eviction is insertion-order (FIFO), which is
+enough for a bounded performance cache.  A stale entry still removes its key
+from the order, which is rare.  Pixels are unchanged.
+
+Wasm, 96 dpi then re-render at 110/120/130/96 dpi:
+
+| `10228056` page 5 | before | after |
+|---|---:|---:|
+| first 96 dpi render | 2.5 s | 2.45 s |
+| 110 dpi re-render | 3.54 s | 0.47 s |
+| 120 dpi re-render | 3.83 s | 0.47 s |
+| 130 dpi re-render | 3.91 s | 0.52 s |
+| back to 96 dpi | 3.46 s | 0.41 s |
+
+Typical pages gain 5-10% on zoom (`2303.17568`: 102 ms -> 88 ms at 120 dpi);
+the cost was invisible when a page had few distinct images.
 
 ## Remaining opportunities
 
