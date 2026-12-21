@@ -189,6 +189,11 @@ default stays.
    display bytes 15.9 -> 13.9 MB (−2.0 MB, −55% vs the original 30.9 MB);
    render/GPU/SVG consumers iterate the compact form directly and checked
    pages stay byte-identical.
+25. **Clip scratch buffers are pooled.**  Single-leaf clips reuse a
+   thread-local cropped pixmap and mask pair (zeroed in place, capped at eight
+   entries and 1 MB each) instead of allocating and freeing ~24k pairs on
+   `10228056` page 5; wasm raster drops to ~545–610 ms on the reference run
+   and pixels stay byte-identical.
 
 ## Perceived latency ("instant")
 
