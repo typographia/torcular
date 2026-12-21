@@ -59,8 +59,9 @@ page 7: box [59.96,595.65,552.06,681.55] lines 9 rows 8 sample "# of TokensModel
 - Tiling guard: fewer than 2 cells or total cell area > 1.35 × region area
   is rejected (overlapping hallucinated grids on charts).
 
-Environment used: `~/src.pdfium/ort-head/.venv` (CPython 3.10 +
-onnxruntime 1.23.2 + numpy + Pillow + PyMuPDF 1.28.2).
+Environment used: CPython 3.10 + onnxruntime 1.23.2 + numpy + Pillow +
+PyMuPDF 1.28.2.  The model is archived at `../models/slanet-plus.onnx`
+(`TORCULAR_MODELS` or `--model` override the default path).
 
 ## Engine side
 

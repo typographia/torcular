@@ -6,17 +6,15 @@ table-structure model and writes the `torcular-cell-grid-v1` JSON the
 engine consumes.  The model and its runtime live OUTSIDE the Rust build on
 purpose: the engine never runs ONNX itself, it only reads the cell grid.
 
-Environment (onnxruntime needs a CPython with wheels — the ort-head venv
-already carries onnxruntime + numpy + Pillow, so only PyMuPDF was added):
+Environment (onnxruntime needs a CPython with wheels):
 
-    uv venv --python 3.10 ~/src.pdfium/ort-head/.venv
-    uv pip install --python ~/src.pdfium/ort-head/.venv/bin/python \
-        pymupdf onnxruntime numpy pillow
+    uv venv --python 3.10 .venv
+    uv pip install --python .venv/bin/python pymupdf onnxruntime numpy pillow
 
 Model (7.4 MB):
 
     modelscope.cn/models/RapidAI/RapidTable -> slanet-plus.onnx
-    default path: ~/src.pdfium/ort-head/models/slanet-plus.onnx
+    default path: ../models/slanet-plus.onnx (or TORCULAR_MODELS / --model)
 
 Usage:
 
@@ -45,7 +43,10 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 MAX_LEN = 488
-DEFAULT_MODEL = str(Path.home() / "src.pdfium/ort-head/models/slanet-plus.onnx")
+DEFAULT_MODEL = str(
+    Path(os.environ.get("TORCULAR_MODELS", Path(__file__).resolve().parents[2] / "models"))
+    / "slanet-plus.onnx"
+)
 
 
 def parse_pages(spec: str, page_count: int):
