@@ -34,12 +34,12 @@ within ±8%; the 12k-image page dominates the variance):
 
 | metric | scalar baseline | current | change |
 |---|---:|---:|---:|
-| mean page render (5 files) | 203 | 122 | **−40%** |
-| `1710.02187` render | 210 | 138 | −34% |
-| `10228056` render | 348 | 207 | −41% |
-| `125944523` render | 189 | 104 | −45% |
-| `2303.17568` render | 146 | 121 | −17% |
-| `gpt-llm-latest` render | 123 | 41 | −67% |
+| mean page render (5 files) | 203 | 112 | **−45%** |
+| `1710.02187` render | 210 | 115 | −45% |
+| `10228056` render | 348 | 190 | −45% |
+| `125944523` render | 189 | 102 | −46% |
+| `2303.17568` render | 146 | 115 | −21% |
+| `gpt-llm-latest` render | 123 | 39 | −68% |
 | cold render, `10228056` page 5 | 17.4 s | 1.2 s | **14×** |
 | zoom re-render, `10228056` page 5 (110-130 dpi) | 3.5-3.9 s | 0.41-0.52 s | **~8×** |
 | open / text / search / thumb | — | — | unchanged within noise |
@@ -144,11 +144,30 @@ default stays.
 17. **Heavy pages stream in horizontal bands.**  `renderRegion(page, dpi,
    x, y, w, h)` rasterises a region without touching the full-page raster
    cache; `worker.js` calls `preparePage` and, when the display list is
-   >= 4 MB or the bitmap >= 2 MPx, renders 96 px bands (4-16) and uploads each
-   as it finishes.  `10228056` page 5 at 96 dpi: display build 541 ms, full
-   render 1015 ms; banded first paint at 745 ms (541 + 204), all 11 bands
-   1146 ms, so first paint is ~2x earlier for +13% total work.  Ordinary
+   >= 4 MB or the bitmap >= 2 MPx, renders 96 px bands (4-16) and
+   uploads each as it finishes.  `10228056` page 5 at 96 dpi: display build
+   ~500 ms, full render ~650 ms; banded first paint at ~700 ms, all bands
+   ~1.1 s, so first paint is ~2x earlier for some extra total work.  Ordinary
    pages keep the single render/upload path.
+18. **Glyph bitmaps are shared across colours as coverage masks.**  Unclipped
+   fill-only glyphs cache a 1-byte-per-pixel coverage `Mask` keyed by shape
+   hash and device scale (no fill colour), instead of a pre-tinted RGBA
+   pixmap: the same raster is reused for every colour and page, the 8 MB
+   glyph budget holds ~4x as many glyphs, and tint blending matches the old
+   pixmap within 1 step on semi-transparent fills (byte-identical renders on
+   the checked corpus).  Clipped glyphs keep the pre-tinted pixmap path so the
+   outer clip mask still applies.
+19. **Glyph cache hits skip path construction.**  The cache lookup now happens
+   before `build_path`/`build_clip_path_segments`, so a repeated glyph blits
+   its cached mask without rebuilding the tiny-skia path; glyph-run shift
+   lookup is a cursor instead of an O(n^2) position scan.  Five-file wasm mean
+   render 120 -> 112 ms; `1710` page 1 cold render 131 -> 115 ms.
+20. **Display-list vectors no longer over-allocate.**  The first push into an
+   empty frame allocated four `DrawOp`s (672 bytes); figure-heavy pages nest
+   ~20k one-op clip frames.  Frames now reserve exactly one op, are shrunk
+   when closed, and the top-level list is shrunk at finish.  `10228056`
+   page 5 display bytes 30.9 -> 16.9 MB (−45%), display build ~540 -> ~500 ms,
+   pixels byte-identical.
 
 ## Perceived latency ("instant")
 
