@@ -211,6 +211,12 @@ default stays.
    quad) before the high-resolution bands start.  The page layout is visible
    immediately; bands overwrite the preview with sharp pixels.  The preview
    also warms the decoded-image cache for the following bands.
+29. **Clipped glyphs share the coverage-mask cache too.**  The tinted-pixmap
+   glyph cache is gone: every cacheable fill-only glyph uses a 1-byte
+   coverage mask, and an outer clip mask is multiplied in the same blit pass
+   (two-stage quantisation matches the old draw path within 1 step; checked
+   pages byte-identical).  Clipped/colour-varied text no longer allocates
+   per-colour pixmaps and gains the full 8 MB mask budget.
 
 ## Perceived latency ("instant")
 
