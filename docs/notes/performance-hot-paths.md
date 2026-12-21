@@ -1667,6 +1667,34 @@ A real fix would clone into an exact-capacity buffer while keeping the path
 buffer reusable (e.g. swap with a recycled `Vec` and shrink the result), but
 the clone itself is not the measured bottleneck.
 
+### 110. Clip paths are stored in compact f32 coordinates
+
+A clip path is rendering-only: it is never written back, and the rasteriser
+converts every point to `f32` page points before building the tiny-skia path.
+It was stored as the same `PathSegment` the layout/writer use, i.e. `i64`
+micro-points (`Point` = 16 bytes; a `CubicTo` segment = 56 bytes).
+
+`PathSegment` is now generic over its point type (`PathSegment<P = Point>`,
+so existing users are unchanged), and `DrawOp::Clip` holds a `ClipPath` of
+`PathSegment<ClipPoint>` where `ClipPoint` is two `f32`s.  The conversion is
+the exact `x as f32 / 1e6` the renderer already did, so pixels are identical;
+only the stored width halves (a `MoveTo`/`LineTo` 24 -> 12 bytes, a `CubicTo`
+56 -> 28).
+
+On `10228056` page 5:
+
+| | before | after |
+|---|---:|---:|
+| display list (estimated) | 41.3 MB | 36.2 MB |
+| wasm memory after render | 90.3 MB | 85.5 MB |
+| native peak RSS | 93 MB | 87-88 MB |
+| display build (wasm) | ~414 ms | ~385 ms |
+
+Pixels are byte-identical on the checked pages and across the four test
+documents.  Stronger quantisation (e.g. 1/8-pt `i16` offsets) was rejected:
+at 1/8 pt a clip edge can move by a visible fraction of a device pixel at 300+
+dpi, while `f32` is exactly what the rasteriser consumes anyway.
+
 ## Remaining opportunities
 
 - **Encrypted multi-page scans**: single-page encrypted reads are lazy;

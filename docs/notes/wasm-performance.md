@@ -110,7 +110,14 @@ default stays.
    weight table per image placement; a bounded cache keyed by
    (dest, source, interpolate) is 1.9x faster on a synthetic 12k-placement
    workload with repeated sizes (no pixel change).
-10. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
+10. **Clip paths are compact f32 (`performance-hot-paths.md` #110).**
+    Display list 41.3 -> 36.2 MB on page 5, wasm memory 90 -> 85.5 MB,
+    pixels identical.
+11. **Item-level text layers are cached per page.**  `page_text_items`
+    rebuilt the layout and thousands of JS objects on every zoom/rotate
+    rebuild; a 4-page cache (cleared with `clearCache("text")`/`forgetPage`)
+    turns a repeat call from ~48-73 ms into ~0.03 ms.
+12. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
    removes the `target_features` section, so binaryen cannot infer SIMD /
    bulk-memory / saturating-float; the bundle step now passes the matching
    `--enable-*` flags and accepts `TORCULAR_WASM_OPT_LEVEL` (default `-Oz`).
