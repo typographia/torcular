@@ -242,6 +242,11 @@ default stays.
    `clearCache("images"/"all")`) and now also shares its `FontCache` across
    pages.  Cache misses fall back to normal parsing; resource-named colour
    spaces bypass the cache.
+34. **Glyph masks live in one packed arena.**  The 8 MB glyph cache stores
+   mask bytes consecutively in a single `Vec<u8>` and map entries are small
+   `Copy` descriptors (offset/size/left/top), removing one heap allocation and
+   an `Arc` refcount pair per cached glyph; clipped glyphs share the same
+   arena.  Text page render stays byte-identical.
 
 ## Perceived latency ("instant")
 
