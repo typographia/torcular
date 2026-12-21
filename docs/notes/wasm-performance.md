@@ -34,12 +34,12 @@ within ±8%; the 12k-image page dominates the variance):
 
 | metric | scalar baseline | current | change |
 |---|---:|---:|---:|
-| mean page render (5 files) | 203 | 127 | **−37%** |
-| `1710.02187` render | 210 | 128 | −39% |
-| `10228056` render | 348 | 230 | −34% |
-| `125944523` render | 189 | 103 | −45% |
-| `2303.17568` render | 146 | 130 | −11% |
-| `gpt-llm-latest` render | 123 | 43 | −65% |
+| mean page render (5 files) | 203 | 122 | **−40%** |
+| `1710.02187` render | 210 | 138 | −34% |
+| `10228056` render | 348 | 207 | −41% |
+| `125944523` render | 189 | 104 | −45% |
+| `2303.17568` render | 146 | 121 | −17% |
+| `gpt-llm-latest` render | 123 | 41 | −67% |
 | cold render, `10228056` page 5 | 17.4 s | 1.2 s | **14×** |
 | zoom re-render, `10228056` page 5 (110-130 dpi) | 3.5-3.9 s | 0.41-0.52 s | **~8×** |
 | open / text / search / thumb | — | — | unchanged within noise |
@@ -121,7 +121,11 @@ default stays.
     Glyphs whose outline hash matches reuse a device-space pixmap at the
     snapped origin; text pages drop ~16% (103 -> 87 ms) with text edges
     within 1-2 8-bit steps.
-13. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
+13. **Shared normalised glyph outlines** (`performance-hot-paths.md` #112).
+    Fill-only glyphs share one `Arc<GlyphOutline>` per (font, glyph, size,
+    transform); `1710` page 1 display list 5.39 -> 0.79 MB (-85%), build
+    128 -> 95 ms, pixels within 1 step.
+14. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
    removes the `target_features` section, so binaryen cannot infer SIMD /
    bulk-memory / saturating-float; the bundle step now passes the matching
    `--enable-*` flags and accepts `TORCULAR_WASM_OPT_LEVEL` (default `-Oz`).

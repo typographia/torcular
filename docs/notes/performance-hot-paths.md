@@ -1718,6 +1718,36 @@ antialiased text edges can differ from the direct path by 1-2 8-bit steps
 (~0.02-0.16% of bytes on the checked pages); geometry and text extraction are
 unchanged.
 
+### 112. Shared normalised glyph outlines (`DrawOp::GlyphPath`)
+
+The wasm build has no FreeType, so fill-only text was materialised as one
+`DrawOp::Path` with a fresh outline `Vec<PathSegment>` per glyph occurrence.
+On `1710.02187` page 1 that is 3,996 glyphs and **5.39 MB** of display list for
+one text page; pdfium (bitmap glyph ops referencing a shared face) and pdf.js
+(operator lists referencing fonts) store glyph geometry once, not per
+occurrence.
+
+Fill-only glyphs (mode 0, no pattern/shading) now emit
+`DrawOp::GlyphPath { outline: Arc<GlyphOutline>, origin, fill, blend, glyph }`.
+The outline is normalised to the glyph origin in compact f32 page points and
+interned per interpreter by `(font Arc, code, code length, glyph_to_user
+linear bits, font size, h-scale, rise)`.  The renderer builds the tiny-skia
+path from the relative outline and places it at `origin`; glyph-run snapping
+translates `origin`, and the raster cache works unchanged (the relative
+geometry is exactly what the cache keys on).  SVG, GPU, docmodel, XFA path
+collectors and region/rule detection learned the new variant; stroked or
+patterned text keeps `Path`.
+
+| wasm display list | before | after |
+|---|---:|---:|
+| `1710.02187` page 1 (3,996 glyphs) | 5.39 MB | **0.79 MB** |
+| `gpt-llm-latest` page 1 | 1.52 MB | **0.69 MB** |
+| `10228056` page 5 | 37.3 MB | **32.3 MB** |
+
+`1710` page 1: display build 128 -> 95 ms, raster 165 -> 157 ms, zoom
+re-render 160 -> 148 ms.  Pixels differ from the previous build by at most one
+8-bit step (f32 normalisation rounding); text geometry is unchanged.
+
 ## Remaining opportunities
 
 - **Encrypted multi-page scans**: single-page encrypted reads are lazy;
