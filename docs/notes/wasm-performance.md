@@ -183,6 +183,12 @@ default stays.
    without temporary point/subpath vectors, removing several allocations per
    clip and path during display-list construction; glyph mask blits also take
    an opaque-pixel fast path.  Checked pages stay byte-identical.
+24. **Compact `ClipPath` command stream.**  Clip paths store a byte command
+   stream (`move`/`line`/`cubic`/`close`) plus a padded-free `f32` point list
+   instead of `PathSegment` values (28 B per segment).  `10228056` page 5
+   display bytes 15.9 -> 13.9 MB (−2.0 MB, −55% vs the original 30.9 MB);
+   render/GPU/SVG consumers iterate the compact form directly and checked
+   pages stay byte-identical.
 
 ## Perceived latency ("instant")
 
