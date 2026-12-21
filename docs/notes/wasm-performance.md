@@ -194,6 +194,11 @@ default stays.
    entries and 1 MB each) instead of allocating and freeing ~24k pairs on
    `10228056` page 5; wasm raster drops to ~545–610 ms on the reference run
    and pixels stay byte-identical.
+26. **`DrawOp` shrunk 168 -> 128 bytes.**  The `Path` variant's rare
+   `Option<GlyphSnap>` is boxed (fill-only text uses `GlyphPath`; production
+   `Path` ops always carry `None`), dropping the enum by 40 B per op.
+   `10228056` page 5 display bytes 13.9 -> 13.0 MB (now −58% vs the original
+   30.9 MB); checked pages stay byte-identical.
 
 ## Perceived latency ("instant")
 
