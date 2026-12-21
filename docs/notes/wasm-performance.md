@@ -234,6 +234,14 @@ default stays.
    buffers up to 8KB in one pass (previously first/last 4KB could overlap);
    full byte comparison still guards hits.  On `10228056` page 5 the reference
    wasm run is now display build ~365–480 ms and raster ~275–345 ms.
+33. **Parsed image XObjects and fonts are reused across pages.**  A bounded
+   (4 MB / 256 entries, FIFO) `ImageCache` in the content crate is keyed by
+   `ObjectId` plus pinned default-colour-space profile identities, so pages
+   sharing an image skip decompression/colour resolution and reuse one
+   `Arc<ImageData>`; `TorcularDocument` owns the cache (cleared by
+   `clearCache("images"/"all")`) and now also shares its `FontCache` across
+   pages.  Cache misses fall back to normal parsing; resource-named colour
+   spaces bypass the cache.
 
 ## Perceived latency ("instant")
 
