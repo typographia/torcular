@@ -229,6 +229,11 @@ default stays.
    buffer through `as_chunks_mut::<4>()` (and a palette LUT for indexed images
    larger than 256 pixels), removing per-pixel `extend_from_slice` calls;
    checked pages stay byte-identical.
+32. **Image-data interner hashes 8 bytes per round.**  The weak cross-page
+   image-buffer memo mixes `u64` words instead of single bytes and hashes
+   buffers up to 8KB in one pass (previously first/last 4KB could overlap);
+   full byte comparison still guards hits.  On `10228056` page 5 the reference
+   wasm run is now display build ~365–480 ms and raster ~275–345 ms.
 
 ## Perceived latency ("instant")
 
