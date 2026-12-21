@@ -202,9 +202,10 @@ default stays.
 27. **Heavy-page bands start at the visible viewport.**  The viewer sends the
    visible slice of a page with its render request; `worker.js` plans 96 px
    bands with visible bands first (split at the visible top), a 48 px first
-   band, and the rest ordered outward from the viewport.  Every band still
-   covers the page exactly once, so the finished canvas is unchanged while a
-   scrolled-to page begins painting at its visible slice.
+   band, the rest ordered outward from the viewport and later consecutive
+   bands coalesced up to 192 px to cut repeated display-list walks.  Every
+   band still covers the page exactly once, so the finished canvas is
+   unchanged while a scrolled-to page begins painting at its visible slice.
 28. **Quarter-scale first frame before bands.**  For heavy pages the worker
    renders a full-page frame at 1/4 dpi (`renderRegion`) and uploads it
    stretched across the canvas (Canvas2D `drawImage` / WebGL full-viewport
