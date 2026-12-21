@@ -218,6 +218,10 @@ default stays.
    (two-stage quantisation matches the old draw path within 1 step; checked
    pages byte-identical).  Clipped/colour-varied text no longer allocates
    per-colour pixmaps and gains the full 8 MB mask budget.
+30. **Nearest-neighbour image stretch uses a flat source-index table.**  The
+   cached stretch table stores nearest source indices in one `u32` array and
+   the magnify hot loop zips destination 4-byte pixels against source rows,
+   avoiding nested `Vec` lookups per pixel.  Checked pages stay byte-identical.
 
 ## Perceived latency ("instant")
 
