@@ -129,6 +129,26 @@ default stays.
    removes the `target_features` section, so binaryen cannot infer SIMD /
    bulk-memory / saturating-float; the bundle step now passes the matching
    `--enable-*` flags and accepts `TORCULAR_WASM_OPT_LEVEL` (default `-Oz`).
+15. **Rect clips are simplified to the bbox rectangle.**  A non-zero clip
+   path that contains a rectangle subpath covering the whole bbox (plus
+   zero-area subpaths or same-winding shapes inside it) clips to that
+   rectangle; opposite-winding inner paths are kept as holes.  On
+   `10228056` page 5 this collapses 10,099 `re` + stray-`m` clip paths to the
+   rect fast path (no mask).  Pixels vs the previous renderer: MAE 0.000141,
+   0.09% of pixels >8 on the hard rect edges; MuPDF MAE moves slightly closer
+   (0.025893 -> 0.025786).
+16. **Image sample buffers are shared across pages.**  A weak, bounded
+   content-keyed store interns `ImageData.data`; pages that repeat an image
+   XObject share one `Arc<Vec<u8>>`, so the renderer's pointer-keyed decoded
+   image cache hits instead of re-decoding and display-list bytes count once.
+17. **Heavy pages stream in horizontal bands.**  `renderRegion(page, dpi,
+   x, y, w, h)` rasterises a region without touching the full-page raster
+   cache; `worker.js` calls `preparePage` and, when the display list is
+   >= 4 MB or the bitmap >= 2 MPx, renders 96 px bands (4-16) and uploads each
+   as it finishes.  `10228056` page 5 at 96 dpi: display build 541 ms, full
+   render 1015 ms; banded first paint at 745 ms (541 + 204), all 11 bands
+   1146 ms, so first paint is ~2x earlier for +13% total work.  Ordinary
+   pages keep the single render/upload path.
 
 ## Perceived latency ("instant")
 
@@ -148,6 +168,10 @@ from open to first paint:
   are sized by the worker on first render, and `.page` uses
   `content-visibility: auto`.  Opening a long document now costs work
   proportional to the visible pages, not to page count.
+- Heavy pages (display list >= 4 MB or bitmap >= 2 MPx) stream in horizontal
+  bands through `renderRegion`: the first band paints as soon as the display
+  list exists while later bands follow, roughly halving first-paint time on
+  the 12k-image survey page.
 
 ## Reproduce
 
