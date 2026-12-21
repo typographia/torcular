@@ -170,8 +170,8 @@ default stays.
    pixels byte-identical.
 21. **Redundant nested clips are dropped.**  A rectangular clip around one
    clip child whose path bbox is inside the rectangle adds no restriction
-   (the inner clip already confines every mark to its bbox); empty clip frames
-   are dropped too.  `10228056` page 5 loses 8,996 outer `re W n` frames
+   (the inner clip already confines every mark to its bbox).  `10228056`
+   page 5 loses 8,996 outer `re W n` frames
    (15.9 MB display list) and saves an intermediate clipped buffer per cell;
    checked pages stay byte-identical.
 22. **Glyph shape hashes are computed once per interned outline.**  The
