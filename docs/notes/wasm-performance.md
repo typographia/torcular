@@ -247,6 +247,154 @@ default stays.
    `Copy` descriptors (offset/size/left/top), removing one heap allocation and
    an `Arc` refcount pair per cached glyph; clipped glyphs share the same
    arena.  Text page render stays byte-identical.
+35. **`DrawOp` shrunk 128 -> 120 bytes.**  The `GlyphPath` variant duplicated
+   the glyph origin already carried in its `GlyphSnap`; consumers now read
+   `glyph.origin` directly.  `10228056` page 5 wasm display bytes drop
+   13.0 -> 12.4 MB (total -60% vs the original 30.9 MB); checked pages stay
+   pixel-identical.
+36. **Image stretch keeps taps in registers.**  The 1-4 tap area-average
+   vertical/horizontal passes use zipped source rows and no accumulator buffer
+   read/write per destination row, and nearest magnification uses the flat
+   index table.  Arithmetic is unchanged; checked pages stay within the pixel
+   gate.
+37. **Integer-translated images bypass the path-fill blitter.**  Resampled
+   images placed at integral device coordinates go through tiny-skia's identity
+   `fill_rect` path instead of constructing a translated path per image.  An
+   opaque `SourceOver` image with no mask copies rows directly; small masked
+   images (<=256 destination pixels) use a scalar fast path matching tiny-skia's
+   high-precision pattern/mask/SourceOver math instead of compiling a raster
+   pipeline for a 3x3-pixel tile (coverage 255 copies directly), small
+   semitransparent cropped clip buffers use a scalar SourceOver fast path, and
+   an opaque rect-clip buffer composites by copy; clip paths are built lazily
+   so rectangular clips never construct a tiny-skia path.  All checked pages
+   stay within the pixel gate (the 125944523 page-1
+   maximum channel difference is 1 on a handful of pixels; the other five pages
+   are byte-identical).
+38. **Indexed palettes skip per-entry vectors.**  DeviceRGB/DeviceGray indexed
+   lookup tables fill the palette directly from the lookup bytes (no `Vec<f32>`
+   allocation per entry) and borrow the lookup string instead of copying it for
+   every XObject; images are still byte-identical.
+39. **Image-buffer interner prunes only when full.**  The weak `IMAGE_DATA_MEMO`
+   ran a full-map dead-entry scan on every insert once it reached 2048 entries
+   (O(n^2) on a page with thousands of unique images).  Pruning now runs only
+   when the 4096-entry cap is reached; on `10228056` page 5 debug image parsing
+   drops 2.7 -> 0.69 s and wasm display build drops from ~420 ms to ~320 ms.
+   The vendored zlib path also reuses one `Inflate` state per header kind
+   instead of constructing one for every stream.
+40. **Small clip masks are cached by local device geometry.**  Both the
+   single-leaf cropped clip path and the general path for small canvases
+   (nested cells inside a cropped buffer) hash the clip path after mapping it
+   into local device coordinates (plus canvas size, fill rule and transformed
+   bbox) and reuse the rasterized 8-bit mask from a thread-local 8 MB /
+   8192-entry FIFO cache; repeated cells skip path construction and exact-AA
+   fill.  The cache key is the exact mapped geometry, so hits produce the same
+   mask bytes; stroke clips and rectangular clips stay on their direct paths.
+   Checked pages stay within the pixel gate (five byte-identical, one page max
+   diff 1 as before).
+41. **Adaptive follow-up bands.**  After the 48 px first band, `worker.js`
+   keeps the remaining visible bands at a 192 px cap so the viewport updates in
+   steps, while offscreen bands coalesce up to 768 px (merging adjacent bands
+   from either direction) to cut the number of `renderRegion` display-list
+   walks on tall heavy pages; the no-viewport path caps at 384 px.  Coverage
+   stays exact-once over the page.
+42. **Display-builder allocation and per-op bookkeeping cuts.**  `rectangle_path`
+   fills a fixed `[Point; 4]` instead of allocating a `Vec` for every `re`
+   operator, and `run_streaming` scans the content once for an inline-image
+   `BI` token before running the resolver's per-operation `RefCell` check on
+   ordinary content streams.  Display output is unchanged.
+43. **Per-fill glyph source tables.**  `blit_glyph_mask` precomputes the 256
+   coverage -> premultiplied source bytes for a fill colour once (thread-local
+   cache of up to 64 fills, keyed by clamped fill value bits) instead of
+   repeating four f32 multiply/add conversions for every glyph pixel.  The
+   resulting bytes and SourceOver formulas are unchanged, so text raster output
+   stays identical.  A glyph-cache hit also looks up the mask and blits inside
+   one `GLYPH_CACHE` borrow instead of borrowing the TLS cell twice.
+44. **Renderer caches use a small fast hasher.**  The decoded-image cache,
+   glyph mask cache, clip mask cache and stretch-weight table key maps now use
+   a renderer-local rotate/multiply hasher instead of std's SipHash default;
+   these maps are probed for every image, glyph and clip draw, where the hash
+   itself was measurable next to small blits.  Equality checks are unchanged,
+   so rendering stays identical.
+45. **Glyph-run snapping allocates two vectors instead of three.**
+   `glyph_run_shifts` stores the unsnapped device origins in the output shift
+   vector while snapping, holding only the snapped integer positions in one
+   temporary `Vec`; the adjustment arithmetic is unchanged, so glyph positions
+   stay byte-identical.
+46. **WebGL textures are reused by block size.**  `worker.js` keeps one
+   texture per uploaded `width x height` in the page surface and overwrites it
+   with `texSubImage2D` on subsequent bands, tiles, previews and re-renders of
+   that size instead of calling `texImage2D` every upload; the texture cache is
+   released when the canvas is resized.  Output pixels and viewport placement
+   are unchanged.
+47. **Glyph mask blits walk contiguous row slices.**  `blit_glyph_mask`
+   splits the unclipped and outer-masked cases into separate loops over row
+   slices, removing per-pixel bounds checks and the per-pixel outer-mask branch
+   for ordinary text; the source-over helper keeps the same arithmetic and
+   rounding.
+48. **Page flattening is one in-place pass.**  `flatten_over_white` no longer
+   allocates a second full-page pixmap and composites the rendered result over
+   white through tiny-skia's generic pattern pipeline for every page, tile and
+   band.  It converts the premultiplied pixels to white-backed opaque pixels in
+   place with the same high-precision SourceOver formula, normalization and
+   round-ties-even store.  This removes one full-size allocation and one full
+   raster pass per render/tile/band; checked pages stay byte-identical.
+49. **Web pixel hand-off trusts the opaque flatten.**  Since `render` and
+   `render_tile` flatten onto white, `torcular-web` now takes the pixmap
+   buffer directly (`opaque_rgba_owned`) at render, region, thumbnail, tile and
+   canvas call sites instead of scanning every pixel for alpha != 255 before
+   optionally un-premultiplying.  The scan was a second full-page pass on every
+   transfer to JavaScript; the general un-premultiply helper remains for tests
+   and arbitrary premultiplied inputs.
+50. **Stretch accumulator allocated only for rare wide filters.**  The 1-4 tap
+   vertical resampling paths keep their sums in registers, so
+   `pdfium_stretch` no longer allocates and zeroes a `src_w * 4` `u32` buffer
+   for every image placement; the >4-tap fallback resizes it lazily.  This
+   removes one allocation per stretched image on pages with thousands of tiny
+   images (and up to a 32 KB zeroing pass per wide stretch).
+51. **Small stretch intermediates reuse one thread-local buffer.**  The
+   vertical-pass output buffer is taken from a thread-local scratch `Vec<u8>`
+   and returned when its capacity stays under 256 KB, removing another
+   allocation per image resample on image-dense pages; every destination row is
+   fully overwritten so stale scratch bytes are never observed.
+52. **Image buffer interner uses FxHashMap and a 16k weak-entry cap.**  The
+   content thread-local `IMAGE_DATA_MEMO` now uses the crate's `FxHashMap`
+   instead of SipHash, and holds up to 16384 weak keys before pruning/clearing;
+   the previous 4096 cap cleared midway through p5's 9236-image display build,
+   losing cross-page `Arc<ImageData>` reuse for the earlier images.
+53. **Nested clip masks intersect in place.**  When the general clip path builds
+   a fresh local mask and a parent mask exists, it now applies
+   `local = min(local, parent)` directly instead of allocating a second
+   full-canvas `Mask` and filling it; cached shared masks keep the copied
+   combine path.  This removes one mask allocation and write pass per nested
+   cell (e.g. p5's inner Clip -> Image units) with identical coverage bytes.
+54. **General clip masks reuse a small thread-local pool.**  Standalone masks
+   allocated by the general/nested clip path (and combined masks when the local
+   mask came from the cache) are taken from and returned to a per-thread pool
+   (up to 8 buffers, <= 256 KB each), mirroring the cropped clip buffer pool;
+   this removes a `Mask` allocation per nested clip cell.  Masks are still
+   zeroed before filling, and buffers are returned even when child drawing
+   fails.
+55. **Resource XObject name maps use FxHashMap.**  Per resource scope,
+   `ResourceMaps.images` and `xobject_names` changed from `BTreeMap` to
+   `FxHashMap`; p5 issues ~12k `Do` lookups with ~9k names in a page scope,
+   replacing ordered tree comparisons with hashed lookup and faster hashing.
+   Map ordering is not semantically observable here.
+56. **`DrawOp` shrunk 120 -> 112 bytes and `ClipPath` 48 -> 32 bytes.**
+   `ClipPath` now stores its command and point buffers as `Box<[u8]>` /
+   `Box<[ClipPoint]>` (two fat pointers instead of two `Vec` headers), and
+   `DrawOp::Path.stroke` is a boxed colour (`Option<Box<[f32; 4]>>`) so the
+   rare stroked path pays an allocation while all ops lose 8 bytes.  On native
+   targets every variant is <= 112 bytes and the enum discriminant sits in a
+   pointer niche (measured `DrawOp=112`, `ClipPath=32`); wasm32's smaller
+   pointer fields give a slightly different alignment, and p5's reported
+   display bytes move 12,407,337 -> 12,400,223.  Display/render/content tests
+   stay green and rendering is unchanged.
+57. **Opaque image decoders skip the premultiply scan.**  `decode_image_base`
+   and `decode_image` only walk the decoded RGBA buffer to premultiply when an
+   alpha source can exist (SMask, stencil mask, `/Matte`, `/ImageMask`,
+   `/Mask` ranges, or a JPX codestream with alpha).  Ordinary RGB/Gray/Indexed/
+   CMYK raw, DCT, CCITT and JBIG2 images are already opaque (alpha 255), so
+   their full pixel pass is skipped; image output is unchanged.
 
 ## Perceived latency ("instant")
 
