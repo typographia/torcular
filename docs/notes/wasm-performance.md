@@ -199,6 +199,12 @@ default stays.
    `Path` ops always carry `None`), dropping the enum by 40 B per op.
    `10228056` page 5 display bytes 13.9 -> 13.0 MB (now −58% vs the original
    30.9 MB); checked pages stay byte-identical.
+27. **Heavy-page bands start at the visible viewport.**  The viewer sends the
+   visible slice of a page with its render request; `worker.js` plans 96 px
+   bands with visible bands first (split at the visible top), a 48 px first
+   band, and the rest ordered outward from the viewport.  Every band still
+   covers the page exactly once, so the finished canvas is unchanged while a
+   scrolled-to page begins painting at its visible slice.
 
 ## Perceived latency ("instant")
 
