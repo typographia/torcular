@@ -222,6 +222,11 @@ default stays.
    cached stretch table stores nearest source indices in one `u32` array and
    the magnify hot loop zips destination 4-byte pixels against source rows,
    avoiding nested `Vec` lookups per pixel.  Checked pages stay byte-identical.
+31. **Raw 8-bit image decode writes fixed 4-byte pixels.**  The common
+   no-mask/no-decode RGB, Gray, CMYK and Indexed paths fill a pre-sized RGBA
+   buffer through `as_chunks_mut::<4>()` (and a palette LUT for indexed images
+   larger than 256 pixels), removing per-pixel `extend_from_slice` calls;
+   checked pages stay byte-identical.
 
 ## Perceived latency ("instant")
 
