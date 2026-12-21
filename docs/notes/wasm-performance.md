@@ -206,6 +206,8 @@ default stays.
    bands coalesced up to 192 px to cut repeated display-list walks.  Every
    band still covers the page exactly once, so the finished canvas is
    unchanged while a scrolled-to page begins painting at its visible slice.
+   Oversized pages (>48 MB raster) use the same hint to order 256 px tiles by
+   distance from the visible row range.
 28. **Quarter-scale first frame before bands.**  For heavy pages the worker
    renders a full-page frame at 1/4 dpi (`renderRegion`) and uploads it
    stretched across the canvas (Canvas2D `drawImage` / WebGL full-viewport
