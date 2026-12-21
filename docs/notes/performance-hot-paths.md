@@ -1695,6 +1695,29 @@ documents.  Stronger quantisation (e.g. 1/8-pt `i16` offsets) was rejected:
 at 1/8 pt a clip edge can move by a visible fraction of a device pixel at 300+
 dpi, while `f32` is exactly what the rasteriser consumes anyway.
 
+### 111. Fill-only glyph raster cache (the wasm outline path)
+
+`freetype-text` is a C dependency, so the wasm build draws fill-only text as
+outline `DrawOp::Path`s.  `glyph_run_shifts` already snaps each bitmap-path
+glyph origin to an integer device pixel, which means the glyph's raster
+relative to that origin is the same wherever the glyph appears at the same
+scale, rotation and colour.
+
+`GlyphSnap` now carries `shape`, a hash of the outline normalised to its
+origin, computed once when the display list is recorded.  The renderer keeps a
+bounded (8 MB) thread-local cache keyed by `(shape, transform linear, fill
+colour)`; a miss rasterises the glyph into a pixmap sized to its device
+bounds, a hit blits it with `draw_pixmap` at the snapped origin (the parent
+clip mask is applied on the blit).  Stroke glyphs, non-Normal blends,
+text above 50 device px and hand-built snaps (`shape == 0`) keep the direct
+path.
+
+On the wasm build: `1710.02187` + `gpt-llm-latest` mean page render 103 ms ->
+87 ms (-16%).  Colour is quantised through the cached premultiplied pixmap, so
+antialiased text edges can differ from the direct path by 1-2 8-bit steps
+(~0.02-0.16% of bytes on the checked pages); geometry and text extraction are
+unchanged.
+
 ## Remaining opportunities
 
 - **Encrypted multi-page scans**: single-page encrypted reads are lazy;

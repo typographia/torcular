@@ -117,7 +117,11 @@ default stays.
     rebuilt the layout and thousands of JS objects on every zoom/rotate
     rebuild; a 4-page cache (cleared with `clearCache("text")`/`forgetPage`)
     turns a repeat call from ~48-73 ms into ~0.03 ms.
-12. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
+12. **Fill-only glyph raster cache** (`performance-hot-paths.md` #111).
+    Glyphs whose outline hash matches reuse a device-space pixmap at the
+    snapped origin; text pages drop ~16% (103 -> 87 ms) with text edges
+    within 1-2 8-bit steps.
+13. **`tools/check-wasm.sh` knows the module's features.**  `strip = true`
    removes the `target_features` section, so binaryen cannot infer SIMD /
    bulk-memory / saturating-float; the bundle step now passes the matching
    `--enable-*` flags and accepts `TORCULAR_WASM_OPT_LEVEL` (default `-Oz`).
