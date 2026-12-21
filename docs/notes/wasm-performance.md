@@ -205,6 +205,12 @@ default stays.
    band, and the rest ordered outward from the viewport.  Every band still
    covers the page exactly once, so the finished canvas is unchanged while a
    scrolled-to page begins painting at its visible slice.
+28. **Quarter-scale first frame before bands.**  For heavy pages the worker
+   renders a full-page frame at 1/4 dpi (`renderRegion`) and uploads it
+   stretched across the canvas (Canvas2D `drawImage` / WebGL full-viewport
+   quad) before the high-resolution bands start.  The page layout is visible
+   immediately; bands overwrite the preview with sharp pixels.  The preview
+   also warms the decoded-image cache for the following bands.
 
 ## Perceived latency ("instant")
 
