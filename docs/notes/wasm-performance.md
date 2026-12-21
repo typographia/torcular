@@ -34,12 +34,12 @@ within ±8%; the 12k-image page dominates the variance):
 
 | metric | scalar baseline | current | change |
 |---|---:|---:|---:|
-| mean page render (5 files) | 203 | 112 | **−45%** |
-| `1710.02187` render | 210 | 115 | −45% |
-| `10228056` render | 348 | 190 | −45% |
-| `125944523` render | 189 | 102 | −46% |
-| `2303.17568` render | 146 | 115 | −21% |
-| `gpt-llm-latest` render | 123 | 39 | −68% |
+| mean page render (5 files) | 203 | 80 | **−61%** |
+| `1710.02187` render | 210 | 81 | −61% |
+| `10228056` render | 348 | 121 | −65% |
+| `125944523` render | 189 | 88 | −53% |
+| `2303.17568` render | 146 | 73 | −50% |
+| `gpt-llm-latest` render | 123 | 38 | −69% |
 | cold render, `10228056` page 5 | 17.4 s | 1.2 s | **14×** |
 | zoom re-render, `10228056` page 5 (110-130 dpi) | 3.5-3.9 s | 0.41-0.52 s | **~8×** |
 | open / text / search / thumb | — | — | unchanged within noise |
