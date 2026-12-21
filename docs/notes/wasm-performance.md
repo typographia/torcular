@@ -174,6 +174,10 @@ default stays.
    are dropped too.  `10228056` page 5 loses 8,996 outer `re W n` frames
    (15.9 MB display list) and saves an intermediate clipped buffer per cell;
    checked pages stay byte-identical.
+22. **Glyph shape hashes are computed once per interned outline.**  The
+   `GlyphOutline` carries its normalised hash; text emission no longer
+   re-hashes every occurrence of the same glyph/size nor computes a snap for
+   pattern-filled text.
 
 ## Perceived latency ("instant")
 
