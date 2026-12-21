@@ -178,6 +178,11 @@ default stays.
    `GlyphOutline` carries its normalised hash; text emission no longer
    re-hashes every occurrence of the same glyph/size nor computes a snap for
    pattern-filled text.
+23. **Allocation-free clip-plate checks and path bbox.**  `path_bbox` and the
+   rectangle-covering clip simplification scan min/max and subpath orientation
+   without temporary point/subpath vectors, removing several allocations per
+   clip and path during display-list construction; glyph mask blits also take
+   an opaque-pixel fast path.  Checked pages stay byte-identical.
 
 ## Perceived latency ("instant")
 
