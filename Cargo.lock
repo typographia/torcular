@@ -6971,6 +6971,7 @@ dependencies = [
  "torcular-display",
  "torcular-freetype",
  "torcular-layout",
+ "web-time",
 ]
 
 [[package]]
@@ -7003,6 +7004,7 @@ dependencies = [
  "torcular-write",
  "wasm-bindgen",
  "web-sys",
+ "web-time",
 ]
 
 [[package]]
