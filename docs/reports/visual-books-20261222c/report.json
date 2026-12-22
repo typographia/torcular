@@ -1,0 +1,496 @@
+{
+  "seed": 20261225,
+  "roots": [
+    "/home/nzinfo/Documents/formal.books"
+  ],
+  "samples": 20,
+  "elapsed_s": 69.7,
+  "mismatches": 1,
+  "results": [
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Boobs photo album of boobs (AoB art photo Book 6) (AoB T.K) (Z-Library).pdf",
+      "page": 491,
+      "pages": 606,
+      "torcular_ms": 3040,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.0030242168416188026,
+      "mean_channel_diff": 0.7711752946127947,
+      "max_channel_diff": 211,
+      "pixel_ratio_gt8": 0.023597649286987522,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/The Pin Up Art of Archie Dickens (Archie Dickens) (Z-Library).pdf",
+      "page": 5,
+      "pages": 48,
+      "torcular_ms": 4203,
+      "width": 827,
+      "height": 1131,
+      "size_a": [
+        827,
+        1131
+      ],
+      "size_b": [
+        827,
+        1131
+      ],
+      "mae": 0.00042062222430179144,
+      "mean_channel_diff": 0.10725866719695681,
+      "max_channel_diff": 3,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Reinforcement Learning for Sequential Decision and Optimal Control (Shengbo Eben Li) (Z-Library).pdf",
+      "page": 28,
+      "pages": 484,
+      "torcular_ms": 1982,
+      "width": 635,
+      "height": 908,
+      "size_a": [
+        635,
+        908
+      ],
+      "size_b": [
+        635,
+        908
+      ],
+      "mae": 2.194368098390396e-05,
+      "mean_channel_diff": 0.00559563865089551,
+      "max_channel_diff": 71,
+      "pixel_ratio_gt8": 1.7343647022095806e-05,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/120部有毒小说评判 (湖南大学新湖大联委图书馆小组) (Z-Library).pdf",
+      "page": 85,
+      "pages": 150,
+      "torcular_ms": 898,
+      "width": 450,
+      "height": 700,
+      "size_a": [
+        450,
+        700
+      ],
+      "size_b": [
+        450,
+        700
+      ],
+      "mae": 0.00024713352007469655,
+      "mean_channel_diff": 0.06301904761904761,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Real Doll - Transgender, Sissy Boy (Nikki Crescent) (Z-Library).pdf",
+      "page": 37,
+      "pages": 48,
+      "torcular_ms": 640,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 6.125630584973145e-06,
+      "mean_channel_diff": 0.001562035799168152,
+      "max_channel_diff": 8,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Rock Hard - Crossdressing, Sissification (Nikki Crescent) (Z-Library).pdf",
+      "page": 20,
+      "pages": 47,
+      "torcular_ms": 1575,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 4.405356914007433e-05,
+      "mean_channel_diff": 0.011233660130718954,
+      "max_channel_diff": 76,
+      "pixel_ratio_gt8": 0.00010908719548425431,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/A Boy Gets Pregnant (Nikki Crescent) (Z-Library).pdf",
+      "page": 15,
+      "pages": 57,
+      "torcular_ms": 1604,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 1.1559510910721983e-06,
+      "mean_channel_diff": 0.0002947675282234106,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Cooking the French Way (Lynne Marie Waldee) (Z-Library).pdf",
+      "page": 68,
+      "pages": 73,
+      "torcular_ms": 1085,
+      "width": 708,
+      "height": 828,
+      "size_a": [
+        708,
+        828
+      ],
+      "size_b": [
+        708,
+        828
+      ],
+      "mae": 0.0001568496336005403,
+      "mean_channel_diff": 0.03999665656813778,
+      "max_channel_diff": 5,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/NOTE 変態王子と笑わない猫。 カントクアートワークス (カントク) (Z-Library).pdf",
+      "page": 104,
+      "pages": 123,
+      "torcular_ms": 12355,
+      "width": 1810,
+      "height": 2560,
+      "size_a": [
+        1810,
+        2560
+      ],
+      "size_b": [
+        1810,
+        2560
+      ],
+      "mae": 0.0002734967433105839,
+      "mean_channel_diff": 0.0697416695441989,
+      "max_channel_diff": 2,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/百科通识系列套装：一日简史（共15本）（牛津大学原版，国内学者倾力翻译，通俗易懂，最受欢迎的通识读本，每天1小时，与自己在一起） (百科通... (Z-Library).pdf",
+      "page": 477,
+      "pages": 2326,
+      "torcular_ms": 1415,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.0002012962914419085,
+      "mean_channel_diff": 0.05133055431768667,
+      "max_channel_diff": 255,
+      "pixel_ratio_gt8": 0.0016154188948306596,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Wedding Belle (Charlotte Bellfleur) (Z-Library).pdf",
+      "page": 22,
+      "pages": 38,
+      "torcular_ms": 2105,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 2.7883598379250453e-06,
+      "mean_channel_diff": 0.0007110317586708865,
+      "max_channel_diff": 3,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/许渊冲英译中国传统文化经典（百岁版21种26册，美得让人窒息的中国传统诗词，诺贝尔文学奖候选人、翻译家、许渊冲教授亲译的英语学习经典！）... (Z-Library).pdf",
+      "page": 4890,
+      "pages": 8301,
+      "torcular_ms": 1448,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.0004691250014563164,
+      "mean_channel_diff": 0.11962687537136067,
+      "max_channel_diff": 73,
+      "pixel_ratio_gt8": 0.0038911634729649437,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Object-Process Methodology A Holistic Systems Paradigm (Dov Dori) (Z-Library).pdf",
+      "page": 67,
+      "pages": 466,
+      "torcular_ms": 8564,
+      "width": 586,
+      "height": 889,
+      "size_a": [
+        586,
+        889
+      ],
+      "size_b": [
+        586,
+        889
+      ],
+      "mae": 9.671547531162098e-05,
+      "mean_channel_diff": 0.02466244620446335,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/知识社会史（下卷）：从《百科全书》到维基百科 (Burke, Peter 彼得·伯克 汪一帆(译) 赵博囡(译)) (Z-Library).pdf",
+      "page": 177,
+      "pages": 401,
+      "torcular_ms": 9299,
+      "width": 530,
+      "height": 855,
+      "size_a": [
+        530,
+        855
+      ],
+      "size_b": [
+        530,
+        855
+      ],
+      "mae": 8.35891677646453e-05,
+      "mean_channel_diff": 0.021315237779984553,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/爱问百科来自美国的十万个为什么(套装共7册) ( etc.) (Z-Library).pdf",
+      "page": 2020,
+      "pages": 2684,
+      "torcular_ms": 2672,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.0021339903868558712,
+      "mean_channel_diff": 0.5441675486482471,
+      "max_channel_diff": 233,
+      "pixel_ratio_gt8": 0.019012505570409982,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Heikki Immonen A4.pdf",
+      "page": 153,
+      "pages": 263,
+      "torcular_ms": 2079,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 1.586814242150404e-05,
+      "mean_channel_diff": 0.004046376317483531,
+      "max_channel_diff": 4,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Call Girl Sissies Femdom Forced Femme Stories o... (Z-Library).pdf",
+      "page": 103,
+      "pages": 113,
+      "torcular_ms": 1517,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 1.8135689361900437e-05,
+      "mean_channel_diff": 0.004624600787284611,
+      "max_channel_diff": 4,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Software Engineering 1 Abstraction and Modelling (Dines Bjørner) (Z-Library).pdf",
+      "page": 270,
+      "pages": 753,
+      "torcular_ms": 2974,
+      "width": 586,
+      "height": 889,
+      "size_a": [
+        586,
+        889
+      ],
+      "size_b": [
+        586,
+        889
+      ],
+      "mae": 3.764586644095708e-05,
+      "mean_channel_diff": 0.009599695942444055,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Tuttle Chinese for Kids Flash Cards Kit Vol 1 Simplified Character (Tuttle Publishing) (Z-Library).pdf",
+      "page": 346,
+      "pages": 1312,
+      "torcular_ms": 920,
+      "width": 330,
+      "height": 227,
+      "size_a": [
+        330,
+        227
+      ],
+      "size_b": [
+        330,
+        227
+      ],
+      "mae": 0.01747887443145282,
+      "mean_channel_diff": 4.457112980020469,
+      "max_channel_diff": 154,
+      "pixel_ratio_gt8": 0.10644773728474169,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-books-20261222c/18_Tuttle Chinese for Kids Flash Cards Kit Vol 1 Simplified Cha_p346",
+      "mupdf_vs_torcular": {
+        "width": 330,
+        "height": 227,
+        "size_a": [
+          330,
+          227
+        ],
+        "size_b": [
+          330,
+          227
+        ],
+        "mae": 0.024416681281153943,
+        "mean_channel_diff": 6.226253726694256,
+        "max_channel_diff": 175,
+        "pixel_ratio_gt8": 0.12826057936190094
+      },
+      "mupdf_vs_pdfium": {
+        "width": 330,
+        "height": 227,
+        "size_a": [
+          330,
+          227
+        ],
+        "size_b": [
+          330,
+          227
+        ],
+        "mae": 0.01233167818811768,
+        "mean_channel_diff": 3.1445779379700083,
+        "max_channel_diff": 107,
+        "pixel_ratio_gt8": 0.10828994793752503
+      },
+      "pdfjs_vs_torcular": {
+        "width": 330,
+        "height": 227,
+        "size_a": [
+          330,
+          227
+        ],
+        "size_b": [
+          330,
+          227
+        ],
+        "mae": 0.04048898765664767,
+        "mean_channel_diff": 10.324691852445156,
+        "max_channel_diff": 252,
+        "pixel_ratio_gt8": 0.12066479775730878
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 330,
+        "height": 227,
+        "size_a": [
+          330,
+          227
+        ],
+        "size_b": [
+          330,
+          227
+        ],
+        "mae": 0.03216843218398025,
+        "mean_channel_diff": 8.202950206914965,
+        "max_channel_diff": 230,
+        "pixel_ratio_gt8": 0.1251368308637031
+      }
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Two Traps - Transgender on Transgender (Nikki C... (Z-Library).pdf",
+      "page": 10,
+      "pages": 46,
+      "torcular_ms": 2070,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.00013074079899339416,
+      "mean_channel_diff": 0.03333890374331551,
+      "max_channel_diff": 76,
+      "pixel_ratio_gt8": 0.0006243501188354129,
+      "status": "ok"
+    }
+  ]
+}

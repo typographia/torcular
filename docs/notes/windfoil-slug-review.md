@@ -39,7 +39,13 @@
 
 ## 建议任务
 
-- [ ] GPU 原型：在 `torcular-gpu` 中以 feature 开关接入 windfoil 风格 fill-only glyph/矢量
-  管线，对比 lyon 路径的正确性（容差）与 GPU 帧时间；CPU 路径不变。
+- [x] GPU 原型第一片（2026-12-22，`torcular-gpu --features windfoil`）：fill-only 风车管线
+  （`src/windfoil.rs`，曲线/行带放 RGBA32F/RGBA32Uint 纹理、实例走顶点属性，不用
+  storage buffer/compute）。测试覆盖矩形/三次圆/半透明/even-odd 环/缩放平移并与 lyon 对比
+  （256×256 64 圆均值差 0.305/255）；release 含读回帧时间 2.25 ms vs lyon 3.61 ms。
+  仅支持普通混合的顶层填充路径/GlyphPath，其余 op 列入 `warnings`；CPU 主路径不变。
+  Firefox 约束见 `docs/notes/firefox-gpu-support.md`：Linux Release 的 WebGPU 默认关闭
+  （`dom.webgpu.enabled=@IS_EARLY_BETA_OR_EARLIER@`），WebGL2 默认开启；原型数据走
+ 纹理/顶点属性而非 storage buffer，兼容双方（Firefox WebGPU 的 2D 纹理上限 8192）。
 - [ ] 若浏览器主路线启用 WebGPU（而非 WebGL2），再评估把 glyph mask cache 替换为
   outline gather + banded-ink guard；保留 CPU/WebGL2 回退。

@@ -1,0 +1,813 @@
+{
+  "seed": 20261224,
+  "roots": [
+    "/home/nzinfo/Documents/formal.books"
+  ],
+  "samples": 32,
+  "elapsed_s": 172.6,
+  "mismatches": 2,
+  "results": [
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Variational Calculus with Engineering Applications (Constantin Udriste, Ionel Tevy) (Z-Library).pdf",
+      "page": 1,
+      "pages": 224,
+      "torcular_ms": 6315,
+      "width": 643,
+      "height": 923,
+      "size_a": [
+        643,
+        923
+      ],
+      "size_b": [
+        643,
+        923
+      ],
+      "mae": 0.00015783477472097897,
+      "mean_channel_diff": 0.04024786755384964,
+      "max_channel_diff": 2,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Finally Fertile (Hannah May) (Z-Library).pdf",
+      "page": 26,
+      "pages": 31,
+      "torcular_ms": 6384,
+      "width": 1440,
+      "height": 3040,
+      "size_a": [
+        1440,
+        3040
+      ],
+      "size_b": [
+        1440,
+        3040
+      ],
+      "mae": 7.144721314451707e-05,
+      "mean_channel_diff": 0.018219039351851853,
+      "max_channel_diff": 3,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/芯片验证漫游指南 () (Z-Library).pdf",
+      "page": 432,
+      "pages": 562,
+      "torcular_ms": 4055,
+      "width": 676,
+      "height": 1046,
+      "size_a": [
+        676,
+        1046
+      ],
+      "size_b": [
+        676,
+        1046
+      ],
+      "mae": 0.0024819826445065447,
+      "mean_channel_diff": 0.6329055743491689,
+      "max_channel_diff": 22,
+      "pixel_ratio_gt8": 0.013180671365698575,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Game of Transformation (Timothy Luce) (Z-Library).pdf",
+      "page": 79,
+      "pages": 80,
+      "torcular_ms": 5727,
+      "width": 1440,
+      "height": 3040,
+      "size_a": [
+        1440,
+        3040
+      ],
+      "size_b": [
+        1440,
+        3040
+      ],
+      "mae": 7.362616099071207e-05,
+      "mean_channel_diff": 0.01877467105263158,
+      "max_channel_diff": 2,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/心理动力学疗法：临床实用手册 (（美）德博拉·L卡巴尼斯（Deborah L. Cabanis... (Z-Library).pdf",
+      "page": 539,
+      "pages": 595,
+      "torcular_ms": 5516,
+      "width": 584,
+      "height": 929,
+      "size_a": [
+        584,
+        929
+      ],
+      "size_b": [
+        584,
+        929
+      ],
+      "mae": 0.00010586448478561249,
+      "mean_channel_diff": 0.026995443620331187,
+      "max_channel_diff": 2,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Control Systems and Reinforcement Learning (Sean Meyn) (Z-Library).pdf",
+      "page": 136,
+      "pages": 454,
+      "torcular_ms": 7551,
+      "width": 672,
+      "height": 934,
+      "size_a": [
+        672,
+        934
+      ],
+      "size_b": [
+        672,
+        934
+      ],
+      "mae": 7.397260593506971e-05,
+      "mean_channel_diff": 0.01886301451344278,
+      "max_channel_diff": 2,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Bae Watch - Gender Swap, Transformation (Nikki... (Z-Library).pdf",
+      "page": 5,
+      "pages": 48,
+      "torcular_ms": 796,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 3.205716332878963e-05,
+      "mean_channel_diff": 0.008174576648841355,
+      "max_channel_diff": 76,
+      "pixel_ratio_gt8": 0.00013693924539512776,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Jazz Mergirl The True Story of Jazz Jennings, a Transgender Girl Born in a Boy’s Body (Bruce Edlen) (Z-Library).pdf",
+      "page": 84,
+      "pages": 214,
+      "torcular_ms": 1353,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.00010534173190963848,
+      "mean_channel_diff": 0.026862141636957812,
+      "max_channel_diff": 75,
+      "pixel_ratio_gt8": 0.0005744485294117647,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/books.双语/老友记 1-10季(剧本) ([美]NBC电视台 [[美]NBC电视台]) (Z-Library).pdf",
+      "page": 3886,
+      "pages": 5979,
+      "torcular_ms": 1040,
+      "width": 300,
+      "height": 365,
+      "size_a": [
+        300,
+        365
+      ],
+      "size_b": [
+        300,
+        365
+      ],
+      "mae": 0.00017100904288656102,
+      "mean_channel_diff": 0.04360730593607306,
+      "max_channel_diff": 79,
+      "pixel_ratio_gt8": 0.0009497716894977169,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/复杂系统突现论 复杂性科学与哲学的视野 (范冬萍) (Z-Library).pdf",
+      "page": 253,
+      "pages": 300,
+      "torcular_ms": 4138,
+      "width": 615,
+      "height": 889,
+      "size_a": [
+        615,
+        889
+      ],
+      "size_b": [
+        615,
+        889
+      ],
+      "mae": 0.00010703827014449593,
+      "mean_channel_diff": 0.02729475888684646,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/books.双语/《论语.汉法对照》 (大中华文库) (Z-Library).pdf",
+      "page": 174,
+      "pages": 392,
+      "torcular_ms": 2555,
+      "width": 982,
+      "height": 1521,
+      "size_a": [
+        982,
+        1521
+      ],
+      "size_b": [
+        982,
+        1521
+      ],
+      "mae": 0.009170241540231678,
+      "mean_channel_diff": 2.338411592759078,
+      "max_channel_diff": 238,
+      "pixel_ratio_gt8": 0.05036816543944853,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-books-20261222/10_《论语.汉法对照》 (大中华文库) (Z-Library)_p174",
+      "mupdf_vs_torcular": {
+        "width": 982,
+        "height": 1521,
+        "size_a": [
+          982,
+          1521
+        ],
+        "size_b": [
+          982,
+          1521
+        ],
+        "mae": 0.009170241540231678,
+        "mean_channel_diff": 2.338411592759078,
+        "max_channel_diff": 238,
+        "pixel_ratio_gt8": 0.05036816543944853
+      },
+      "mupdf_vs_pdfium": {
+        "width": 982,
+        "height": 1521,
+        "size_a": [
+          982,
+          1521
+        ],
+        "size_b": [
+          982,
+          1521
+        ],
+        "mae": 0.0,
+        "mean_channel_diff": 0.0,
+        "max_channel_diff": 0,
+        "pixel_ratio_gt8": 0.0
+      },
+      "pdfjs_vs_torcular": {
+        "width": 982,
+        "height": 1521,
+        "size_a": [
+          982,
+          1521
+        ],
+        "size_b": [
+          982,
+          1521
+        ],
+        "mae": 0.009170241540231678,
+        "mean_channel_diff": 2.338411592759078,
+        "max_channel_diff": 238,
+        "pixel_ratio_gt8": 0.05036816543944853
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 982,
+        "height": 1521,
+        "size_a": [
+          982,
+          1521
+        ],
+        "size_b": [
+          982,
+          1521
+        ],
+        "mae": 0.0,
+        "mean_channel_diff": 0.0,
+        "max_channel_diff": 0,
+        "pixel_ratio_gt8": 0.0
+      }
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/The Girl Behind The Screen (Nikki Crescent) (Z-Library).pdf",
+      "page": 21,
+      "pages": 51,
+      "torcular_ms": 1425,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 1.1058902170493865e-06,
+      "mean_channel_diff": 0.00028200200534759357,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/books.双语/詩 經 譯 註 CHEU KING (Texte chinois avec une double traduction en Français et en Latin) (顧賽芬 Séraphin Couvreur (1835-1919) transl.) (Z-Library).pdf",
+      "page": 271,
+      "pages": 593,
+      "torcular_ms": 6779,
+      "width": 600,
+      "height": 928,
+      "size_a": [
+        600,
+        928
+      ],
+      "size_b": [
+        600,
+        928
+      ],
+      "mae": 0.00011129423033581248,
+      "mean_channel_diff": 0.028380028735632185,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/NOTE 変態王子と笑わない猫。 カントクアートワークス (カントク) (Z-Library).pdf",
+      "page": 35,
+      "pages": 123,
+      "torcular_ms": 27739,
+      "width": 1810,
+      "height": 2560,
+      "size_a": [
+        1810,
+        2560
+      ],
+      "size_b": [
+        1810,
+        2560
+      ],
+      "mae": 0.0006925858971581266,
+      "mean_channel_diff": 0.17660940377532228,
+      "max_channel_diff": 4,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/复杂 ([美]梅拉妮·米歇尔 唐璐(译)) (Z-Library).pdf",
+      "page": 393,
+      "pages": 432,
+      "torcular_ms": 2392,
+      "width": 629,
+      "height": 909,
+      "size_a": [
+        629,
+        909
+      ],
+      "size_b": [
+        629,
+        909
+      ],
+      "mae": 7.020621635716364e-05,
+      "mean_channel_diff": 0.017902585171076728,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Innovation and Technology of Womens Intimate Ap... (Z-Library).pdf",
+      "page": 163,
+      "pages": 261,
+      "torcular_ms": 747,
+      "width": 590,
+      "height": 884,
+      "size_a": [
+        590,
+        884
+      ],
+      "size_b": [
+        590,
+        884
+      ],
+      "mae": 1.4797237247533418e-05,
+      "mean_channel_diff": 0.0037732954981210217,
+      "max_channel_diff": 5,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Cooking the French Way (Lynne Marie Waldee) (Z-Library).pdf",
+      "page": 18,
+      "pages": 73,
+      "torcular_ms": 2250,
+      "width": 708,
+      "height": 828,
+      "size_a": [
+        708,
+        828
+      ],
+      "size_b": [
+        708,
+        828
+      ],
+      "mae": 0.0006294009365712132,
+      "mean_channel_diff": 0.16049723882565936,
+      "max_channel_diff": 166,
+      "pixel_ratio_gt8": 0.00421511231201725,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/250 Essential Chinese Characters, Volume 2 Revised Edition (Philip Yungkin Lee, Darell Tibbles) (Z-Library).pdf",
+      "page": 9,
+      "pages": 372,
+      "torcular_ms": 1593,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.0002319183763820442,
+      "mean_channel_diff": 0.05913918597742127,
+      "max_channel_diff": 46,
+      "pixel_ratio_gt8": 0.000174075311942959,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Object-Process Methodology A Holistic Systems Paradigm (Dov Dori) (Z-Library).pdf",
+      "page": 351,
+      "pages": 466,
+      "torcular_ms": 9201,
+      "width": 586,
+      "height": 889,
+      "size_a": [
+        586,
+        889
+      ],
+      "size_b": [
+        586,
+        889
+      ],
+      "mae": 0.0002742555193048169,
+      "mean_channel_diff": 0.06993515742272831,
+      "max_channel_diff": 2,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Sex life of a transvestite (Larry Maddock Alber... (Z-Library).pdf",
+      "page": 75,
+      "pages": 164,
+      "torcular_ms": 35766,
+      "width": 379,
+      "height": 636,
+      "size_a": [
+        379,
+        636
+      ],
+      "size_b": [
+        379,
+        636
+      ],
+      "mae": 0.0013829601581703467,
+      "mean_channel_diff": 0.3526548403334384,
+      "max_channel_diff": 58,
+      "pixel_ratio_gt8": 0.006637792270290902,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Decision Making Under Uncertainty and Reinforcement Learning Theory and Algorithms (Christos Dimitrakakis, Ronald Ortner) (Z-Library).pdf",
+      "page": 134,
+      "pages": 251,
+      "torcular_ms": 880,
+      "width": 586,
+      "height": 889,
+      "size_a": [
+        586,
+        889
+      ],
+      "size_b": [
+        586,
+        889
+      ],
+      "mae": 5.68439284378752e-05,
+      "mean_channel_diff": 0.014495201751658176,
+      "max_channel_diff": 67,
+      "pixel_ratio_gt8": 5.950621360043305e-05,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/The Art of Teaching Best Practices from a Master Educator (Patrick N. Allitt) (Z-Library).pdf",
+      "page": 92,
+      "pages": 99,
+      "torcular_ms": 1009,
+      "width": 504,
+      "height": 720,
+      "size_a": [
+        504,
+        720
+      ],
+      "size_b": [
+        504,
+        720
+      ],
+      "mae": 0.0006098776959343409,
+      "mean_channel_diff": 0.1555188124632569,
+      "max_channel_diff": 224,
+      "pixel_ratio_gt8": 0.0009507275132275132,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/知识社会史（上卷）：从古登堡到狄德罗 (Burke, Peter 彼得·伯克 陈志宏(译) 王婉旎(译)) (Z-Library).pdf",
+      "page": 37,
+      "pages": 312,
+      "torcular_ms": 3156,
+      "width": 512,
+      "height": 850,
+      "size_a": [
+        512,
+        850
+      ],
+      "size_b": [
+        512,
+        850
+      ],
+      "mae": 0.0026371918252595158,
+      "mean_channel_diff": 0.6724839154411765,
+      "max_channel_diff": 20,
+      "pixel_ratio_gt8": 0.010583639705882353,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/2022/Ask 2022.07~08.pdf",
+      "page": 35,
+      "pages": 36,
+      "torcular_ms": 3726,
+      "width": 756,
+      "height": 1008,
+      "size_a": [
+        756,
+        1008
+      ],
+      "size_b": [
+        756,
+        1008
+      ],
+      "mae": 0.008405966982128928,
+      "mean_channel_diff": 2.1435215804428767,
+      "max_channel_diff": 209,
+      "pixel_ratio_gt8": 0.04869771982867221,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-books-20261222/23_Ask 2022.07~08_p35",
+      "mupdf_vs_torcular": {
+        "width": 756,
+        "height": 1008,
+        "size_a": [
+          756,
+          1008
+        ],
+        "size_b": [
+          756,
+          1008
+        ],
+        "mae": 0.00917542085421274,
+        "mean_channel_diff": 2.339732317824249,
+        "max_channel_diff": 216,
+        "pixel_ratio_gt8": 0.041440959099689256
+      },
+      "mupdf_vs_pdfium": {
+        "width": 756,
+        "height": 1008,
+        "size_a": [
+          756,
+          1008
+        ],
+        "size_b": [
+          756,
+          1008
+        ],
+        "mae": 0.007206253557664492,
+        "mean_channel_diff": 1.8375946572044455,
+        "max_channel_diff": 105,
+        "pixel_ratio_gt8": 0.04644195641219451
+      },
+      "pdfjs_vs_torcular": {
+        "width": 756,
+        "height": 1008,
+        "size_a": [
+          756,
+          1008
+        ],
+        "size_b": [
+          756,
+          1008
+        ],
+        "mae": 0.04640903343504754,
+        "mean_channel_diff": 11.834303525937123,
+        "max_channel_diff": 224,
+        "pixel_ratio_gt8": 0.23886159402032417
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 756,
+        "height": 1008,
+        "size_a": [
+          756,
+          1008
+        ],
+        "size_b": [
+          756,
+          1008
+        ],
+        "mae": 0.0464870842026797,
+        "mean_channel_diff": 11.854206471683323,
+        "max_channel_diff": 224,
+        "pixel_ratio_gt8": 0.24529294742588392
+      }
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Cooking the Thai way revised and expanded to include new low-fat and vegetarian recipes (Supenn Harrison, Judy Monroe) (Z-Library).pdf",
+      "page": 47,
+      "pages": 73,
+      "torcular_ms": 1177,
+      "width": 708,
+      "height": 828,
+      "size_a": [
+        708,
+        828
+      ],
+      "size_b": [
+        708,
+        828
+      ],
+      "mae": 0.00013611652071875266,
+      "mean_channel_diff": 0.03470971278328193,
+      "max_channel_diff": 4,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/知识与权力-走向科学的政治哲学 ([美]约瑟夫·劳斯著，盛晓明、邱慧、孟强译) (Z-Library).pdf",
+      "page": 104,
+      "pages": 342,
+      "torcular_ms": 1976,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 3.740536344093455e-05,
+      "mean_channel_diff": 0.009538367677438311,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/120部有毒小说评判 (湖南大学新湖大联委图书馆小组) (Z-Library).pdf",
+      "page": 49,
+      "pages": 150,
+      "torcular_ms": 1131,
+      "width": 450,
+      "height": 700,
+      "size_a": [
+        450,
+        700
+      ],
+      "size_b": [
+        450,
+        700
+      ],
+      "mae": 0.0002816184251478369,
+      "mean_channel_diff": 0.07181269841269841,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/柯林斯拉丁语-英语双向词典 (雷立柏 作序推荐) (Z-Library).pdf",
+      "page": 304,
+      "pages": 641,
+      "torcular_ms": 2359,
+      "width": 500,
+      "height": 768,
+      "size_a": [
+        500,
+        768
+      ],
+      "size_b": [
+        500,
+        768
+      ],
+      "mae": 0.00019160539215686272,
+      "mean_channel_diff": 0.048859375,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/政治哲学史讲义 (unknown) (Z-Library).pdf",
+      "page": 323,
+      "pages": 548,
+      "torcular_ms": 3695,
+      "width": 604,
+      "height": 870,
+      "size_a": [
+        604,
+        870
+      ],
+      "size_b": [
+        604,
+        870
+      ],
+      "mae": 0.0008584793436290555,
+      "mean_channel_diff": 0.21891223262540915,
+      "max_channel_diff": 3,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/天使を買った日 (佐々木バレット) (Z-Library).pdf",
+      "page": 30,
+      "pages": 207,
+      "torcular_ms": 2920,
+      "width": 677,
+      "height": 960,
+      "size_a": [
+        677,
+        960
+      ],
+      "size_b": [
+        677,
+        960
+      ],
+      "mae": 0.00034558099458394884,
+      "mean_channel_diff": 0.08812315361890695,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Cooking the Spanish Way Revised and Expanded to Include New Low-Fat and Vegetarian Recipes (Rebecca Christian) (Z-Library).pdf",
+      "page": 10,
+      "pages": 73,
+      "torcular_ms": 1097,
+      "width": 708,
+      "height": 828,
+      "size_a": [
+        708,
+        828
+      ],
+      "size_b": [
+        708,
+        828
+      ],
+      "mae": 0.00026571297023226257,
+      "mean_channel_diff": 0.06775680740922696,
+      "max_channel_diff": 166,
+      "pixel_ratio_gt8": 2.0469990993203964e-05,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/books.双语/Syntaxe latine (Alfred Ernout, François Thomas) (Z-Library).pdf",
+      "page": 192,
+      "pages": 531,
+      "torcular_ms": 747,
+      "width": 503,
+      "height": 711,
+      "size_a": [
+        503,
+        711
+      ],
+      "size_b": [
+        503,
+        711
+      ],
+      "mae": 5.66250329028833e-05,
+      "mean_channel_diff": 0.014439383390235242,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    }
+  ]
+}

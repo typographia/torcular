@@ -1,0 +1,841 @@
+{
+  "seed": 20261226,
+  "roots": [
+    "/home/nzinfo/Downloads",
+    "/home/nzinfo/Documents"
+  ],
+  "samples": 24,
+  "elapsed_s": 69.9,
+  "mismatches": 5,
+  "results": [
+    {
+      "file": "/home/nzinfo/Downloads/ICDAR2021_MathSeer_Pipeline.pdf",
+      "page": 8,
+      "pages": 16,
+      "torcular_ms": 2446,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 5.0650985537807916e-05,
+      "mean_channel_diff": 0.012916001312141018,
+      "max_channel_diff": 54,
+      "pixel_ratio_gt8": 0.00011256870172311349,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/xwechat_files/nzinfo_a2bd/msg/file/2026-07/3_语法语义报文全兼容原则.pdf",
+      "page": 1,
+      "pages": 7,
+      "torcular_ms": 2519,
+      "width": 795,
+      "height": 1123,
+      "size_a": [
+        795,
+        1123
+      ],
+      "size_b": [
+        795,
+        1123
+      ],
+      "mae": 0.00235778172444961,
+      "mean_channel_diff": 0.6012343397346506,
+      "max_channel_diff": 110,
+      "pixel_ratio_gt8": 0.018610303712539973,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/xwechat_files/nzinfo_a2bd/msg/file/2026-04/Lectures on AI for Mathematics.pdf",
+      "page": 2,
+      "pages": 112,
+      "torcular_ms": 1120,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 0.003368335752184182,
+      "mean_channel_diff": 0.8589256168069664,
+      "max_channel_diff": 237,
+      "pixel_ratio_gt8": 0.01567858672905204,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Downloads/2304.01933.pdf",
+      "page": 1,
+      "pages": 21,
+      "torcular_ms": 1530,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 4.26830161310135e-05,
+      "mean_channel_diff": 0.010884169113408443,
+      "max_channel_diff": 31,
+      "pixel_ratio_gt8": 6.729007179850661e-06,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Downloads/ai.code.cve.works/arxiv_2308.00245v2_c6d4ab5b-daec-407c-aa4b-ccecdf746d87-trans.pdf",
+      "page": 9,
+      "pages": 12,
+      "torcular_ms": 3094,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 7.914320783770034e-05,
+      "mean_channel_diff": 0.020181517998613587,
+      "max_channel_diff": 62,
+      "pixel_ratio_gt8": 7.195112893642305e-05,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Downloads/2309.05660.pdf",
+      "page": 8,
+      "pages": 17,
+      "torcular_ms": 1313,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 2.369396337461505e-05,
+      "mean_channel_diff": 0.006041960660526837,
+      "max_channel_diff": 12,
+      "pixel_ratio_gt8": 1.1605020796197268e-06,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Downloads/arxiv_2310.07923v4_5c067596-eddd-4a41-b9a5-8e6c841fde70-trans.pdf",
+      "page": 3,
+      "pages": 13,
+      "torcular_ms": 1814,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.00012317250503885452,
+      "mean_channel_diff": 0.0314089887849079,
+      "max_channel_diff": 74,
+      "pixel_ratio_gt8": 0.0008587715389185977,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/Books/[什么是数学：对思想和方法的基本研究].R·柯朗.H·罗宾.pdf",
+      "page": 268,
+      "pages": 614,
+      "torcular_ms": 2606,
+      "width": 629,
+      "height": 982,
+      "size_a": [
+        629,
+        982
+      ],
+      "size_b": [
+        629,
+        982
+      ],
+      "mae": 2.695103083407441e-05,
+      "mean_channel_diff": 0.006872512862688974,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Downloads/bjorner-vdm-ipsj-20oct06.pdf",
+      "page": 16,
+      "pages": 36,
+      "torcular_ms": 1001,
+      "width": 1056,
+      "height": 816,
+      "size_a": [
+        1056,
+        816
+      ],
+      "size_b": [
+        1056,
+        816
+      ],
+      "mae": 0.007548184653144284,
+      "mean_channel_diff": 1.9247870865517924,
+      "max_channel_diff": 251,
+      "pixel_ratio_gt8": 0.043915719696969696,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-downloads-20261222/08_bjorner-vdm-ipsj-20oct06_p16",
+      "mupdf_vs_torcular": {
+        "width": 1056,
+        "height": 816,
+        "size_a": [
+          1056,
+          816
+        ],
+        "size_b": [
+          1056,
+          816
+        ],
+        "mae": 0.007036542799680775,
+        "mean_channel_diff": 1.7943184139185977,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.027415701128936425
+      },
+      "mupdf_vs_pdfium": {
+        "width": 1056,
+        "height": 816,
+        "size_a": [
+          1056,
+          816
+        ],
+        "size_b": [
+          1056,
+          816
+        ],
+        "mae": 0.005608154364191705,
+        "mean_channel_diff": 1.4300793628688848,
+        "max_channel_diff": 144,
+        "pixel_ratio_gt8": 0.04111078617052882
+      },
+      "pdfjs_vs_torcular": {
+        "width": 1056,
+        "height": 816,
+        "size_a": [
+          1056,
+          816
+        ],
+        "size_b": [
+          1056,
+          816
+        ],
+        "mae": 0.03956466669530755,
+        "mean_channel_diff": 10.088990007303426,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.08558006535947713
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 1056,
+        "height": 816,
+        "size_a": [
+          1056,
+          816
+        ],
+        "size_b": [
+          1056,
+          816
+        ],
+        "mae": 0.03967839589911029,
+        "mean_channel_diff": 10.117990954273123,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.09031723484848485
+      }
+    },
+    {
+      "file": "/home/nzinfo/Downloads/Sønneland_2019 (1).pdf",
+      "page": 23,
+      "pages": 28,
+      "torcular_ms": 1877,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 7.252374404950157e-06,
+      "mean_channel_diff": 0.00184935547326229,
+      "max_channel_diff": 4,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Downloads/ai.code.cve.works/a-language-agnostic-framework-for-mining-static-analysis-rules-from-code-changes.pdf",
+      "page": 11,
+      "pages": 13,
+      "torcular_ms": 1539,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.0005034485570817751,
+      "mean_channel_diff": 0.12837938205585264,
+      "max_channel_diff": 248,
+      "pixel_ratio_gt8": 0.0015875668449197862,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/xwechat_files/nzinfo_a2bd/msg/file/2026-04/AMD GPU 开发工具链：十年演进与生态崛起.pdf",
+      "page": 1,
+      "pages": 11,
+      "torcular_ms": 2139,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 0.010887901586672038,
+      "mean_channel_diff": 2.7764149046013697,
+      "max_channel_diff": 229,
+      "pixel_ratio_gt8": 0.06114312373971303,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-downloads-20261222/11_AMD GPU 开发工具链：十年演进与生态崛起_p1",
+      "mupdf_vs_torcular": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.02059253731406738,
+        "mean_channel_diff": 5.251097015087182,
+        "max_channel_diff": 231,
+        "pixel_ratio_gt8": 0.08963261863800409
+      },
+      "mupdf_vs_pdfium": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.016376805519803122,
+        "mean_channel_diff": 4.176085407549796,
+        "max_channel_diff": 231,
+        "pixel_ratio_gt8": 0.08964159064757722
+      },
+      "pdfjs_vs_torcular": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.04850539441342577,
+        "mean_channel_diff": 12.368875575423573,
+        "max_channel_diff": 248,
+        "pixel_ratio_gt8": 0.1297318939239308
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.04955359634427553,
+        "mean_channel_diff": 12.63616706779026,
+        "max_channel_diff": 248,
+        "pixel_ratio_gt8": 0.13663809829285087
+      }
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Chinese-English Bilingual Visual Dictionary (DK Visual Dictionaries) (Angela Wilkes) (Z-Library).pdf",
+      "page": 224,
+      "pages": 362,
+      "torcular_ms": 2446,
+      "width": 738,
+      "height": 889,
+      "size_a": [
+        738,
+        889
+      ],
+      "size_b": [
+        738,
+        889
+      ],
+      "mae": 0.002158207029477604,
+      "mean_channel_diff": 0.5503427925167891,
+      "max_channel_diff": 183,
+      "pixel_ratio_gt8": 0.017831612511850652,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/hw.ai/ch3_use_llm.pdf",
+      "page": 22,
+      "pages": 26,
+      "torcular_ms": 8948,
+      "width": 1280,
+      "height": 720,
+      "size_a": [
+        1280,
+        720
+      ],
+      "size_b": [
+        1280,
+        720
+      ],
+      "mae": 0.0008257080610021787,
+      "mean_channel_diff": 0.21055555555555555,
+      "max_channel_diff": 209,
+      "pixel_ratio_gt8": 0.012407769097222222,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Downloads/2611.28436v1.pdf",
+      "page": 9,
+      "pages": 22,
+      "torcular_ms": 1821,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 1.3172077852729526e-05,
+      "mean_channel_diff": 0.003358879852446029,
+      "max_channel_diff": 8,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Bae Watch - Gender Swap, Transformation (Nikki... (Z-Library).pdf",
+      "page": 41,
+      "pages": 48,
+      "torcular_ms": 1555,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.00010519610027611758,
+      "mean_channel_diff": 0.026825005570409982,
+      "max_channel_diff": 76,
+      "pixel_ratio_gt8": 0.00046304032976827097,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/xwechat_files/nzinfo_a2bd/msg/file/2026-11/样章01_数学语言与AI辅助证明.pdf",
+      "page": 10,
+      "pages": 13,
+      "torcular_ms": 1451,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 0.014529918815188081,
+      "mean_channel_diff": 3.705129297872961,
+      "max_channel_diff": 172,
+      "pixel_ratio_gt8": 0.08425614190130341,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-downloads-20261222/16_样章01_数学语言与AI辅助证明_p10",
+      "mupdf_vs_torcular": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.02181860347064598,
+        "mean_channel_diff": 5.563743885014725,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.09579078170876408
+      },
+      "mupdf_vs_pdfium": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.017167896337753234,
+        "mean_channel_diff": 4.377813566127075,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.10685663401602849
+      },
+      "pdfjs_vs_torcular": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.06160553847428602,
+        "mean_channel_diff": 15.709412310942936,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.1548153896880208
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.06216634624717772,
+        "mean_channel_diff": 15.852418293030318,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.1635530055110569
+      }
+    },
+    {
+      "file": "/home/nzinfo/Downloads/chen2019.pdf",
+      "page": 7,
+      "pages": 21,
+      "torcular_ms": 1987,
+      "width": 794,
+      "height": 1059,
+      "size_a": [
+        794,
+        1059
+      ],
+      "size_b": [
+        794,
+        1059
+      ],
+      "mae": 7.304812322615821e-05,
+      "mean_channel_diff": 0.018627271422670344,
+      "max_channel_diff": 5,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/xwechat_files/nzinfo_a2bd/msg/file/2026-11/样章03_滤子趋近关系与各类极限.pdf",
+      "page": 38,
+      "pages": 39,
+      "torcular_ms": 1683,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 0.007427117485518671,
+      "mean_channel_diff": 1.893914958807261,
+      "max_channel_diff": 167,
+      "pixel_ratio_gt8": 0.04365219107688788,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-downloads-20261222/18_样章03_滤子趋近关系与各类极限_p38",
+      "mupdf_vs_torcular": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.01663400899162485,
+        "mean_channel_diff": 4.241672292864337,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.07583591091691695
+      },
+      "mupdf_vs_pdfium": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.014341229537386034,
+        "mean_channel_diff": 3.6570135320334387,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.08089163831137808
+      },
+      "pdfjs_vs_torcular": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.03919800613799804,
+        "mean_channel_diff": 9.9954915651895,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.10402147899091808
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 794,
+        "height": 1123,
+        "size_a": [
+          794,
+          1123
+        ],
+        "size_b": [
+          794,
+          1123
+        ],
+        "mae": 0.03944816687550778,
+        "mean_channel_diff": 10.059282553254484,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.10843122169611355
+      }
+    },
+    {
+      "file": "/home/nzinfo/Downloads/ai.paper.2/2305.14956 Editing Common Sense in Transformers.pdf",
+      "page": 5,
+      "pages": 19,
+      "torcular_ms": 1787,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 4.236049291106424e-05,
+      "mean_channel_diff": 0.010801925692321381,
+      "max_channel_diff": 5,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Downloads/p29-neumann-cidr20.pdf",
+      "page": 5,
+      "pages": 7,
+      "torcular_ms": 1959,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.00028728266905890895,
+      "mean_channel_diff": 0.07325708061002179,
+      "max_channel_diff": 208,
+      "pixel_ratio_gt8": 0.001299762329174094,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/Books/[经验的疆界].詹姆斯·马奇.pdf",
+      "page": 125,
+      "pages": 138,
+      "torcular_ms": 2369,
+      "width": 629,
+      "height": 927,
+      "size_a": [
+        629,
+        927
+      ],
+      "size_b": [
+        629,
+        927
+      ],
+      "mae": 5.2002148283264954e-05,
+      "mean_channel_diff": 0.013260547812232563,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/xwechat_files/nzinfo_a2bd/msg/file/2026-07/Bruhat-Tits_Theory_中文全译_LaTeX数学版.pdf",
+      "page": 36,
+      "pages": 831,
+      "torcular_ms": 695,
+      "width": 560,
+      "height": 794,
+      "size_a": [
+        560,
+        794
+      ],
+      "size_b": [
+        560,
+        794
+      ],
+      "mae": 0.00807523513183611,
+      "mean_channel_diff": 2.059184958618208,
+      "max_channel_diff": 250,
+      "pixel_ratio_gt8": 0.046059733717164444,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-downloads-20261222/22_Bruhat-Tits_Theory_中文全译_LaTeX数学版_p36",
+      "mupdf_vs_torcular": {
+        "width": 560,
+        "height": 794,
+        "size_a": [
+          560,
+          794
+        ],
+        "size_b": [
+          560,
+          794
+        ],
+        "mae": 0.017136092472253388,
+        "mean_channel_diff": 4.369703580424614,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.09358132421734437
+      },
+      "mupdf_vs_pdfium": {
+        "width": 560,
+        "height": 794,
+        "size_a": [
+          560,
+          794
+        ],
+        "size_b": [
+          560,
+          794
+        ],
+        "mae": 0.013721724206055217,
+        "mean_channel_diff": 3.4990396725440807,
+        "max_channel_diff": 228,
+        "pixel_ratio_gt8": 0.09018531845987765
+      },
+      "pdfjs_vs_torcular": {
+        "width": 560,
+        "height": 794,
+        "size_a": [
+          560,
+          794
+        ],
+        "size_b": [
+          560,
+          794
+        ],
+        "mae": 0.044489157123806695,
+        "mean_channel_diff": 11.344735066570708,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.10850350845627924
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 560,
+        "height": 794,
+        "size_a": [
+          560,
+          794
+        ],
+        "size_b": [
+          560,
+          794
+        ],
+        "mae": 0.04486804923480727,
+        "mean_channel_diff": 11.441352554875854,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.11221887369557394
+      }
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/2D Computer Graphics in modern c++ and standard library (Håkan Blomqvist) (Z-Library).pdf",
+      "page": 74,
+      "pages": 466,
+      "torcular_ms": 1160,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 4.130477205736721e-05,
+      "mean_channel_diff": 0.01053271687462864,
+      "max_channel_diff": 3,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    }
+  ]
+}

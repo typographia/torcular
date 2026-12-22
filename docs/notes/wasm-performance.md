@@ -395,6 +395,71 @@ default stays.
    `/Mask` ranges, or a JPX codestream with alpha).  Ordinary RGB/Gray/Indexed/
    CMYK raw, DCT, CCITT and JBIG2 images are already opaque (alpha 255), so
    their full pixel pass is skipped; image output is unchanged.
+58. **Tile rasters compact in place.**  `render_tile` drew into a padded
+   `width+2 x height+2` pixmap and then allocated and zeroed a second
+   `width x height` tile to copy the bleed-free interior into.  It now
+   compacts the rows inside the padded buffer (`Vec::copy_within`, forward
+   order because every destination row starts before its source), truncates
+   the vector and wraps it with `Pixmap::from_vec`, removing a full tile
+   allocation, a full zeroing pass and the peak memory doubling on every
+   band/tile render; pixel bytes are unchanged.
+59. **preparePage reuses cached display byte estimates.**  `display_for_page`
+   now returns the display list together with its cached `estimated_bytes`
+   value instead of making `preparePage` re-walk the whole display list
+   (including every nested op and image) on every call.  Repeated
+   whole-page/preview/tile renders on a cached page now report the size in
+   O(1); display output is unchanged.
+60. **JBIG2 `/ImageMask` polarity and `Decode`.**  The JBIG2 decoder
+   returned gray picture pixels for every image; an `/ImageMask true` image
+   therefore had alpha 255 everywhere and tinted the whole clipped area with
+   the fill colour (two formal-books pages rendered almost solid black:
+   `复杂` p19 and `The NURBS Book` p5).  JBIG2 `black=true` maps to PDF sample
+   0 (the painting sample under default `/Decode [0 1]`), and `/Decode`
+   inversions flow through `decoded_fraction` like the raw path; both pages
+   now match pdfium with max channel difference 1.
+61. **Image outer rect snaps near-integer device edges.**  `render_tile` and
+   `render_parallel` shift the transform by the 1 px bleed; f32 matrix
+   round-off then put a page-aligned image edge at e.g. `983.00006`, whose
+   `ceil` grew `dest_w` 982 -> 983 and bilinear-resampled a 1:1 scan
+   (`《论语.汉法对照》` p174 differed on 5% of pixels).  Snapping within
+   1e-3 px (`Viewport::pixel_width` uses the same tolerance) before floor/
+   ceil keeps whole-page/tile renders byte-identical to the canonical page
+   render (that page now matches pdfium exactly, max diff 0).
+62. **Whole-page tiles no longer retain a second full-page raster.**  For a
+   single tile covering the page (`render_tile(page, dpi, 0, 0, 4096)` in the
+   web whole-page path), `render_tile_impl` now returns the rendered pixmap
+   directly instead of storing it in the raster cache and copying a tile out;
+   when a replacement raster is needed, the stale one is dropped before the
+   new pixmap is allocated.  Parsed display lists, fonts, images and text
+   remain cached (the expensive parse work), but the page-sized pixel copy is
+   not pinned.  On `gpt-llm-latest.pdf` (14 pages, 96 dpi) wasm linear memory
+   after all pages drops 24.19 -> 17.31 MB (-28%) and stops growing after
+   page 2; cold per-page render stays ~27 ms.
+63. **Font cache is byte-bounded.**  `FontCache` keeps cross-page parsed
+   fonts (avoids re-decompressing/re-parsing font programs and CMaps) but now
+   has an 8 MB byte budget in addition to the 256-entry count, estimating
+   embedded program bytes plus widths/maps/Type3 charprocs; a single font
+   larger than the budget is parsed but not retained.  `debugStats()` now
+    so the wasm viewer can see whether font retention is material (on
+   `gpt-llm-latest` the 19 fonts retain ~0.41 MB by the estimate, raw programs ~0.19 MB).
+64. **Worker renders have a wall-clock deadline.**  `renderRegionWithDeadline`
+   joins the existing tile deadline, and `worker.js` calls the deadline-aware
+   tile/region/preview variants with a default 30 s budget
+   (`message.deadlineMs` overrides it).  A pathological page now returns a
+   cancelled render error to the viewer instead of pinning the single worker
+   thread for queued pages; `render_tile_with_deadline` already checked
+   cancellation in glyph/image/decode loops.
+
+## Visual regression against the host libraries
+
+`tools/random-visual-regression.py` samples random PDFs/pages from
+`/home/nzinfo/Documents/formal.books` and the home tree, renders Torcular and
+pdfium (gold standard) at 96 dpi, and writes per-mismatch evidence under
+`docs/reports/visual-random-*/` (pdfium gold PNG, Torcular PNG, amplified
+diff plus MuPDF/pdf.js opinions).  Batches on 2026-12-22 found the two bugs
+above plus reference-level differences on CMYK/photo pages where MuPDF/pdf.js
+also differ from pdfium (JPEG decode/color conversion/AA floor); all
+mismatches are recorded with file, page and screenshots.
 
 ## Perceived latency ("instant")
 
