@@ -23,9 +23,12 @@ def fail(message: str) -> int:
 
 def main() -> int:
     # 1. version sync
-    cargo_version = re.search(
-        r'^version = "([^"]+)"', (ROOT / 'Cargo.toml').read_text(), re.M,
-    ).group(1)
+    manifest = ROOT / 'Cargo.toml'
+    cargo_version = re.search(r'^version = "([^"]+)"', manifest.read_text(), re.M)
+    if cargo_version is None:
+        manifest = ROOT / 'crates' / 'torcular-web' / 'Cargo.toml'
+        cargo_version = re.search(r'^version = "([^"]+)"', manifest.read_text(), re.M)
+    cargo_version = cargo_version.group(1)
     package_json = json.loads((SDK / 'package.json').read_text())
     if package_json['version'] != cargo_version:
         return fail(
