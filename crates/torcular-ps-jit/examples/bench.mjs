@@ -44,7 +44,7 @@ while (done < n * n) {
   new Float32Array(memory.buffer, INPUT, count * 2).set(
     inputs.subarray(done * 2, (done + count) * 2),
   );
-  run(INPUT, OUTPUT, count);
+  run(0, INPUT, OUTPUT, count);
   done += count;
 }
 const ms = performance.now() - started;

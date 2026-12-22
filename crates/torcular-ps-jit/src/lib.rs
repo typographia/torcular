@@ -31,15 +31,19 @@ pub const MEMORY_PAGES: u32 = 4;
 /// `MEMORY_PAGES * 64 KiB`.
 pub const MEMORY_BYTES: u32 = MEMORY_PAGES * 64 * 1024;
 
-const SP: u32 = 5;
-const IP: u32 = 3;
-const OP: u32 = 4;
-const SAMPLE: u32 = 6;
-const TMP_F32: u32 = 7;
-const AVAIL: u32 = 8;
-const START: u32 = 9;
-const IDX: u32 = 10;
-const TMP2_F32: u32 = 11;
+const SCRATCH: u32 = 0;
+const IN: u32 = 1;
+const OUT: u32 = 2;
+const COUNT: u32 = 3;
+const IP: u32 = 4;
+const OP: u32 = 5;
+const SP: u32 = 6;
+const SAMPLE: u32 = 7;
+const TMP_F32: u32 = 8;
+const AVAIL: u32 = 9;
+const START: u32 = 10;
+const IDX: u32 = 11;
+const TMP2_F32: u32 = 12;
 
 const MATH_SIN: u32 = 0;
 const MATH_COS: u32 = 1;
@@ -58,12 +62,23 @@ pub enum Token {
     Proc(Vec<Token>),
 }
 
-/// A compiled module plus the arity it was emitted for.
+/// Where the linear memory comes from.  `Owned` is the standalone/test
+/// form; `Imported` is the torcular-web / unkernel-style form where the
+/// module imports the host instance's `env.memory` and the caller supplies
+/// a scratch stack address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryMode {
+    Owned,
+    Imported,
+}
+
+/// A compiled module plus the arity and memory mode it was emitted for.
 #[derive(Clone, Debug)]
 pub struct Compiled {
     pub bytes: Vec<u8>,
     pub inputs: usize,
     pub outputs: usize,
+    pub memory: MemoryMode,
 }
 
 /// Compilation or parse failure.  Every variant means "keep the interpreter".
@@ -149,12 +164,31 @@ pub fn parse(source: &str) -> Result<Vec<Token>, Error> {
 /// Parse source and emit a module.  `inputs` is the number of `/Domain`
 /// components per sample; `outputs` is the number of `/Range` components.
 pub fn compile(source: &str, inputs: usize, outputs: usize) -> Result<Compiled, Error> {
+    compile_with(source, inputs, outputs, MemoryMode::Owned)
+}
+
+/// Parse source and emit a module with the selected memory ABI.
+pub fn compile_with(
+    source: &str,
+    inputs: usize,
+    outputs: usize,
+    memory: MemoryMode,
+) -> Result<Compiled, Error> {
     let tokens = parse(source)?;
-    compile_tokens(&tokens, inputs, outputs)
+    compile_tokens_with(&tokens, inputs, outputs, memory)
 }
 
 /// Emit a module for already parsed tokens.
 pub fn compile_tokens(tokens: &[Token], inputs: usize, outputs: usize) -> Result<Compiled, Error> {
+    compile_tokens_with(tokens, inputs, outputs, MemoryMode::Owned)
+}
+
+pub fn compile_tokens_with(
+    tokens: &[Token],
+    inputs: usize,
+    outputs: usize,
+    memory: MemoryMode,
+) -> Result<Compiled, Error> {
     if inputs == 0 || inputs > 32 {
         return Err(Error::BadArity(format!("inputs must be 1..=32, got {inputs}")));
     }
@@ -162,7 +196,7 @@ pub fn compile_tokens(tokens: &[Token], inputs: usize, outputs: usize) -> Result
         return Err(Error::BadArity(format!("outputs must be 1..=32, got {outputs}")));
     }
 
-    let mut compiler = Compiler::new(inputs, outputs);
+    let mut compiler = Compiler::new(inputs, outputs, memory);
     let mut state = vec![Slot::Number(None); inputs];
     compiler.emit_program();
     compiler.compile_tokens(tokens, &mut state)?;
@@ -172,11 +206,18 @@ pub fn compile_tokens(tokens: &[Token], inputs: usize, outputs: usize) -> Result
             "a procedure remains on the operand stack".to_string(),
         ));
     }
+    let stack_bytes = compiler.max_depth.saturating_mul(4);
+    if stack_bytes > STACK_BYTES as usize {
+        return Err(Error::Unsupported(format!(
+            "operand stack needs {stack_bytes} bytes (limit {STACK_BYTES})"
+        )));
+    }
     let bytes = compiler.finish()?;
     Ok(Compiled {
         bytes,
         inputs,
         outputs,
+        memory,
     })
 }
 
@@ -198,12 +239,15 @@ impl Slot {
 struct Compiler {
     inputs: usize,
     outputs: usize,
+    memory: MemoryMode,
     body: Vec<Instruction<'static>>,
     locals: Vec<ValType>,
+    /// Deepest operand stack observed while compiling, in slots.
+    max_depth: usize,
 }
 
 impl Compiler {
-    fn new(inputs: usize, outputs: usize) -> Self {
+    fn new(inputs: usize, outputs: usize, memory: MemoryMode) -> Self {
         let locals = vec![
             ValType::I32, // IP
             ValType::I32, // OP
@@ -218,13 +262,15 @@ impl Compiler {
         Self {
             inputs,
             outputs,
+            memory,
             body: Vec::new(),
             locals,
+            max_depth: inputs,
         }
     }
 
     fn alloc_local(&mut self, ty: ValType) -> u32 {
-        let index = 3 + self.locals.len() as u32;
+        let index = 4 + self.locals.len() as u32;
         self.locals.push(ty);
         index
     }
@@ -233,9 +279,9 @@ impl Compiler {
         self.body.push(Instruction::End);
 
         let mut types = TypeSection::new();
-        // 0: eval(i32, i32, i32) -> ()
+        // 0: eval(scratch, in_ptr, out_ptr, count) -> ()
         types.ty().function(
-            [ValType::I32, ValType::I32, ValType::I32],
+            [ValType::I32, ValType::I32, ValType::I32, ValType::I32],
             std::iter::empty::<ValType>(),
         );
         // 1: f32 -> f32
@@ -255,18 +301,33 @@ impl Compiler {
         ] {
             imports.import("env", name, wasm_encoder::EntityType::Function(ty));
         }
+        if self.memory == MemoryMode::Imported {
+            imports.import(
+                "env",
+                "memory",
+                wasm_encoder::EntityType::Memory(MemoryType {
+                    minimum: 1,
+                    maximum: None,
+                    memory64: false,
+                    shared: false,
+                    page_size_log2: None,
+                }),
+            );
+        }
 
         let mut functions = FunctionSection::new();
         functions.function(0);
 
         let mut memories = MemorySection::new();
-        memories.memory(MemoryType {
-            minimum: MEMORY_PAGES as u64,
-            maximum: Some(MEMORY_PAGES as u64),
-            memory64: false,
-            shared: false,
-            page_size_log2: None,
-        });
+        if self.memory == MemoryMode::Owned {
+            memories.memory(MemoryType {
+                minimum: MEMORY_PAGES as u64,
+                maximum: Some(MEMORY_PAGES as u64),
+                memory64: false,
+                shared: false,
+                page_size_log2: None,
+            });
+        }
 
         let mut exports = ExportSection::new();
         exports.export("memory", ExportKind::Memory, 0);
@@ -289,7 +350,9 @@ impl Compiler {
         module.section(&types);
         module.section(&imports);
         module.section(&functions);
-        module.section(&memories);
+        if self.memory == MemoryMode::Owned {
+            module.section(&memories);
+        }
         module.section(&exports);
         module.section(&code);
         Ok(module.finish())
@@ -297,9 +360,9 @@ impl Compiler {
 
     fn emit_program(&mut self) {
         // ip = in_ptr; op = out_ptr; sample = 0
-        self.local_get(0);
+        self.local_get(IN);
         self.local_set(IP);
-        self.local_get(1);
+        self.local_get(OUT);
         self.local_set(OP);
         self.i32_const(0);
         self.local_set(SAMPLE);
@@ -307,7 +370,7 @@ impl Compiler {
         self.body.push(Instruction::Block(BlockType::Empty));
         self.body.push(Instruction::Loop(BlockType::Empty));
         self.local_get(SAMPLE);
-        self.local_get(2);
+        self.local_get(COUNT);
         self.body.push(Instruction::I32GeU);
         self.body.push(Instruction::BrIf(1));
 
@@ -356,9 +419,11 @@ impl Compiler {
             self.local_get(AVAIL);
             self.body.push(Instruction::I32LtU);
             self.body.push(Instruction::If(BlockType::Result(ValType::F32)));
+            self.local_get(SCRATCH);
             self.local_get(IDX);
             self.i32_const(4);
             self.body.push(Instruction::I32Mul);
+            self.body.push(Instruction::I32Add);
             self.body.push(Instruction::F32Load(MemArg {
                 offset: 0,
                 align: 2,
@@ -394,6 +459,7 @@ impl Compiler {
                 Token::Proc(proc) => state.push(Slot::Proc(proc.clone())),
                 Token::Op(operator) => self.compile_op(operator, state)?,
             }
+            self.max_depth = self.max_depth.max(state.len());
         }
         Ok(())
     }
@@ -779,7 +845,9 @@ impl Compiler {
     }
 
     fn push_number(&mut self, value: f32) {
+        self.local_get(SCRATCH);
         self.local_get(SP);
+        self.body.push(Instruction::I32Add);
         self.f32_const(value);
         self.body.push(Instruction::F32Store(mem_arg()));
         self.add_sp(4);
@@ -800,25 +868,31 @@ impl Compiler {
     }
 
     fn load_at_sp(&mut self, offset_from_sp: u32) {
+        self.local_get(SCRATCH);
         self.local_get(SP);
         self.i32_const(offset_from_sp as i32);
         self.body.push(Instruction::I32Sub);
+        self.body.push(Instruction::I32Add);
         self.body.push(Instruction::F32Load(mem_arg()));
     }
 
     fn store_local_at_sp(&mut self, offset_from_sp: u32, local: u32) {
+        self.local_get(SCRATCH);
         self.local_get(SP);
         self.i32_const(offset_from_sp as i32);
         self.body.push(Instruction::I32Sub);
+        self.body.push(Instruction::I32Add);
         self.local_get(local);
         self.body.push(Instruction::F32Store(mem_arg()));
     }
 
     fn store_at_sp(&mut self, offset_from_sp: u32) {
         self.local_set(TMP2_F32);
+        self.local_get(SCRATCH);
         self.local_get(SP);
         self.i32_const(offset_from_sp as i32);
         self.body.push(Instruction::I32Sub);
+        self.body.push(Instruction::I32Add);
         self.local_get(TMP2_F32);
         self.body.push(Instruction::F32Store(mem_arg()));
     }

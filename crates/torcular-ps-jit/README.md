@@ -8,13 +8,21 @@ the module is pure `wasm32` bytes, has no native code and no LLVM dependency.
 PostScript tokens -> wasm memory-stack evaluator -> WebAssembly.Module
 ```
 
-The module exports `memory` and `eval(in_ptr, out_ptr, count) -> ()`.
-`in_ptr` is `count * inputs` `f32` values, `out_ptr` receives
-`count * outputs` `f32` values.  The operand stack lives in linear memory, so
+The module exports `memory` and
+`eval(scratch, in_ptr, out_ptr, count) -> ()`.  `scratch` is a 32 KiB
+operand-stack region; `in_ptr` is `count * inputs` `f32` values and `out_ptr`
+receives `count * outputs` `f32` values.  The operand stack lives in linear
+memory, so
 `copy`/`index`/`roll` and dynamically shaped `ifelse` programs keep PostScript
 semantics.  Stack-machine arithmetic, comparisons, `if`/`ifelse`, `exec` and
 `repeat` are emitted as wasm instructions; transcendental functions are seven
 `env` imports (`sin`, `cos`, `ln`, `log`, `exp`, `atan2`, `pow`).
+
+`MemoryMode::Imported` emits a module importing `env.memory` instead of
+defining memory.  That is the production form: a host compiles the bytes
+synchronously and stores the instance in a slot, using the same memory as the
+main wasm module (the `unkernel` JIT host pattern).  See
+`examples/ps-jit-host.mjs` and `docs/notes/ps-wasm-jit.md`.
 
 The emitter is a compiler, not an interpreter.  It rejects programs outside
 the supported subset (unknown operator, dynamic `copy`/`index`/`roll`, or a

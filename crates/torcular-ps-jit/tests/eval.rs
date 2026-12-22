@@ -1,4 +1,4 @@
-use torcular_ps_jit::{compile, Error, INPUT_OFFSET, OUTPUT_OFFSET};
+use torcular_ps_jit::{compile, compile_with, Error, MemoryMode, INPUT_OFFSET, OUTPUT_OFFSET};
 
 fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
     let mut linker = wasmi::Linker::new(engine);
@@ -44,11 +44,11 @@ fn eval(source: &str, inputs: usize, outputs: usize, data: &[f32]) -> Vec<f32> {
         .expect("write inputs");
     let count = (data.len() / inputs) as i32;
     let eval = instance
-        .get_typed_func::<(i32, i32, i32), ()>(&store, "eval")
+        .get_typed_func::<(i32, i32, i32, i32), ()>(&store, "eval")
         .expect("eval export");
     eval.call(
         &mut store,
-        (INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+        (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
     )
     .expect("eval call");
     let mut output_bytes = vec![0u8; count as usize * outputs * 4];
@@ -113,4 +113,50 @@ fn repeat_and_math_imports() {
 fn unsupported_programs_are_rejected() {
     assert!(matches!(compile("{foo}", 1, 1), Err(Error::Unsupported(_))));
     assert!(compile("{1 2 3 3 1 roll}", 0, 3).is_err());
+    let mut deep = String::from("{");
+    for _ in 0..9000 {
+        deep.push_str("dup ");
+    }
+    deep.push('}');
+    assert!(matches!(compile(&deep, 1, 1), Err(Error::Unsupported(_))));
+}
+
+#[test]
+fn imported_memory_and_scratch_pointer() {
+    let source = "{dup mul}";
+    let compiled = compile_with(source, 1, 1, MemoryMode::Imported).expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let memory = wasmi::Memory::new(&mut store, wasmi::MemoryType::new(4, None)).unwrap();
+    let mut linker = host_linker(&engine);
+    linker.define("env", "memory", memory).unwrap();
+    // The module exports the imported memory too, under memory index 0.
+    let instance = linker.instantiate_and_start(&mut store, &module).expect("instantiate");
+    let scratch = 1024u32;
+    let input = 65536u32;
+    let output = 65536u32 + 128;
+    let mut bytes = Vec::new();
+    for value in [3.0f32, -4.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory.write(&mut store, input as usize, &bytes).unwrap();
+    let memory = instance.get_memory(&store, "memory").expect("memory export");
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), ()>(&store, "eval")
+        .expect("eval export");
+    eval.call(
+        &mut store,
+        (scratch as i32, input as i32, output as i32, 2),
+    )
+    .expect("eval");
+    let mut out = [0u8; 8];
+    memory.read(&store, output as usize, &mut out).unwrap();
+    let values: Vec<f32> = out
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    assert_eq!(values, vec![9.0, 16.0]);
 }

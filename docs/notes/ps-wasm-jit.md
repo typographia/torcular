@@ -78,25 +78,61 @@ Transcendental functions are the only imports.  The module imports
 `floor`, `ceil`, `trunc` and `copysign` are wasm instructions.  `round` is
 emitted as `trunc(x + copysign(0.5, x))` to match Rust's half-away-from-zero.
 
-## 4. ABI
+## 4. ABI and host usage (unkernel pattern)
 
-The module exports `memory` and `eval(in_ptr, out_ptr, count) -> ()`.
+The module exports `eval(scratch, in_ptr, out_ptr, count) -> ()`.
+`scratch` addresses a `STACK_BYTES` (32 KiB) region for the operand stack;
+`in_ptr`/`out_ptr` address row-major `f32` arrays.  Inputs are sample by
+sample; output selection copies the interpreter rule: take the last `outputs`
+numeric values, or the first values padded with zeros when the stack has
+fewer.  One call loops over `count` samples inside wasm.
 
-| Address | Meaning |
-|---|---|
-| `0..32 KiB` | operand stack (`STACK_BYTES`) |
-| `32768` | `in_ptr` default; `count * inputs` `f32` values |
-| `65536` | `out_ptr` default; `count * outputs` `f32` values |
+Two memory modes are emitted:
 
-Memory is fixed at four 64 KiB pages; a caller batches so the output region
-fits.  A batch is one cross-boundary call and loops inside wasm.  Inputs are
-row-major, sample by sample.  Output selection copies the interpreter rule:
-take the last `outputs` numeric values, or the first values padded with zeros
-when the stack has fewer.
+| mode | memory | use |
+|---|---|---|
+| `Owned` | module defines/exports 4 fixed pages | standalone tests/benchmarks; `scratch = 0`, input at 32768, output at 65536 |
+| `Imported` | module imports `env.memory` (min 1 page, no max) | production / browser; the host supplies the main instance's memory |
 
-The module is self-contained and exposes no host-memory import.  The caller
-writes/reads its exported memory, then caches the instance per
-`(program hash, inputs, outputs, compiler revision)`.
+The `Imported` mode follows `~/src.wasm/unkernel`'s JIT host contract
+(`js/core/jit.ts`, `src/emu/jitcore.zig`): the host compiles generated wasm
+bytes synchronously with `new WebAssembly.Module` / `new
+WebAssembly.Instance`, binds the generated module to the **same linear
+memory** as the main instance (`env.memory`) and keeps the instance in a
+slot.  The kernel side owns slot ids and calls compile/free/eval as host
+imports; a compile failure returns `-1` and the caller keeps interpreting.
+No memory is copied between the main module and the generated module.
+
+For this Rust/wasm-bindgen module the host imports live in module `ps_jit`
+(analogous to unkernel's `kw_host_jit_*` names):
+
+```text
+ps_jit_compile(ptr, len, slot) -> i32   0 installed, -1 failed
+ps_jit_eval(slot, scratch, in_ptr, out_ptr, count) -> i32   0 ok, -1 failed
+ps_jit_free(slot)
+```
+
+`ptr/len` point into the main module's memory.  The host copies those bytes
+into `WebAssembly.Module`, instantiates with
+`{env: {memory, sin, cos, ln, log, exp, atan2, pow}}`, and stores the
+instance under `slot`.  `ps_jit_eval` calls the export directly.  This is
+shown in `crates/torcular-ps-jit/examples/ps-jit-host.mjs`; unlike unkernel
+we do not install the export into a wasm function table because the
+wasm-bindgen caller has no cross-module `call_indirect` edge, and one host
+call per 512–1024-sample batch is negligible.  The slot map gives the same
+compile/free lifetime and failure isolation.  Keep it bounded and explicitly
+`free` rejected/replaced programs; WebAssembly engines retain compiled-code
+memory outside the JS heap, which is why unkernel adds GC nudges and a
+retained-module limit.
+
+The main module still has to call the `ps_jit` imports.  That is the one
+remaining renderer integration step (see §6): content owns a
+`Type4Executor` callback; the adapter supplies it on wasm and keeps the
+interpreter on native/fallback.  Module validation/instantiation errors are
+returned as `-1` and counted, never silently turned into a colour.
+
+A caller caches a slot per `(sha256(program), inputs, outputs, compiler
+revision, memory mode)`.
 
 ## 5. Measurements
 
@@ -108,10 +144,10 @@ machine with fluctuating load; ranges are three runs, not a gate yet.
 
 | function | wasm bytes | 263k samples | interpreter observation |
 |---|---:|---:|---:|
-| `kilo_3d_sdf` object 6 | 1,746 | 14–19 ms | — |
-| `kilo_3d_sdf` object 7 | 145,681 | 1.46–1.81 s | — |
-| `kilo_siren_image` object 6 | 560,392 | 185–227 ms | >60 s for a 120 px (14.4k sample) thumbnail |
-| `kilo_siren_image` object 8 | 445,924 | 139–187 ms | >60 s for a 120 px (14.4k sample) thumbnail |
+| `kilo_3d_sdf` object 6 | 2,046 | 14–19 ms | — |
+| `kilo_3d_sdf` object 7 | 176,392 | 1.46–1.81 s | — |
+| `kilo_siren_image` object 6 | 679,237 | 185–377 ms (owned/imported host) | >60 s for a 120 px (14.4k sample) thumbnail |
+| `kilo_siren_image` object 8 | 540,298 | 139–187 ms | >60 s for a 120 px (14.4k sample) thumbnail |
 
 The existing interpreter did not finish those thumbnails within 60 s, so the
 SIREN rows are a lower-bound comparison of roughly three orders of magnitude
@@ -136,6 +172,10 @@ Unit tests use `wasmi` only as a validity/execution oracle:
 cargo test -p torcular-ps-jit
 cargo clippy -p torcular-ps-jit --all-targets
 cargo check -p torcular-ps-jit --target wasm32-unknown-unknown
+
+# Imported-memory + host-slot smoke test (standalone ABI, shared env.memory).
+cargo run -p torcular-ps-jit --example emit -- 1 1 /tmp/square.ps /tmp/square.wasm imported
+node crates/torcular-ps-jit/examples/host-demo.mjs /tmp/square.wasm
 ```
 
 ## 6. Renderer integration plan
@@ -146,14 +186,15 @@ sample grid in one loop:
 1. **Compile once at parse time.**  `parse_function` keeps the program source
    and arity; `ShadingFunction::Type4` holds an
    `Arc<OnceCell<Option<PsWasmModule>>>`.  The cache key is
-   `sha256(source) + inputs + outputs + emitter revision`.
+   `sha256(source) + inputs + outputs + emitter revision + memory mode`.
 2. **Batch in `parse_sampled_shading`.**  Instead of
    `function.eval_inputs(&[x, y])` for every cell, build the `f32` input grid
    and call `eval` once (chunks of 512–1024 samples).  Mesh vertex evaluation
    can use the same batch API later.
 3. **Inject the executor edge.**  `torcular-content` gets a
    `Type4Executor` trait/option (default: interpreter).  The wasm adapter
-   implements it with `js_sys::WebAssembly`; native tests can use a host
+   implements it with the `ps_jit` host imports above (or binds the same
+   imported memory via `js_sys::WebAssembly`); native tests can use a host
    implementation.  No new dependency enters `content`'s default build; the
    module is optional.
 4. **Fallback is explicit and counted.**  If compile, module validation,
