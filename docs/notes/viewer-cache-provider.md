@@ -34,6 +34,20 @@ thumbnails|<sourceKey>|<page>|<width>
 for a URL.  A thumbnail value is `{ width: number, height: number, data:
 Uint8Array }` (RGBA).
 
+Page content and page snapshots reuse the same provider with their own
+prefixes (see `crates/torcular-web/examples/ps-page-cache.js`):
+
+```text
+ps-content|<sourceKey>|<side>|<page>    # serialized PSPC v2 PageContent bytes
+ps-snapshot|<sourceKey>|<side>|<page>   # serialized PSPS v1 PageSnapshot bytes
+```
+
+`side` is `original` or `translated`.  Values are `Uint8Array`; the viewer
+exposes `viewer.pageContentCache.getContent/putContent/getSnapshot/putSnapshot`
+as thin wrappers over `state.cacheProvider`, so page-jump caching shares the
+same IndexedDB/memory backend, prefix-scoped `stats()`/`clear()` and host
+provider replacement as thumbnails.
+
 The default provider (`IndexedDbCacheProvider` in
 `crates/torcular-web/examples/cache-provider.js`) uses the `kv` object store in
 the `torcular-viewer-kv` database.  `createCacheProvider()` falls back to

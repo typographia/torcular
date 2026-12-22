@@ -149,7 +149,13 @@ longer self-contained sequences across `dup/exch/pop/copy/index/roll` (for
 example `2 dup dup mul mul -> 8`, constant roll/copy/index results, dead
 `number pop` pairs) while aborting whenever an operand could come from the
 external stack.  `PsProgram::encode()` recompacts the number table (unused
-constants dropped).
+constants dropped).  Peephole rewrites that would assume enough operands are
+present (`1 copy -> dup`, `0 index -> dup`, `2 1 roll -> exch`) are
+deliberately not applied: Type 4 treats an out-of-range copy/index/roll as a
+no-op, so the optimizer must preserve that underflow behavior.  `PsProgram`
+caches its SHA-256 digest (`PsProgram::digest`) after the first call; page
+snapshots and restores compare the cached digest instead of re-encoding the
+IR.
 
 The pass is enabled on the Type 4 compile paths used by page rendering:
 `compile_program_optimized` (VM shading path) and `ps_jit::compile_with` /
@@ -176,6 +182,23 @@ Two checkpoint codecs coexist:
 - **PSVC v4** (`VmCheckpoint`, self-contained host-independent debug/JS
   restore): adds the context bank after the mode byte and keeps the full
   program digest; decode remains compatible with v3.
+- **PSPC v2** (`PageContent`, reader-facing content/snapshot unit): embeds the
+  shared `PsProgram` IR, the context register bank and the target payload.
+  `PageTarget::Vm` carries either a compact `PSPS` snapshot (`from_vm`, for
+  pages that depend on prior VM stacks/dicts/saves) or no snapshot
+  (`from_vm_minimal` / `from_page_program`, the minimal "context + page PS"
+  form: restoring resets the VM and pushes the page program entry);
+  `PageTarget::Jit` carries `JitPageState` (arity, memory mode and optional
+  precompiled wasm bytes).  `PageContent::decode` + `restore_vm` restores it
+  without separately retaining the program IR, and `ps_jit::compile_page_content`
+  / `restore_page_content` do the same for the JIT target (restoring embedded
+  wasm bytes or recompiling from the embedded IR).  PSPC v2 intentionally
+  rejects v1 bytes (no compatibility path).  For fastest page jumps prefer
+  minimal content (context + page PS) when the page program is self-contained;
+  use the snapshot form only when the page depends on prior VM state.  The JS
+  reader stores serialized `PSPC`/`PSPS` bytes through the existing unified JS
+  `CacheProvider` (`viewer.cache` / `viewer.pageContentCache`, prefixes
+  `ps-content|` and `ps-snapshot|`); there is no separate wasm cache wrapper.
 - **PSPS v1** (`PageSnapshot`, page-level jump cache): header is magic `PSPS`,
   version, mode, 32-byte SHA-256 program digest and compact varints, followed
   by interned strings, identity-deduplicated object graph (shared
@@ -183,12 +206,14 @@ Two checkpoint codecs coexist:
   context registers and host/gstate codec payloads.  It does not embed the
   program IR or debug/trace state: the host retains `Arc<PsProgram>` and
   checks the digest on `Vm::restore_page_snapshot`.  A snapshot of a program
-  with >8 KiB of IR stays under 512 bytes in the unit test.
-  `PageSnapshotCache` is a bounded LRU (default 32 entries / 2 MiB).  The
+  with >8 KiB of IR stays under 512 bytes in the unit test.  The
   `TorcularPsVm` JS bridge exports `readContext`/`writeContext`/
-  `clearContext`/`pageSnapshot`/`restorePageSnapshot`, and
-  `TorcularPageSnapshotCache` exposes the bounded snapshot LRU
-  (insert/get/remove/clear/setLimits/len/bytes) for reader page jumps.
+  `clearContext`/`pageSnapshot`/`restorePageSnapshot` and
+  `pageContent`/`pageProgramContent`/`restorePageContent`; reader caching
+  reuses the unified JS `CacheProvider` (`ps-snapshot|` / `ps-content|`
+  prefixes, `viewer.pageContentCache` helpers) instead of a wasm cache.
+  Snapshot decode validates procedure/pc references against the program before
+  materializing state.
 
 ## Control and debug registers
 
@@ -315,10 +340,10 @@ cycles preserved) plus operand/execution frames, dictionaries, saves and
 host/gstate payloads.  The program IR is never embedded (the host keeps
 `Arc<PsProgram>` and `Vm::restore_page_snapshot` verifies the digest), and
 debug/trace state is excluded.  A snapshot for a >8 KiB program is under
-512 bytes in the unit test.  `PageSnapshotCache` is a bounded LRU (default
-32 entries / 2 MiB); `torcular-web/src/ps_vm_debug.rs` exports
+512 bytes in the unit test.  `torcular-web/src/ps_vm_debug.rs` exports
 `readContext`/`writeContext`/`clearContext`/`pageSnapshot`/
-`restorePageSnapshot` for the viewer.
+`restorePageSnapshot` for the viewer; persistence uses the viewer's unified
+JS `CacheProvider` (`ps-snapshot|` prefix).
 
 ## Known gaps
 
@@ -337,9 +362,16 @@ debug/trace state is excluded.  A snapshot for a >8 KiB program is under
   state serialization works for any `G: CheckpointHostCodec` (unit tests cover
   a non-unit host and gsave stack).
 - **JIT lowering**: `torcular-ps-jit` consumes the shared IR and emits a PC
-  map/source spans, but still rejects dynamic/literal names, strings and
-  unsupported operators, and lowers `if/ifelse/repeat` itself rather than
-  using shared jump/loop IR instructions.
+  map/source spans; runtime `repeat` counts, Type 4 copy/index/roll
+  truncation/out-of-range no-ops and large-value `round` now match the VM.
+  Runtime `roll` count/shift and constant-count shape-changing `repeat`
+  bodies (unrolled up to 64 iterations) are supported too.  It still rejects
+  dynamic/literal names, strings, dictionaries/arrays/save state and
+  unsupported operators, requires constant `copy`/`index` arguments and
+  literal procedures for `if`/`ifelse`/`exec`, and lowers
+  `if`/`ifelse`/`repeat` itself rather than using shared jump/loop IR
+  instructions.  Page content for the JIT target is serializable via
+  `PageContent`/`JitPageState` (with optional precompiled wasm bytes).
 - **IR/checkpoint transport**: IR binary encode/decode (PSIR v3, with source
   spans), generic-host checkpoint encode/decode (PSVC v4, `CheckpointHostCodec`)
   and `CheckpointCache` budgets are implemented; cross-version migration and a

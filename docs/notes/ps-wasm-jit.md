@@ -64,10 +64,18 @@ Supported today:
   truncate round atan`
 - `dup exch pop copy index roll`, `true false cvr`
 - `eq ne gt ge lt le`, `and or bitshift not`
-- `if ifelse exec repeat` (literal procedures; `repeat` body must be
-  stack-neutral, count is runtime and capped at 10,000)
-- `copy`/`index`/`roll` require constant arguments; this is how the real
-  Type 4 streams are written and it makes the emitted code branch-free.
+- `if ifelse exec repeat` (literal procedures; `repeat` count is runtime and
+  capped at 10,000, matching the VM's truncation/clamping; a stack-neutral
+  body loops, while a constant count up to 64 unrolls a shape-changing body)
+- `copy`/`index` require constant arguments; `roll` also accepts runtime
+  count/shift (it preserves stack depth).  Constant arguments follow the VM
+  Type 4 path (truncate/clamp; out-of-range copy/index/roll is a no-op).
+  `round` returns `x` unchanged for `|x| >= 2^23` so it matches Rust
+  `f32::round` exactly.
+- JIT-target page content is serializable with `compile_page_content` /
+  `restore_page_content` (`PageContent` + `JitPageState`, optional precompiled
+  wasm bytes); the same `PageContent` type carries VM-target page snapshots
+  and minimal VM page content (page PS + context only).
 
 Rejected (caller keeps the interpreter):
 

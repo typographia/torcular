@@ -82,19 +82,24 @@ original.readContext('fill_alpha');
 original.writeContext('fill_alpha', 0.5);
 original.pageSnapshot();              // compact PSPS v1 bytes (IR excluded)
 original.restorePageSnapshot(bytes);  // digest checked against loaded program
+original.pageContent();               // self-contained PSPC v2 (IR + context + snapshot)
+original.pageProgramContent();        // minimal PSPC v2 (page PS + context only)
+original.restorePageContent(bytes);   // replaces loaded program + VM state
 
-// Bounded reader page-jump cache (one per document side / program identity)
-const cache = new TorcularPageSnapshotCache(32, 2 * 1024 * 1024);
-cache.insert(page, snapshotBytes);
-cache.get(page);                      // Uint8Array | undefined
-cache.bytes(); cache.len(); cache.setLimits(entries, bytes);
+// Reader page-jump cache reuses the viewer's unified CacheProvider
+// (thumbnails use the same provider; prefixes are caller-owned).
+await viewer.pageContentCache.putContent(page, contentBytes, 'original');
+const content = await viewer.pageContentCache.getContent(page, 'original');
+await viewer.pageContentCache.putSnapshot(page, snapshotBytes, 'translated');
+const snapshot = await viewer.pageContentCache.getSnapshot(page, 'translated');
+// Or directly through viewer.cache with ps-content| / ps-snapshot| keys.
 ```
 
 `TorcularPsVm` keeps one VM per JS object; do not share a VM between the
-original and translated sides.  Checkpoint/page-snapshot cache keys must
-include the side variant, document revision and program identity in addition
-to page/revision; page snapshots carry a 32-byte program digest that restore
-verifies.
+original and translated sides.  Cache keys include the source/document
+revision, side variant (`original`/`translated`) and page; page snapshots
+carry a 32-byte program digest that restore verifies.  PSPC v2 does not accept
+v1 bytes.
 
 ## Source spans and JIT PC map
 

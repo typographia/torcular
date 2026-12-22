@@ -1,5 +1,11 @@
+use std::sync::Arc;
+
+use torcular_content::ps_vm::{
+    ContextRegister, ContextRegisters, JitPageState, PageContent, PageTarget, VmMode,
+};
 use torcular_ps_jit::{
-    compile, compile_ir, compile_with, parse, Error, MemoryMode, INPUT_OFFSET, OUTPUT_OFFSET,
+    compile, compile_ir, compile_page_content, compile_with, parse, restore_page_content, Error,
+    MemoryMode, INPUT_OFFSET, OUTPUT_OFFSET,
 };
 
 fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
@@ -21,6 +27,52 @@ fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
 fn eval(source: &str, inputs: usize, outputs: usize, data: &[f32]) -> Vec<f32> {
     assert_eq!(data.len() % inputs, 0);
     let compiled = compile(source, inputs, outputs).expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .expect("write inputs");
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+        )
+        .expect("eval call"),
+        0
+    );
+    let mut output_bytes = vec![0u8; count as usize * outputs * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
+        .expect("read outputs");
+    output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect()
+}
+
+fn eval_compiled(
+    compiled: &torcular_ps_jit::Compiled,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+) -> Vec<f32> {
+    assert_eq!(data.len() % inputs, 0);
     let engine = wasmi::Engine::default();
     let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
     let mut store = wasmi::Store::new(&engine, ());
@@ -213,4 +265,84 @@ fn imported_memory_and_scratch_pointer() {
         .map(|b| f32::from_le_bytes(*b))
         .collect();
     assert_eq!(values, vec![9.0, 16.0]);
+}
+
+#[test]
+fn runtime_repeat_and_stack_edge_semantics() {
+    assert_eq!(eval("{ {2 mul} repeat }", 2, 1, &[5.0, 3.0]), vec![40.0]);
+    assert_eq!(eval("{ {2 mul} repeat }", 2, 1, &[5.0, 0.0]), vec![5.0]);
+    assert_eq!(eval("{ {2 mul} repeat }", 2, 1, &[5.0, -2.0]), vec![5.0]);
+    assert_eq!(eval("{ {2 mul} repeat }", 2, 1, &[5.0, 2.9]), vec![20.0]);
+    assert_eq!(
+        eval("{round}", 1, 1, &[8_388_609.0, -8_388_609.0, 2.5, -2.5]),
+        vec![8_388_609.0, -8_388_609.0, 3.0, -3.0]
+    );
+    assert_eq!(eval("{1.9 copy}", 1, 2, &[7.0]), vec![7.0, 7.0]);
+    assert_eq!(eval("{-1 copy}", 1, 1, &[7.0]), vec![7.0]);
+    assert_eq!(eval("{5 copy}", 1, 1, &[7.0]), vec![7.0]);
+    assert_eq!(eval("{-1 index}", 1, 2, &[7.0]), vec![7.0, 7.0]);
+    assert_eq!(eval("{5 index}", 1, 1, &[7.0]), vec![7.0]);
+    assert_eq!(eval("{2 5 roll}", 2, 2, &[7.0, 8.0]), vec![8.0, 7.0]);
+    assert_eq!(eval("{3 1 roll}", 2, 2, &[7.0, 8.0]), vec![7.0, 8.0]);
+    assert_eq!(
+        eval("{roll}", 5, 3, &[7.0, 8.0, 9.0, 3.0, 1.0]),
+        vec![9.0, 7.0, 8.0]
+    );
+    assert_eq!(
+        eval("{roll}", 5, 3, &[7.0, 8.0, 9.0, 3.0, -1.0]),
+        vec![8.0, 9.0, 7.0]
+    );
+    assert_eq!(
+        eval("{roll}", 5, 3, &[7.0, 8.0, 9.0, 5.0, 1.0]),
+        vec![7.0, 8.0, 9.0]
+    );
+    assert_eq!(
+        eval("{roll}", 5, 3, &[7.0, 8.0, 9.0, 0.0, 1.0]),
+        vec![7.0, 8.0, 9.0]
+    );
+    assert_eq!(eval("{2 {dup} repeat}", 1, 3, &[5.0]), vec![5.0, 5.0, 5.0]);
+    assert_eq!(eval("{0 {dup} repeat}", 1, 1, &[5.0]), vec![5.0]);
+}
+
+#[test]
+fn jit_page_content_roundtrip_and_recompile() {
+    let tokens = parse("{dup mul 1 add}").expect("parse");
+    let program = Arc::new(torcular_content::ps_ir::compile_tokens(&tokens));
+    let mut context = ContextRegisters::default();
+    context.write(ContextRegister::PageIndex, 3.0);
+    context.write(ContextRegister::PageWidth, 612.0);
+    context.write(ContextRegister::FillAlpha, 0.25);
+
+    let content = compile_page_content(
+        Arc::clone(&program),
+        1,
+        1,
+        MemoryMode::Owned,
+        context.clone(),
+    )
+    .expect("compile page content");
+    assert_eq!(content.target(), PageTarget::Jit);
+    assert_eq!(content.mode(), VmMode::Type4);
+    assert!(content.is_minimal());
+    assert_eq!(content.program_digest(), program.digest());
+    assert_eq!(content.context(), &context);
+    let bytes = content.encode().expect("encode content");
+    let decoded = PageContent::decode(&bytes).expect("decode content");
+    assert_eq!(decoded.target(), PageTarget::Jit);
+    assert_eq!(decoded.program_digest(), program.digest());
+    assert_eq!(decoded.context(), &context);
+    assert!(decoded.jit_state().unwrap().compiled_wasm().is_some());
+    let restored = restore_page_content(&decoded).expect("restore compiled");
+    assert_eq!(eval_compiled(&restored, 1, 1, &[3.0]), vec![10.0]);
+
+    let lazy = PageContent::from_jit(
+        Arc::clone(&program),
+        context.clone(),
+        JitPageState::new(1, 1, false, None).expect("jit state"),
+    );
+    let lazy_bytes = lazy.encode().expect("encode lazy");
+    let lazy_decoded = PageContent::decode(&lazy_bytes).expect("decode lazy");
+    assert!(lazy_decoded.jit_state().unwrap().compiled_wasm().is_none());
+    let recompiled = restore_page_content(&lazy_decoded).expect("recompile");
+    assert_eq!(eval_compiled(&recompiled, 1, 1, &[4.0]), vec![17.0]);
 }
