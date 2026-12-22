@@ -73,6 +73,8 @@ These are incremented by the viewer and cannot be changed through `debug.write`.
 | `thumbnail.cache_misses` | Thumbnail cache lookup missed; worker render requested. |
 | `thumbnail.rendered` | Thumbnail payloads received from the worker and drawn. |
 | `page_cache.released` | Page bitmaps explicitly released (host API or `window` cache policy). |
+| `preview.shown` | Cached thumbnail previews painted over pages that were not fully rendered yet. |
+| `preview.last_ms` | Wall-clock time to paint the most recent cached preview (thumbnail lookup + `putImageData`). |
 
 Counters start at zero for each document/reload.  Worker counters in
 `debug.snapshot().worker.counters` have a separate lifetime (worker process)
@@ -112,9 +114,13 @@ information:
 The existing wasm `TorcularDocument.debugStats()` fields are preserved:
 
 `fileBytes`, `fetchedBytes`, `windowBytes`, `displayPages`, `displayBytes`,
-`imageCacheBytes`, `textPages`, `textBytes`, `displayMaxPages`,
-`displayMaxBytes`, `textMaxPages`, `textMaxBytes`, `imageCacheBudget`,
-`rasterBytes`, `fontEntries`, `fontBytes`.
+`previewDisplayPages`, `previewDisplayBytes`, `imageCacheBytes`, `textPages`,
+`textBytes`, `displayMaxPages`, `displayMaxBytes`, `textMaxPages`,
+`textMaxBytes`, `imageCacheBudget`, `rasterBytes`, `fontEntries`, `fontBytes`.
+
+`previewDisplayPages`/`previewDisplayBytes` are the separate bounded cache of
+display lists that thumbnail rendering already parsed, reused by a later
+full-page render.  It is distinct from the four-page active display cache.
 
 The worker adds:
 

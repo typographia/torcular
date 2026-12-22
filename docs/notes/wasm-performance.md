@@ -17,6 +17,33 @@ text extraction, search, thumbnails) are the browser's paths without a DOM or
 a headless browser.  `render` is one cold 96-dpi full-page raster; `warm` is
 the same page again against the display/raster caches.
 
+## weird-silicon neural-shading stress baseline
+
+Pinned reference: `refs/misc/weird-silicon` @ `ebcce89e15776bab8c2f66d53dfe10059afea678`
+(`misc/weird-silicon`, MITNC-1.0; reference fixture only, no code copied).
+Run:
+
+```bash
+tools/bench-weird-silicon.sh          # CASE_TIMEOUT=60 by default
+tools/bench-weird-silicon.sh --build  # rebuild the Node wasm bindings first
+```
+
+The two `07-kilo-pdf/dist` files are 6.98 KB / 48.93 KB, 512x512 pages whose
+pixels are evaluated by ISO 32000 `/FunctionType 4` PostScript shadings.  They
+are deliberately a **pathological shading stress corpus**, not ordinary PDFs.
+
+| fixture | open | page size | 120 px thumbnail | 8-dpi render |
+|---|---:|---:|---:|---:|
+| `kilo_3d_sdf.pdf` | 12.2 ms | 512x512 | **>60 s (timeout)** | not reached |
+| `kilo_siren_image.pdf` | 16.4 ms | 512x512 | **>60 s (timeout)** | not reached |
+
+Current status: **open/parse is fast, but shading evaluation in the thumbnail
+or full-page path does not finish within 60 s.**  `tools/bench-weird-silicon.sh`
+reports the exact stage and exits with a timeout result rather than hanging;
+this is the baseline that a future Type-4/shading fast path must move.  Do not
+use these two PDFs as a pass/fail raster gate until the shading VM has a
+bounded/evaluated fast path.
+
 Corpus (five shapes; first eight pages each):
 
 | file | shape |
