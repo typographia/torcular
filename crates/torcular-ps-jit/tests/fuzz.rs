@@ -1,0 +1,361 @@
+//! Deterministic VM-vs-JIT differential fuzz gate.
+//!
+//! Both consumers execute the same shared `PsProgram` IR.  This test builds a
+//! pseudo-random Type 4 subset program, compiles it for wasm and evaluates the
+//! exact same IR through the VM, then compares every output sample.
+
+use std::sync::Arc;
+use torcular_content::ps_egraph::optimize_program;
+use torcular_content::ps_ir::PsProgram;
+use torcular_content::ps_vm::{compile_program, parse_ps_program, RunOutcome, Value, Vm};
+use torcular_ps_jit::{compile_ir, INPUT_OFFSET, OUTPUT_OFFSET};
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+
+    fn constant(&mut self) -> f32 {
+        let base = self.below(11) as i32 - 5;
+        if self.below(4) == 0 {
+            base as f32 * 0.5
+        } else {
+            base as f32
+        }
+    }
+}
+
+fn unary_body(rng: &mut Rng) -> &'static str {
+    match rng.below(6) {
+        0 => "2 mul",
+        1 => "3 add",
+        2 => "1 sub",
+        3 => "abs",
+        4 => "neg",
+        _ => "floor",
+    }
+}
+
+fn generate(rng: &mut Rng, inputs: usize) -> (String, usize) {
+    let mut parts: Vec<String> = Vec::new();
+    let mut depth = inputs;
+    let steps = 10 + rng.below(20);
+    for _ in 0..steps {
+        let choice = rng.below(100);
+        if depth == 0 || (choice < 18 && depth < 6) {
+            parts.push(format!("{}", rng.constant()));
+            depth += 1;
+        } else if choice < 30 {
+            let op = match rng.below(10) {
+                0 => "neg",
+                1 => "abs",
+                2 => "sqrt",
+                3 => "sin",
+                4 => "cos",
+                5 => "ln",
+                6 => "log",
+                7 => "floor",
+                8 => "ceiling",
+                _ => "truncate",
+            };
+            parts.push(op.to_string());
+        } else if choice < 44 && depth >= 2 {
+            let op = match rng.below(7) {
+                0 => "add",
+                1 => "sub",
+                2 => "mul",
+                3 => "div",
+                4 => "idiv",
+                5 => "mod",
+                _ => "exp",
+            };
+            parts.push(op.to_string());
+            depth -= 1;
+        } else if choice < 52 && depth + 1 <= 6 {
+            parts.push("dup".to_string());
+            depth += 1;
+        } else if choice < 58 && depth >= 2 {
+            parts.push("exch".to_string());
+        } else if choice < 64 && depth >= 1 {
+            parts.push("pop".to_string());
+            depth -= 1;
+        } else if choice < 70 && depth >= 1 && depth < 6 {
+            let count = 1 + rng.below(depth.min(3));
+            if depth + count <= 6 {
+                parts.push(format!("{count} copy"));
+                depth += count;
+            } else {
+                parts.push("dup".to_string());
+                depth += 1;
+            }
+        } else if choice < 76 && depth >= 1 && depth < 6 {
+            let index = rng.below(depth.min(3));
+            parts.push(format!("{index} index"));
+            depth += 1;
+        } else if choice < 82 && depth >= 2 {
+            let count = 2 + rng.below(depth.min(4) - 1);
+            let shift = rng.below(5) as i32 - 2;
+            parts.push(format!("{count} {shift} roll"));
+        } else if choice < 89 && depth >= 1 {
+            let body = unary_body(rng);
+            parts.push(format!("dup 0 gt {{ {body} }} if"));
+        } else if choice < 95 && depth >= 1 {
+            let even = unary_body(rng);
+            let odd = unary_body(rng);
+            parts.push(format!("dup 0 gt {{ {even} }} {{ {odd} }} ifelse"));
+        } else if depth >= 1 {
+            let count = 1 + rng.below(3);
+            let body = unary_body(rng);
+            parts.push(format!("{count} {{ {body} }} repeat"));
+        } else {
+            parts.push(format!("{}", rng.constant()));
+            depth += 1;
+        }
+    }
+    if depth == 0 {
+        parts.push(format!("{}", rng.constant()));
+        depth = 1;
+    }
+    (parts.join(" "), depth)
+}
+
+fn vm_eval(source: &str, inputs: &[f32], outputs: usize) -> Vec<f32> {
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let mut vm = Vm::new_type4();
+    for value in inputs {
+        vm.push(Value::Number(*value));
+    }
+    vm.push_compiled(program);
+    assert_eq!(vm.run().expect("run"), RunOutcome::Completed);
+    let numbers: Vec<f32> = vm.operands().iter().filter_map(Value::as_number).collect();
+    let skip = numbers.len().saturating_sub(outputs);
+    let mut out = numbers[skip..].to_vec();
+    out.resize(outputs, 0.0);
+    out
+}
+
+fn vm_eval_program(program: &PsProgram, inputs: &[f32], outputs: usize) -> Vec<f32> {
+    let mut vm = Vm::new_type4();
+    for value in inputs {
+        vm.push(Value::Number(*value));
+    }
+    vm.push_compiled(Arc::new(program.clone()));
+    assert_eq!(vm.run().expect("run"), RunOutcome::Completed);
+    let numbers: Vec<f32> = vm.operands().iter().filter_map(Value::as_number).collect();
+    let skip = numbers.len().saturating_sub(outputs);
+    let mut out = numbers[skip..].to_vec();
+    out.resize(outputs, 0.0);
+    out
+}
+
+fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
+    let mut linker = wasmi::Linker::new(engine);
+    linker.func_wrap("env", "sin", |x: f32| x.sin()).unwrap();
+    linker.func_wrap("env", "cos", |x: f32| x.cos()).unwrap();
+    linker.func_wrap("env", "ln", |x: f32| x.ln()).unwrap();
+    linker.func_wrap("env", "log", |x: f32| x.log10()).unwrap();
+    linker.func_wrap("env", "exp", |x: f32| x.exp()).unwrap();
+    linker
+        .func_wrap("env", "atan2", |y: f32, x: f32| y.atan2(x))
+        .unwrap();
+    linker
+        .func_wrap("env", "pow", |a: f32, b: f32| a.powf(b))
+        .unwrap();
+    linker
+}
+
+fn jit_eval(
+    program: &torcular_content::ps_ir::PsProgram,
+    source: &str,
+    input_count: usize,
+    outputs: usize,
+    data: &[f32],
+) -> Vec<f32> {
+    let compiled = compile_ir(program, input_count, outputs)
+        .unwrap_or_else(|error| panic!("compile IR case {source:?}: {error}"));
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .unwrap_or_else(|error| panic!("instantiate {source:?}: {error}"));
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .expect("write inputs");
+    let count = (data.len() / input_count) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+        )
+        .unwrap_or_else(|error| panic!("eval {source:?}: {error}")),
+        0,
+        "eval failed for {source:?}"
+    );
+    let mut output_bytes = vec![0u8; count as usize * outputs * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
+        .expect("read outputs");
+    output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect()
+}
+
+fn close(a: f32, b: f32) -> bool {
+    if a.is_nan() && b.is_nan() {
+        return true;
+    }
+    if a == b {
+        return true;
+    }
+    let scale = 1.0 + a.abs().max(b.abs());
+    (a - b).abs() <= 1e-4 * scale
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_type4_programs() {
+    let mut rng = Rng(0x5eed_1234_abcd_ef01);
+    let base_values = [0.0f32, 1.0, -2.0, 3.5, -0.5, 2.25, -4.0, 0.75];
+    const ROWS: usize = 4;
+    for case in 0..96 {
+        let inputs = 1 + rng.below(4);
+        let (source, outputs) = generate(&mut rng, inputs);
+        let tokens = parse_ps_program(&source).unwrap_or_else(|error| {
+            panic!("case {case} parse failed: {error:?}\nsource: {source}")
+        });
+        let program = compile_program(&tokens);
+        let mut data = Vec::with_capacity(ROWS * inputs);
+        for row in 0..ROWS {
+            for column in 0..inputs {
+                data.push(base_values[(row * 3 + column) % base_values.len()]);
+            }
+        }
+        let expected: Vec<f32> = data
+            .chunks_exact(inputs)
+            .flat_map(|row| vm_eval(&source, row, outputs))
+            .collect();
+        let actual = jit_eval(&program, &source, inputs, outputs, &data);
+        assert_eq!(
+            expected.len(),
+            actual.len(),
+            "case {case} output length mismatch\nsource: {source}"
+        );
+        for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+            assert!(
+                close(*left, *right),
+                "case {case} sample output {index}: vm={left:?} jit={right:?}\nsource: {source}\ninputs: {inputs}, outputs: {outputs}\nvm all: {expected:?}\njit all: {actual:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn equality_saturated_ir_matches_vm_and_jit() {
+    let mut rng = Rng(0x0e6a_9a17_5eed_beef);
+    let base_values = [0.0f32, 1.0, -2.0, 3.5, -0.5, 2.25, -4.0, 0.75];
+    const ROWS: usize = 3;
+    let mut optimized_cases = 0usize;
+    let mut saved_instructions = 0usize;
+    for case in 0..64 {
+        let inputs = 1 + rng.below(4);
+        let (source, outputs) = generate(&mut rng, inputs);
+        let tokens = parse_ps_program(&source).unwrap_or_else(|error| {
+            panic!("case {case} parse failed: {error:?}\nsource: {source}")
+        });
+        let program = compile_program(&tokens);
+        let (optimized, stats) = optimize_program(&program);
+        assert!(
+            stats.instructions_after <= stats.instructions_before,
+            "case {case} optimizer grew IR\nsource: {source}\nbefore={} after={}",
+            stats.instructions_before,
+            stats.instructions_after
+        );
+        if stats.windows_rewritten > 0 {
+            optimized_cases += 1;
+            saved_instructions += stats.instructions_before - stats.instructions_after;
+        }
+        let mut data = Vec::with_capacity(ROWS * inputs);
+        for row in 0..ROWS {
+            for column in 0..inputs {
+                data.push(base_values[(row * 3 + column) % base_values.len()]);
+            }
+        }
+        let expected: Vec<f32> = data
+            .chunks_exact(inputs)
+            .flat_map(|row| vm_eval(&source, row, outputs))
+            .collect();
+        let vm_optimized: Vec<f32> = data
+            .chunks_exact(inputs)
+            .flat_map(|row| vm_eval_program(&optimized, row, outputs))
+            .collect();
+        let jit_optimized = jit_eval(&optimized, &source, inputs, outputs, &data);
+        assert_eq!(
+            expected.len(),
+            vm_optimized.len(),
+            "case {case} vm length\nsource: {source}"
+        );
+        assert_eq!(
+            expected.len(),
+            jit_optimized.len(),
+            "case {case} jit length\nsource: {source}"
+        );
+        for index in 0..expected.len() {
+            assert!(
+                close(expected[index], vm_optimized[index]),
+                "case {case} optimized-vm output {index}: original={:?} optimized={:?}\nsource: {source}",
+                expected[index],
+                vm_optimized[index]
+            );
+            assert!(
+                close(expected[index], jit_optimized[index]),
+                "case {case} optimized-jit output {index}: original={:?} jit={:?}\nsource: {source}",
+                expected[index],
+                jit_optimized[index]
+            );
+        }
+    }
+    assert!(optimized_cases > 0, "fuzz corpus never exercised a rewrite");
+    assert!(saved_instructions > 0, "fuzz corpus saved no instructions");
+}
+
+#[test]
+fn vm_handles_constructs_the_jit_rejects() {
+    for source in ["{ (abc) pop 1 }", "{ /name pop 1 }", "{ xyz }"] {
+        let tokens = parse_ps_program(source).expect("parse");
+        let program = compile_program(&tokens);
+        let mut vm = Vm::new_type4();
+        vm.push_compiled(program.clone());
+        assert_eq!(vm.run().expect("run"), RunOutcome::Completed);
+        assert!(
+            vm.operands()
+                .iter()
+                .any(|value| value.as_number() == Some(1.0))
+                || source == "{ xyz }"
+        );
+        assert!(compile_ir(&program, 1, 1).is_err());
+    }
+}

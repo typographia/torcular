@@ -1,0 +1,359 @@
+# PostScript/GS VM mode design
+
+Status: prototype core in `torcular-content/src/ps_vm.rs`; the VM is the
+default execution mode (`PostScriptMode::Vm`).  The legacy tree interpreter
+(`PostScriptMode::Interp`, `PsValue`, `eval_postscript`, `eval_type4_legacy`)
+is deprecated and lives behind the non-default `interp` Cargo feature; with
+the feature off (the default) it is completely stripped and the
+`PostScriptMode::Interp` variant does not exist.  Build with
+`--features interp` only for legacy comparison tests.  PDF content operators
+are not migrated yet.
+
+## Pipeline: source -> IR -> VM | WASM JIT
+
+Current path (one IR, two consumers):
+
+```text
+PS/Type4 source
+  -> PsToken AST (numbers, names, /literal, //immediate, strings, procs)
+  -> PsProgram IR (binary-encodable, no pointers)
+       code: 8 KiB code pages of fixed 4-byte instruction words
+       names: Vec<String>    referenced by 24-bit id
+       strings: Vec<Vec<u8>> referenced by 24-bit id
+       numbers: Vec<f32>     constant pool referenced by 24-bit id
+       procs: Vec<ProcInfo>  (start: u32, len: u32) ranges in code
+  -> VM (default PostScriptMode::Vm, default engine)
+  -> WASM JIT (feature `ps-jit`, default-enabled, optional via --no-default-features)
+  (legacy tree evaluator: feature `interp`, default off, stripped when disabled)
+```
+
+Code lives in fixed 8 KiB pages (2048 instructions per page; only the small
+page table grows), so building or decoding large programs does not repeatedly
+reallocate one large `Vec<Inst>`.  Procedure iteration crosses page boundaries
+via a range iterator; procedures remain `(start, len)` numeric ranges.
+
+`Inst` is a 32-bit stack-VM instruction word (`tag:8 | payload:24`), not a
+64-bit ISA: `Op(OpCode)`, or a 24-bit index into the names/strings/numbers/proc
+tables.  No instruction contains a pointer or `Arc`; procedure references,
+names, strings, numeric constants and code ranges are numeric indices.
+`Inst` is 4 bytes (asserted at compile time), so an 8 KiB page holds 2048
+instructions.  `PsProgram::encode()`/`decode()` round-trip the exact IR as a
+little-endian byte stream (`magic PSIR`, version 3, tables, spans, then one
+4-byte word per instruction).
+
+The VM and `torcular-ps-jit` both consume `PsProgram`; the JIT no longer owns
+a second parser/token tree.  The JIT remains a Type-4 subset compiler (it
+rejects dynamic names, literal names, strings and unsupported operators), while
+the VM must be able to execute every IR instruction and keeps interpreter
+fallback semantics for the renderer.
+
+There is no Ghostscript/PDF frontend in this crate: we are not calling `gs`.
+Ghostscript itself parses PostScript into executable procedure objects and its
+PDF interpreter is written in PostScript, i.e. `PS objects -> PS VM` (PDF:
+`PDF -> GS PostScript interpreter -> PS objects -> PS VM`).  Our direction is
+`frontend -> shared IR -> {VM, wasm JIT}`.
+
+## Why a VM mode
+
+The legacy interpreter is a tree-walking dispatcher with recursive procedure
+evaluation (`eval_postscript`): it has a local operand vector and Rust call
+stack, so there is no explicit state that can be checkpointed at a page
+boundary.  A Ghostscript/PostScript-style VM makes that state explicit:
+
+- operand stack, execution stack, dictionary stack, save chain;
+- a host state slot `G` for graphics/device state (future `GraphicsState`,
+  page device and output device);
+- page-boundary checkpoints after `showpage`, with snapshotted dictionary and
+  value containers.
+
+## Current state model
+
+`Vm<G>` (`ps_vm.rs`):
+
+- `operands: Vec<Value>` — numbers, booleans, executable procedures, names,
+  strings, arrays, dictionaries, marks and save objects;
+- `exec: Vec<ExecFrame>` — explicit procedure/repeat/loop/forall/for/stopped
+  frames over `(proc: u32, pc: u32)` into `PsProgram`; no token-tree clone per
+  step, control flow is resumable and survives a checkpoint;
+- `dicts: Vec<PsDict>` — user dictionary stack; built-in operators are the
+  implicit system dictionary.  `PsDict` is a mutable handle
+  (`Arc<RefCell<BTreeMap<...>>>`) so `def`/`put`/`store` mutate shared
+  dictionaries; checkpoints and saves use `PsDict::snapshot` to detach maps;
+- `saves: Vec<SaveFrame>` — `save`/`restore` rollback with dictionary
+  snapshots and an undo log for array/string/dictionary mutations;
+- `host: G` — host graphics/device state (future `GraphicsState`, page device
+  and output device); `gsave`/`grestore` snapshot this host state;
+  `Vm::with_program` gives each original/translated side an independent VM;
+- `pages_emitted: u32` — incremented by `showpage`;
+
+`VmCheckpoint<G>` captures all of the above.  `run()` returns
+`RunOutcome::PageBoundary` after executing `showpage`, leaving the remaining
+execution frames in place.  The host can cache the checkpoint as the state at
+the start of the next page and resume with `restore_checkpoint` + `run()`,
+without replaying earlier pages.  The unit test
+`checkpoint_at_page_boundary_resumes_without_replaying_page_one` pins this.
+
+Performance shape: known operators compile to `OpCode` (no string `match` per
+execute), procedure frames hold `(proc: u32, pc: u32)` into the shared
+`PsProgram` (no token clone), Type 4 skips dictionary lookup while no user
+dictionary has bindings, and `ShadingFunction::Type4` caches one compiled
+`Arc<PsProgram>` in an `Arc<OnceLock>`.  `eval_type4_vm_batch()` reuses one VM
+across all samples when no wasm JIT host is installed.
+
+The checkpoint deliberately does not contain:
+
+- rendered bitmaps, display lists or glyph bitmaps (derived output);
+- compiled wasm modules (JIT cache/derived state);
+- decoded images at preview resolution.
+
+Those are rebuilt from the restored VM state at the target device resolution.
+
+## Translation mode: independent original/translated VMs
+
+A reader may hold two independent PostScript programs for one displayed file:
+one for the original text and one for the translated text.  Model them as two
+independent `Vm` instances, each constructed with its own immutable
+`Arc<PsProgram>` (`Vm::with_program`) and its own host/device state, stacks,
+dictionaries and checkpoints.  The shared IR is immutable and has no process
+state; the engine selection (`PostScriptMode`) is global policy only, not VM
+state.  Do not swap one VM's program under live frames or reuse a checkpoint
+across sides.
+
+Checkpoint cache keys must include the side/variant (`original` vs
+`translated`) and the program identity/hash in addition to page index and
+document revision.  The wasm JIT's slot cache may share a compiled module only
+when `(source, inputs, outputs)` match; otherwise each side needs its own
+slot/module.
+
+## Equality-saturation IR optimization (`ps_egraph`)
+
+`PsProgram::optimize()` runs the shared e-graph pass in
+`torcular-content/src/ps_egraph.rs`.  Expression nodes (`Num`, `Var`, unary
+and binary modeled ops) are hash-consed into e-classes; union-find plus
+rebuild merges congruent nodes, the saturation loop applies exact `f32`
+rewrites, and cost-based extraction emits a cheaper postfix tree.
+
+Rules are limited to bit-exact VM/JIT semantics: constant folding for
+`add/sub/mul/div/idiv/neg/abs/sqrt/floor/ceiling/round/truncate/cvr/cvi`
+(`sin/cos/ln/log/exp/atan/mod` are never folded because they are host-libm or
+mode dependent), idempotent unary chains (`abs`, `floor`, `ceiling`, `round`,
+`truncate`, `cvr`, `cvi`), double negation on statically numeric values, and
+`abs(neg(x)) -> abs(x)` with the same numeric guard.  Each replacement slice
+must be strictly shorter and is validated by simulating the postfix stream on
+the virtual input stack (`term_matches_stack`), so a rewrite cannot reorder
+operand-stack consumption.  A small peephole closure folds adjacent constant
+`number [number] op` chains and `Number Dup <foldable binary>` (for example
+`2 dup mul -> 4`) exposed after window extraction; `PsProgram::encode()` is
+recompacted (unused number-table entries dropped).
+
+The pass is enabled on the Type 4 compile paths used by page rendering:
+`compile_program_optimized` (VM shading path) and `ps_jit::compile_with` /
+`compile_tokens_with` (wasm JIT); the same optimized `PsProgram` feeds both
+consumers and keeps the program digest/snapshot contract.  Verification:
+unit tests in `ps_egraph` (constant folding, shader `dup` chains, stack-effect
+shapes, spans, numeric-guard cases, 240 random numeric programs compared
+bit-for-bit against the unoptimized VM), substantive `torcular-ps-jit` fuzz
+including optimized-VM vs optimized-JIT parity, and the full content library
+suite.
+
+## Context registers and compact page snapshots (`ps_vm`)
+
+`ContextRegisters` is a fixed 25-slot bank of named `f32` registers
+(`ContextRegister`: page/device size and scale, origin, matrix, line/miter/
+dash, fill/stroke colours, alpha).  Only written slots are present in the
+presence mask, so reading a pristine bank costs nothing and the serialized
+form is a varint mask plus the set values.
+
+Two checkpoint codecs coexist:
+
+- **PSVC v4** (`VmCheckpoint`, self-contained host-independent debug/JS
+  restore): adds the context bank after the mode byte and keeps the full
+  program digest; decode remains compatible with v3.
+- **PSPS v1** (`PageSnapshot`, page-level jump cache): header is magic `PSPS`,
+  version, mode, 32-byte SHA-256 program digest and compact varints, followed
+  by interned strings, identity-deduplicated object graph (shared
+  arrays/dicts/aliases and cycles preserved), operands/frames/saves/dicts,
+  context registers and host/gstate codec payloads.  It does not embed the
+  program IR or debug/trace state: the host retains `Arc<PsProgram>` and
+  checks the digest on `Vm::restore_page_snapshot`.  A snapshot of a program
+  with >8 KiB of IR stays under 512 bytes in the unit test.
+  `PageSnapshotCache` is a bounded LRU (default 32 entries / 2 MiB).  The
+  `TorcularPsVm` JS bridge exports `readContext`/`writeContext`/
+  `clearContext`/`pageSnapshot`/`restorePageSnapshot`, and
+  `TorcularPageSnapshotCache` exposes the bounded snapshot LRU
+  (insert/get/remove/clear/setLimits/len/bytes) for reader page jumps.
+
+## Control and debug registers
+
+The VM is stack-based (the PostScript execution model), not a general
+register-file bytecode VM; it still exposes explicit host-visible registers:
+
+- Control registers (`ControlRegister`, `read_control`/`write_control`):
+  `StepLimit` (default 10,000,000, `0` = unlimited) and `DebugEnabled`.
+- Debug registers (`DebugRegister`, `read_debug`, `reset_debug`): `Steps`,
+  `StackDepth`, `StackPeak`, `ExecutionDepth`, `DictDepth`, `DictBindings`,
+  `PagesEmitted`, `LastOpcode`, `DictionaryLookups`, `ProceduresEntered`,
+  `Errors`, `CurrentProc`, `CurrentPc`, `TraceCount`.
+- Additional optional observability (contract in
+  `docs/notes/ps-vm-debug-registers.md`): per-opcode histogram
+  (`read_opcode_count`), fixed 64-entry `TraceFrame` ring (`trace()`), fixed
+  128-entry sampler ring (`samples()` with `SamplePeriod`), breakpoints and
+  single-step (`set_breakpoint`, `step`, `RunOutcome::Breakpoint`),
+  `last_error()` (`VmErrorReport` with error, proc/pc, step, operand/execution
+  depth and source span), `current_span`/`source_span`, and a JS
+  `TorcularPsVm` bridge.  Counters/trace/sampling are gated by
+  `DebugEnabled`.
+- Checkpoints include control state and debug counters; `restore_checkpoint`
+  restores them together with the VM stacks, host `G`, page counter and IR
+  program handle.
+
+### Observability practice for a stack VM
+
+Industry practice separates always-on cheap counters from opt-in tracing:
+
+1. Keep the hot path allocation-free: fixed arrays for per-opcode counters and
+   a bounded ring buffer for recent frames; update only when `DebugEnabled` is
+   set.  Never format strings or call JS/locks per instruction.
+2. Expose a stable snapshot/register surface (`pc`, proc id, stack depth,
+   stack peak, execution depth, dict depth, steps, last opcode, error report)
+   plus a small recent trace ring; let the host dump it on demand.
+3. Keep structured error records (error kind + current proc/pc + stack depths)
+   instead of only a formatted message; this is what makes stack-VM failures
+   diagnosable.
+4. Add per-opcode histograms / stack high-water marks for profiling; for JIT
+   hot paths prefer sampling or debug-gated instrumentation over per-instruction
+   logging.  Keep a PC/proc map (and eventually source spans) for flame graphs
+   and stack traces.
+5. Use instruction/step limits and checkpoint snapshots as control-plane
+   tools; add pause/step/breakpoints only behind the debug-control path.
+6. Export the snapshot and counters through the host debugging registers (see
+   `viewer-debug-registers.md` pattern) with a separate contract document.
+
+## Compatibility mode
+
+`VmMode::Type4` keeps the legacy numeric behaviour used by PDF Type 4
+fallback: missing operands read as zero, unknown names are ignored, logical
+operators keep the old boolean results, `sqrt`/`ln`/`log` keep the legacy
+clamps (including Rust NaN-ignoring `max`), and `mod` keeps the legacy
+`rem_euclid` result (the JIT implements the same formula).  `VmMode::PostScript`
+is strict, uses integer bitwise operators, and `mod` uses the truncated
+remainder with the dividend's sign like Ghostscript (`a - trunc(a / b) * b`).
+`eval_type4` always uses the VM
+unless the `interp` feature is compiled and
+`set_postscript_mode(PostScriptMode::Interp)` is selected.  With the default
+features the deprecated `PsValue`/`eval_postscript`/`eval_type4_legacy`
+evaluator is not compiled at all; `parse_postscript` is a thin wrapper over
+the shared `ps_vm::parse_ps_program` parser rather than a second parser.
+
+## Migration path for the PDF interpreter
+
+The deprecated `interp` path (only compiled with feature `interp`) stays as
+an optional semantic reference.  A later slice can bind PDF operators as VM
+built-ins without rewriting them all at once:
+
+1. Compile/lower a PDF page content stream into VM tokens where the operator
+   names are dictionary procedures (the Ghostscript PDF-interpreter model).
+2. Put resource dictionaries on `dicts`; make `Do`, Type3 CharProcs and
+   annotation appearances push execution frames instead of recursing on the
+   Rust stack.
+3. Store the current `GraphicsState` stack and page device in the `host: G`
+   slot; checkpoint `G` together with the VM stacks.
+4. Keep `LayoutPage`/`DisplayList` as the per-page output, separate from the
+   checkpoint.  Preview may save a checkpoint, but sharp render reruns the
+   page output at target DPI from the restored state.
+5. Invalidate checkpoints when document resources, form values, optional
+   content configuration or device parameters change.
+
+## Checkpoint invalidation conditions
+
+A cached checkpoint is valid only for the exact document revision, VM mode and
+device configuration used to produce it.  Invalidate and rebuild on any of:
+
+- source bytes / incremental revision / password or encryption state change;
+- page tree, page box, rotation or content/resource object change;
+- fonts, font substitution, CMap/encoding or glyph/resource cache changes;
+- image/XObject/shading/pattern/form/annotation appearance resource changes;
+- `NeedAppearances`, filled form values, annotation edits, redaction edits or
+  JavaScript field updates;
+- Optional Content Group visibility/default configuration changes;
+- output intent, default color spaces, ICC/rendering intent/BPC state change;
+- target device parameters (output DPI, color/device profile, page device,
+  graphics state initialization) or a different `host: G` configuration;
+- changing between `PostScriptMode::Vm` and the deprecated
+  `PostScriptMode::Interp`, or changing VM mode (`Type4` vs `PostScript`);
+- switching the page/data side (`original` vs `translated`), changing its
+  `PsProgram` IR bytes, or restoring a checkpoint from a different VM
+  instance/program;
+- a save/restore chain or operand/execution stack state that is not at a
+  clean page boundary (only `showpage` boundaries are cacheable).
+
+Checkpoints are immutable deep snapshots.  `VmCheckpoint<G>` has a binary
+`PSVC` v4 `encode`/`decode` round-trip (program IR + stacks + dicts + save/undo
+chain + page/control state + context registers + sample period + breakpoints +
+host `G`/gsave state; decode accepts v3 and v4; transient debug counters reset
+on load).  The VM also carries a fixed 25-slot `ContextRegisters` bank
+(`ContextRegister`: page/device geometry, transform, line/dash, paint colour
+and alpha) with a presence mask so only written slots are serialized in the
+PSVC/PSPS payload.  Host state is serialized through the
+[`CheckpointHostCodec`] trait (`()` encodes an empty payload; a real graphics
+host implements its own codec).  `CheckpointCache<G>` bounds in-memory
+checkpoints with LRU entry/byte limits and `estimated_bytes()`.
+
+For reader page jumps, `PageSnapshot` (`ps_vm/snapshot.rs`, magic `PSPS`
+version 1) is the compact page-level serialization: header carries version,
+mode, a 32-byte SHA-256 program digest and varints for page count / save
+boundary / step limit / context registers, then interned strings and an
+identity-deduplicated object graph (aliases, shared mutable containers and
+cycles preserved) plus operand/execution frames, dictionaries, saves and
+host/gstate payloads.  The program IR is never embedded (the host keeps
+`Arc<PsProgram>` and `Vm::restore_page_snapshot` verifies the digest), and
+debug/trace state is excluded.  A snapshot for a >8 KiB program is under
+512 bytes in the unit test.  `PageSnapshotCache` is a bounded LRU (default
+32 entries / 2 MiB); `torcular-web/src/ps_vm_debug.rs` exports
+`readContext`/`writeContext`/`clearContext`/`pageSnapshot`/
+`restorePageSnapshot` for the viewer.
+
+## Known gaps
+
+- **PDF VM still pending**: PDF content operators still run in the legacy
+  `interp` path; resource scopes, graphics state stacks, Forms, Type3
+  CharProcs, annotation appearances and `DisplayList`/`LayoutPage` output are
+  not yet bound to `Vm`.
+- **PostScript graphics/device operators**: core stack/arithmetic/control,
+  dictionary/array/string access, `forall`/`for`/`loop`/`exit`/`stopped`,
+  `save/restore` (dict + array/string undo), `gsave`/`grestore` host snapshot
+  and `showpage` page boundaries are in the VM, but graphics/path/text/image/
+  font/device operators, filters, file IO and real page-device output are not.
+- **Save/restore memory**: undo covers array/string/dictionary mutations after
+  `save`; save-object invalidation/GC and allocation reclamation are not
+  implemented, and checkpoint decode resets transient debug counters.  Host
+  state serialization works for any `G: CheckpointHostCodec` (unit tests cover
+  a non-unit host and gsave stack).
+- **JIT lowering**: `torcular-ps-jit` consumes the shared IR and emits a PC
+  map/source spans, but still rejects dynamic/literal names, strings and
+  unsupported operators, and lowers `if/ifelse/repeat` itself rather than
+  using shared jump/loop IR instructions.
+- **IR/checkpoint transport**: IR binary encode/decode (PSIR v3, with source
+  spans), generic-host checkpoint encode/decode (PSVC v4, `CheckpointHostCodec`)
+  and `CheckpointCache` budgets are implemented; cross-version migration and a
+  production graphics-host codec remain open.
+- **Viewer integration for dual VMs**: the VM/IR supports two independent
+  instances per document, but the viewer/worker scheduler and per-side
+  checkpoint cache wiring are not implemented yet.
+- **Observability remaining**: source spans, sampler, breakpoints/step,
+  JS debug bridge, JIT PC map/custom section and trace record/replay are
+  implemented; full debugger UI/watchpoints and source-level stepping UI
+  remain host work rather than VM gaps.
+- **Verification**: unit tests cover the new IR round-trip, 8 KiB code-page
+  boundaries, VM core operations, registers/trace/opcode histogram/error
+  report, page checkpoints and independent original/translated VMs; feature
+  combinations (`default`, `--no-default-features`, `--features interp`,
+  `--no-default-features --features interp`, wasm32) are checked.  Two
+  differential gates now exist: `crates/torcular-ps-jit/tests/fuzz.rs`
+  (deterministic VM-vs-JIT comparison on generated Type 4 programs over the
+  shared IR) and `crates/torcular-content/tests/gs_diff.rs` (core
+  `VmMode::PostScript` programs compared with a local Ghostscript, skipped
+  when `gs` is absent or `TORCULAR_SKIP_GS_DIFF` is set).  They caught and
+  fixed JIT `copy` offsets above one, JIT `mod` sign handling, and
+  NaN-clamp differences between Rust `f32::max` and wasm `f32.max`; the
+  coverage is still a bounded subset rather than the full PS language.
