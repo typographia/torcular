@@ -141,20 +141,27 @@ mode dependent), idempotent unary chains (`abs`, `floor`, `ceiling`, `round`,
 `abs(neg(x)) -> abs(x)` with the same numeric guard.  Each replacement slice
 must be strictly shorter and is validated by simulating the postfix stream on
 the virtual input stack (`term_matches_stack`), so a rewrite cannot reorder
-operand-stack consumption.  A small peephole closure folds adjacent constant
-`number [number] op` chains and `Number Dup <foldable binary>` (for example
-`2 dup mul -> 4`) exposed after window extraction; `PsProgram::encode()` is
-recompacted (unused number-table entries dropped).
+operand-stack consumption.  Stack-local passes then cover common shader
+shapes: a peephole closure folds adjacent constant chains, `Number Dup
+<foldable binary>` (`2 dup mul -> 4`), `Dup Pop`, `Exch Exch`, `Dup Exch`,
+`Exch Dup Exch` and `Exch Add/Mul`; a constant-stack window evaluator folds
+longer self-contained sequences across `dup/exch/pop/copy/index/roll` (for
+example `2 dup dup mul mul -> 8`, constant roll/copy/index results, dead
+`number pop` pairs) while aborting whenever an operand could come from the
+external stack.  `PsProgram::encode()` recompacts the number table (unused
+constants dropped).
 
 The pass is enabled on the Type 4 compile paths used by page rendering:
 `compile_program_optimized` (VM shading path) and `ps_jit::compile_with` /
 `compile_tokens_with` (wasm JIT); the same optimized `PsProgram` feeds both
-consumers and keeps the program digest/snapshot contract.  Verification:
-unit tests in `ps_egraph` (constant folding, shader `dup` chains, stack-effect
-shapes, spans, numeric-guard cases, 240 random numeric programs compared
-bit-for-bit against the unoptimized VM), substantive `torcular-ps-jit` fuzz
-including optimized-VM vs optimized-JIT parity, and the full content library
-suite.
+consumers and keeps the program digest/snapshot contract.  In the Type 4
+batch loop `Vm::push_compiled` reuses the cached 32-byte program digest when
+the same shared program `Arc` is pushed per sample, so shading grids do not
+re-hash the IR on every sample.  Verification: unit tests in `ps_egraph`
+(constant folding, shader `dup`/stack-window chains, stack-effect shapes,
+spans, numeric-guard cases, 240 random numeric programs compared bit-for-bit
+against the unoptimized VM), substantive `torcular-ps-jit` fuzz including
+optimized-VM vs optimized-JIT parity, and the full content library suite.
 
 ## Context registers and compact page snapshots (`ps_vm`)
 
