@@ -172,6 +172,17 @@ networks and still completes a full 263k-sample grid in under two seconds.
 Spot-checked samples match Ghostscript's evaluation to ~3e-8 (f32 rounding),
 including the nested `ifelse`/`roll` SIREN branches.
 
+Same-build interpreter-vs-JIT comparison (one sampled Type 4 function per
+100x100 page, 129x129 grid, including display-list parse and tile raster;
+Node main wasm with host installed vs host absent; identical pixel sums):
+
+| function | interpreter | JIT | speedup |
+|---|---:|---:|---:|
+| `kilo_3d_sdf` object 7 (21 KiB) | 13.62 s | 0.330 s | **41x** |
+| `kilo_siren_image` object 6 (79 KiB) | 49.71 s | 0.214 s | **232x** |
+
+The JIT figures include the first compile/table patch (about 11 ms).
+
 End-to-end Node test of the browser wasm build (`--keep-lld-exports`, table
 patch, main-wasm math exports):
 
