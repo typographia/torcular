@@ -1,0 +1,24 @@
+[package]
+name = "torcular-ps-jit"
+description = "Experimental ISO 32000 /FunctionType 4 PostScript -> WebAssembly emitter."
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/typographia/torcular"
+rust-version = "1.89"
+
+[dependencies]
+wasm-encoder = "0.263"
+
+[dev-dependencies]
+wasmi = "2.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[[example]]
+name = "emit"
+path = "examples/emit.rs"
