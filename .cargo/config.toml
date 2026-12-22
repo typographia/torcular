@@ -11,4 +11,4 @@
 # Raster output can differ from the scalar build by at most one 8-bit step on
 # antialiased edges; layout geometry and text extraction are unchanged.
 [target.wasm32-unknown-unknown]
-rustflags = ["-C", "target-feature=+simd128"]
+rustflags = ["-C", "target-feature=+simd128", "-C", "link-arg=--export-table"]

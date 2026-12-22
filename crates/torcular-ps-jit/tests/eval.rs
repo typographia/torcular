@@ -44,13 +44,16 @@ fn eval(source: &str, inputs: usize, outputs: usize, data: &[f32]) -> Vec<f32> {
         .expect("write inputs");
     let count = (data.len() / inputs) as i32;
     let eval = instance
-        .get_typed_func::<(i32, i32, i32, i32), ()>(&store, "eval")
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
         .expect("eval export");
-    eval.call(
-        &mut store,
-        (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
-    )
-    .expect("eval call");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+        )
+        .expect("eval call"),
+        0
+    );
     let mut output_bytes = vec![0u8; count as usize * outputs * 4];
     memory
         .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
@@ -143,13 +146,16 @@ fn imported_memory_and_scratch_pointer() {
     memory.write(&mut store, input as usize, &bytes).unwrap();
     let memory = instance.get_memory(&store, "memory").expect("memory export");
     let eval = instance
-        .get_typed_func::<(i32, i32, i32, i32), ()>(&store, "eval")
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
         .expect("eval export");
-    eval.call(
-        &mut store,
-        (scratch as i32, input as i32, output as i32, 2),
-    )
-    .expect("eval");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (scratch as i32, input as i32, output as i32, 2),
+        )
+        .expect("eval"),
+        0
+    );
     let mut out = [0u8; 8];
     memory.read(&store, output as usize, &mut out).unwrap();
     let values: Vec<f32> = out

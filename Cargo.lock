@@ -6871,6 +6871,7 @@ dependencies = [
  "torcular-xfa",
  "unicode-bidi",
  "unicode-properties",
+ "wasm-encoder 0.263.0",
  "weezl 0.1.12",
  "x509-cert",
 ]
@@ -6978,7 +6979,7 @@ dependencies = [
 name = "torcular-ps-jit"
 version = "0.1.0"
 dependencies = [
- "wasm-encoder 0.263.0",
+ "torcular-content",
  "wasmi",
 ]
 

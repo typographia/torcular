@@ -8,7 +8,7 @@ repository = "https://github.com/typographia/torcular"
 rust-version = "1.89"
 
 [dependencies]
-wasm-encoder = "0.263"
+torcular-content = { path = "../torcular-content", default-features = false, features = ["ps-jit"] }
 
 [dev-dependencies]
 wasmi = "2.0"

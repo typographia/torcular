@@ -1,21 +1,20 @@
-// Host side of the Type-4 wasm JIT, modelled on unkernel's js/core/jit.ts
-// (`kw_host_jit_compile` / `kw_host_jit_free` + shared env.memory).
+// Host side of the Type-4 wasm JIT, modelled on unkernel's js/core/jit.ts:
+// the guest owns pre-allocated `__indirect_function_table` stubs
+// (`torcular-content::ps_jit::SLOT_COUNT`), and this host patches one table
+// slot with a compiled module's `eval`.  Calls then go through the guest's
+// own wasm `call_indirect`: no JS crossing in the hot path.
 //
-// The main wasm module imports the three `ps_jit` functions:
+// Control-plane contract (provided by torcular-web's inline JS):
 //
-//   ps_jit_compile(ptr, len, slot) -> i32   0 = installed, -1 = failed
-//   ps_jit_eval(slot, scratch, in, out, count) -> i32
-//   ps_jit_free(slot)
+//   attach(exports)                    -> bool (false: no exported table)
+//   compile(ptr, len, table_slot, flags) -> i32 (0 installed, -1 failed)
+//   free(table_slot)                   -> void (restore the stub)
 //
-// `ptr/len` point into the main module's memory; the host copies those bytes
-// into a WebAssembly.Module, instantiates it with the *same* env.memory and
-// the Math imports, and keeps the instance under `slot`.  eval then calls
-// the module's exported `eval` directly; there is no per-pixel JS crossing.
-//
-// Unlike unkernel we do not install the export into a wasm function table:
-// the Rust/wasm-bindgen caller has no cross-module funcref entry point, and
-// one host call per 512-1024-sample batch is negligible.  The slot map gives
-// the same compile/free lifetime and failure isolation.
+// `ptr/len` are in the main module's shared memory.  The generated module
+// imports `env.memory`; its math imports are bound to the main module's raw
+// `__torcular_ps_*` wasm exports when present (direct wasm→wasm calls), with
+// Math.* only as a standalone/diagnostic fallback.  `compileBytes`/`eval`
+// remain for the standalone host demo where no table is available.
 
 const MATH = {
   sin: Math.sin,
@@ -27,9 +26,26 @@ const MATH = {
   pow: Math.pow,
 };
 
-export function createPsJitHost({ memory, log = () => {}, maxLogs = 8 } = {}) {
-  if (typeof memory !== 'function') throw new TypeError('memory must be a function returning WebAssembly.Memory');
-  const slots = new Map();
+const MATH_EXPORTS = {
+  sin: '__torcular_ps_sin',
+  cos: '__torcular_ps_cos',
+  ln: '__torcular_ps_ln',
+  log: '__torcular_ps_log',
+  exp: '__torcular_ps_exp',
+  atan2: '__torcular_ps_atan2',
+  pow: '__torcular_ps_pow',
+};
+
+export function createPsJitHost({ memory = null, log = () => {}, maxLogs = 8 } = {}) {
+  const memorySource =
+    typeof memory === 'function' ? memory : memory ? () => memory : null;
+  let attachedMemory = null;
+  let attachedExports = null;
+  let mathExports = null;
+  let table = null;
+  const saved = new Map();
+  const bindings = new Map();
+  const instances = new Map();
   let logged = 0;
   const stats = {
     compiles: 0,
@@ -39,22 +55,77 @@ export function createPsJitHost({ memory, log = () => {}, maxLogs = 8 } = {}) {
     compileMs: 0,
     evalCalls: 0,
     evalFailures: 0,
+    tablePatches: 0,
+    mathSource: 'unset',
   };
   const note = (message) => {
     if (logged++ < maxLogs) log(`[ps-jit] ${message}`);
   };
+  const getMemory = () => {
+    if (attachedMemory) return attachedMemory;
+    if (memorySource) return memorySource();
+    throw new Error('ps-jit host memory is not attached');
+  };
+  const mathEnv = () => {
+    const memory = getMemory();
+    const env = { memory };
+    let wasmMath = true;
+    for (const [name, fallback] of Object.entries(MATH)) {
+      const prefix = MATH_EXPORTS[name];
+      const raw = mathExports?.[name]
+        ?? attachedExports?.[prefix]
+        ?? attachedExports?.[Object.keys(attachedExports || {}).find(
+          (key) => key.startsWith(`${prefix}_`),
+        )];
+      if (typeof raw === 'function') env[name] = raw;
+      else {
+        wasmMath = false;
+        env[name] = fallback;
+      }
+    }
+    if (stats.mathSource === 'unset') stats.mathSource = wasmMath ? 'wasm' : 'js-fallback';
+    return env;
+  };
 
-  function compileBytes(bytes, slot) {
+  /** Bind to the guest's exported memory and function table. */
+  function attach(exportsObject) {
+    if (!exportsObject || !(exportsObject.memory instanceof WebAssembly.Memory)) {
+      note('attach: exports object has no WebAssembly.Memory');
+      return false;
+    }
+    attachedMemory = exportsObject.memory;
+    attachedExports = exportsObject;
+    mathExports = {};
+    for (const [name, prefix] of Object.entries(MATH_EXPORTS)) {
+      const key = Object.keys(exportsObject).find(
+        (candidate) => candidate === prefix || candidate.startsWith(`${prefix}_`),
+      );
+      if (key && typeof exportsObject[key] === 'function') mathExports[name] = exportsObject[key];
+    }
+    const candidate = exportsObject.__indirect_function_table;
+    table = candidate instanceof WebAssembly.Table ? candidate : null;
+    if (!table) note('attach: exports has no __indirect_function_table (build with --keep-lld-exports)');
+    return table !== null;
+  }
+
+  function compileBytes(bytes, slot, { tableMode = table !== null } = {}) {
     const t0 = performance.now();
     try {
       if (!(bytes instanceof Uint8Array) || bytes.length === 0) throw new Error('empty module');
       const module = new WebAssembly.Module(bytes);
-      const instance = new WebAssembly.Instance(module, {
-        env: { memory: memory(), ...MATH },
-      });
-      if (typeof instance.exports.eval !== 'function') throw new Error('module exports no eval');
-      if (slots.has(slot)) stats.frees++;
-      slots.set(slot, instance);
+      const instance = new WebAssembly.Instance(module, { env: mathEnv() });
+      const entry = instance.exports.eval;
+      if (typeof entry !== 'function') throw new Error('module exports no eval');
+      if (tableMode) {
+        if (!table) throw new Error('no function table attached');
+        if (!saved.has(slot)) saved.set(slot, table.get(slot));
+        table.set(slot, entry);
+        bindings.set(slot, instance);
+        stats.tablePatches++;
+      } else {
+        if (instances.has(slot)) stats.frees++;
+        instances.set(slot, instance);
+      }
       stats.compiles++;
       stats.bytes += bytes.length;
       return 0;
@@ -69,11 +140,10 @@ export function createPsJitHost({ memory, log = () => {}, maxLogs = 8 } = {}) {
 
   function compile(ptr, len, slot) {
     try {
-      const mem = memory();
-      const buffer = mem.buffer;
-      const p = Number(ptr);
-      const n = Number(len);
-      if (!(p >= 0 && n > 0 && p + n <= buffer.byteLength)) throw new Error(`bad module range ${p}+${n}`);
+      const buffer = getMemory().buffer;
+      const p = Number(ptr) >>> 0;
+      const n = Number(len) >>> 0;
+      if (!(n > 0 && p + n <= buffer.byteLength)) throw new Error(`bad module range ${p}+${n}`);
       const view = new Uint8Array(buffer, p, n);
       // WebAssembly.Module takes a copy; shared views need an explicit slice
       // on engines that reject SharedArrayBuffer-backed views.
@@ -85,13 +155,15 @@ export function createPsJitHost({ memory, log = () => {}, maxLogs = 8 } = {}) {
     }
   }
 
+  // Map-mode evaluation for the standalone demo; the browser path never calls
+  // this because the guest invokes the patched table slot directly.
   function evaluate(slot, scratch, inPtr, outPtr, count) {
-    const instance = slots.get(slot);
+    const instance = instances.get(slot);
     if (!instance) return -1;
     try {
-      instance.exports.eval(scratch, inPtr, outPtr, count);
+      const status = instance.exports.eval(scratch, inPtr, outPtr, count) | 0;
       stats.evalCalls++;
-      return 0;
+      return status;
     } catch (error) {
       stats.evalFailures++;
       note(`eval slot ${slot} failed: ${error?.message ?? error}`);
@@ -100,20 +172,46 @@ export function createPsJitHost({ memory, log = () => {}, maxLogs = 8 } = {}) {
   }
 
   function free(slot) {
-    if (slots.delete(slot)) stats.frees++;
-    else note(`free of empty slot ${slot}`);
+    if (table && saved.has(slot)) {
+      table.set(slot, saved.get(slot));
+      saved.delete(slot);
+      bindings.delete(slot);
+      stats.frees++;
+    } else if (instances.delete(slot)) {
+      stats.frees++;
+    } else {
+      note(`free of empty slot ${slot}`);
+    }
   }
 
   return {
     stats,
+    attach,
     compile,
     compileBytes,
     eval: evaluate,
     free,
     imports: {
       ps_jit_compile: (ptr, len, slot) => compile(ptr, len, slot),
-      ps_jit_eval: (slot, scratch, inPtr, outPtr, count) => evaluate(slot, scratch, inPtr, outPtr, count),
       ps_jit_free: (slot) => free(slot),
     },
   };
+}
+
+/**
+ * Install the process/worker-global host object read by torcular-web's
+ * `src/ps_jit.rs`.  `attach(exports)` receives the raw wasm-bindgen exports
+ * object (with `memory` and, under `--keep-lld-exports`, the indirect table).
+ */
+export function installPsJitHost() {
+  if (globalThis.__torcularPsJit) return globalThis.__torcularPsJit;
+  const host = createPsJitHost({ log: (message) => console.warn(message) });
+  const api = {
+    attach: (exports) => host.attach(exports),
+    compile: (ptr, len, slot) => host.compile(ptr, len, slot),
+    free: host.free,
+    stats: host.stats,
+  };
+  globalThis.__torcularPsJit = api;
+  return api;
 }

@@ -1,8 +1,11 @@
 # PostScript / Type 4 → WebAssembly JIT (experiment)
 
-Branch: `feat/ps-wasm-jit`  
-Crate: `crates/torcular-ps-jit`  
-Status: disposable prototype, not wired into the renderer yet.
+Branches: `feat/ps-wasm-jit` (root, `torcular-content`, `torcular-web`)  
+Emitter: `torcular-content/src/ps_jit.rs` (feature `ps-jit`); standalone
+harness: `crates/torcular-ps-jit`  
+Status: wired into the sampled-shading grid path and the browser worker
+behind the wasm table-slot host protocol; native/default builds keep the
+interpreter.
 
 ## 1. Scope
 
@@ -31,12 +34,13 @@ opens the module and the wasm ABI, not the final renderer integration.
 
 | Reference | What was borrowed | What was not |
 |---|---|---|
-| `~/src.note/rtcl` (`rtcl-jit`) | Per-unit `wasm-encoder` emission, a narrow ABI, compile rejection vs runtime fallback, nanopass-shaped code organisation | Tcl `ByteCode` IR, tagged-value ABI and GC/value-model machinery |
+| `~/src.note/rtcl` (`rtcl-jit`) | Per-unit `wasm-encoder` emission, a narrow ABI, compile rejection vs runtime fallback, **pre-allocated `__indirect_function_table` stub pool + direct `call_indirect`**, `--keep-lld-exports` build recipe | Tcl `ByteCode` IR, tagged-value ABI and GC/value-model machinery |
+| `~/src.wasm/unkernel` | Host compiles generated wasm synchronously against the shared `env.memory`, patches a table slot, compile/free failure returns to interpreter; GC/retention concerns for freed modules | AArch64/kwemu ISA lowering and its kernel runtime |
 | `~/src.wasm/wasmforge` | Typed builder/index discipline, validation-first mindset, observable compile/fallback decisions | LLVM/native JIT, SIR/SSA machine backend and WFC cache |
 
 The target is **wasm**, so this branch emits a `WebAssembly.Module` directly.
 There is no native code, no executable-memory allocation and no LLVM link.
-Native wasmtime execution is only a test/benchmark host.
+Native wasmtime/wasmi execution is only a test/benchmark host.
 
 ## 3. Compiler
 
@@ -72,20 +76,23 @@ Rejected (caller keeps the interpreter):
   outputs with different stack shapes, stack-heavy `repeat` bodies.
 - These are not silently treated as no-ops.
 
-Transcendental functions are the only imports.  The module imports
-`env.sin cos ln log exp atan2 pow` (`f32`), which the browser can bind to
-`Math.*` and a native host can bind to Rust `f32` methods.  `sqrt`, `abs`,
-`floor`, `ceil`, `trunc` and `copysign` are wasm instructions.  `round` is
-emitted as `trunc(x + copysign(0.5, x))` to match Rust's half-away-from-zero.
+Transcendental functions are the only function imports.  The module imports
+`env.sin cos ln log exp atan2 pow` (`f32`); in the browser these are bound to
+the main wasm's raw `__torcular_ps_*` exports, so the hot path is
+wasm→wasm (no `Math.*` JS callback).  A standalone native/Node host can bind
+Rust `f32` methods or `Math.*` instead.  `sqrt`, `abs`, `floor`, `ceil`,
+`trunc` and `copysign` are wasm instructions.  `round` is emitted as
+`trunc(x + copysign(0.5, x))` to match Rust's half-away-from-zero.
 
-## 4. ABI and host usage (unkernel pattern)
+## 4. ABI and host usage (unkernel / rtcl table protocol)
 
-The module exports `eval(scratch, in_ptr, out_ptr, count) -> ()`.
+The module exports `eval(scratch, in_ptr, out_ptr, count) -> i32` (0 = ok).
 `scratch` addresses a `STACK_BYTES` (32 KiB) region for the operand stack;
 `in_ptr`/`out_ptr` address row-major `f32` arrays.  Inputs are sample by
 sample; output selection copies the interpreter rule: take the last `outputs`
 numeric values, or the first values padded with zeros when the stack has
-fewer.  One call loops over `count` samples inside wasm.
+fewer.  One call loops over `count` samples inside wasm.  A stale/patched
+stub returns a negative sentinel; the caller falls back.
 
 Two memory modes are emitted:
 
@@ -94,53 +101,61 @@ Two memory modes are emitted:
 | `Owned` | module defines/exports 4 fixed pages | standalone tests/benchmarks; `scratch = 0`, input at 32768, output at 65536 |
 | `Imported` | module imports `env.memory` (min 1 page, no max) | production / browser; the host supplies the main instance's memory |
 
-The `Imported` mode follows `~/src.wasm/unkernel`'s JIT host contract
-(`js/core/jit.ts`, `src/emu/jitcore.zig`): the host compiles generated wasm
-bytes synchronously with `new WebAssembly.Module` / `new
-WebAssembly.Instance`, binds the generated module to the **same linear
-memory** as the main instance (`env.memory`) and keeps the instance in a
-slot.  The kernel side owns slot ids and calls compile/free/eval as host
-imports; a compile failure returns `-1` and the caller keeps interpreting.
-No memory is copied between the main module and the generated module.
+The production path follows `~/src.wasm/unkernel` (`js/core/jit.ts`,
+`src/emu/jitcore.zig`) and `rtcl-jit`'s `wasm_host.rs`:
 
-For this Rust/wasm-bindgen module the host imports live in module `ps_jit`
-(analogous to unkernel's `kw_host_jit_*` names):
+1. Link the main wasm with `-C link-arg=--export-table` and run wasm-bindgen
+   with `--keep-lld-exports` (`tools/check-wasm.sh` and the benchmark scripts).
+   The main module then exports `__indirect_function_table`; no bindgen fork
+   or post-processing is needed.
+2. `torcular-content/src/ps_jit.rs` owns a pre-allocated pool of
+   `SLOT_COUNT = 128` distinct `extern "C" fn(u32, u32, u32, u32) -> i32`
+   stubs (const-generic `stub_at<ID>`, `#[inline(never)]`, `black_box`).
+   On wasm32 a function pointer's numeric value is its table index;
+   `slot_table_index(slot)` is what the JS host patches and `call_slot(...)`
+   compiles to `call_indirect`.
+3. `torcular-web` attaches `wasm_bindgen::exports()` (raw `memory` +
+   `__indirect_function_table`) to the worker's `globalThis.__torcularPsJit`
+   host.  The control-plane JS calls are `attach(exports)`,
+   `compile(ptr, len, table_slot, flags)` and `free(table_slot)`; there is
+   **no eval host import**.
+4. `compile` synchronously creates `WebAssembly.Module`/`Instance` against
+   the shared memory and `table.set(table_slot, instance.exports.eval)`.
+   `free` restores the saved stub.  Compile failure returns `-1`; the Rust
+   cache records the rejection and content falls back to the interpreter.
+5. The hot path is the main wasm's `call_slot` (`call_indirect`) directly on
+   the shared memory pointers.  No `JsValue` is constructed, and the JIT
+   module's math imports are the main wasm's `__torcular_ps_sin/cos/ln/log/
+   exp/atan2/pow` exports (confirmed as `mathSource: 'wasm'` in the Node
+   test); `Math.*` is only a standalone fallback.  The JIT module has no
+   imports other than `env.memory` + those wasm math functions.
 
-```text
-ps_jit_compile(ptr, len, slot) -> i32   0 installed, -1 failed
-ps_jit_eval(slot, scratch, in_ptr, out_ptr, count) -> i32   0 ok, -1 failed
-ps_jit_free(slot)
-```
+`torcular-web/src/ps_jit.rs` keeps a per-process cache of at most 64
+`(source, inputs, outputs) -> slot` entries; rejected programs are cached as
+`None`, and evicted slots call `free` (restoring the stub).  A slot index is
+assigned once and never reused within that cache, bounded by `SLOT_COUNT`.
+WebAssembly engines retain freed compiled code outside the JS heap; a
+production host should add the retained-module limit/GC nudge used by
+unkernel/rtcl if documents with many distinct Type 4 programs are opened.
 
-`ptr/len` point into the main module's memory.  The host copies those bytes
-into `WebAssembly.Module`, instantiates with
-`{env: {memory, sin, cos, ln, log, exp, atan2, pow}}`, and stores the
-instance under `slot`.  `ps_jit_eval` calls the export directly.  This is
-shown in `crates/torcular-ps-jit/examples/ps-jit-host.mjs`; unlike unkernel
-we do not install the export into a wasm function table because the
-wasm-bindgen caller has no cross-module `call_indirect` edge, and one host
-call per 512–1024-sample batch is negligible.  The slot map gives the same
-compile/free lifetime and failure isolation.  Keep it bounded and explicitly
-`free` rejected/replaced programs; WebAssembly engines retain compiled-code
-memory outside the JS heap, which is why unkernel adds GC nudges and a
-retained-module limit.
+The renderer hook in `torcular-content`:
 
-The main module still has to call the `ps_jit` imports.  That is the one
-remaining renderer integration step (see §6): content owns a
-`Type4Executor` callback; the adapter supplies it on wasm and keeps the
-interpreter on native/fallback.  Module validation/instantiation errors are
-returned as `-1` and counted, never silently turned into a colour.
-
-A caller caches a slot per `(sha256(program), inputs, outputs, compiler
-revision, memory mode)`.
-
+- `ShadingFunction::Type4` retains the original `source`, `inputs`, `outputs`
+  and interpreter `program`.
+- `set_type4_batch_executor(Option<Type4BatchExecutor>)` is process-wide;
+  the callback receives the whole grid as row-major `f32` samples and must
+  return exactly `count * outputs` values or `None`.
+- `parse_sampled_shading` precomputes the 513x513 grid and calls the hook once
+  for a direct two-input Type 4 function.  Invalid/unavailable results fall
+  back to the existing per-sample interpreter loop with no colour change.
 ## 5. Measurements
 
 All numbers are from the checked-in emitter on the two `weird-silicon`
 fixtures (`refs/misc/weird-silicon`, pinned in `refs.lock`), evaluated over a
 513x513 lattice (263,169 samples) in Node 22 WebAssembly, with `Math.*`
-imports.  They measure only `eval` batching (excluding PDF parsing), on a
-machine with fluctuating load; ranges are three runs, not a gate yet.
+imports for the standalone bench.  They measure only `eval` batching
+(excluding PDF parsing), on a machine with fluctuating load; ranges are
+three runs, not a gate yet.
 
 | function | wasm bytes | 263k samples | interpreter observation |
 |---|---:|---:|---:|
@@ -156,6 +171,18 @@ networks and still completes a full 263k-sample grid in under two seconds.
 
 Spot-checked samples match Ghostscript's evaluation to ~3e-8 (f32 rounding),
 including the nested `ifelse`/`roll` SIREN branches.
+
+End-to-end Node test of the browser wasm build (`--keep-lld-exports`, table
+patch, main-wasm math exports):
+
+| PDF | render page 512x512 @72 dpi | JIT state |
+|---|---:|---|
+| `kilo_3d_sdf.pdf` | 4.38 s (was >60 s for a 120 px thumbnail with interpreter) | `compiles=2, tablePatches=2, mathSource=wasm, evalCalls=0` |
+| `kilo_siren_image.pdf` | 702 ms (was >60 s for a 120 px thumbnail) | `compiles=6, tablePatches=6, mathSource=wasm, evalCalls=0` |
+| tiny sampled Type 4 PDF | 65 ms vs 90 ms interpreter | byte-identical output; `mathSource=wasm` |
+
+`evalCalls=0` proves the host's JS eval path was not used; `mathSource=wasm`
+proves the JIT's math calls went to the main wasm exports.
 
 Reproduce:
 
@@ -178,44 +205,32 @@ cargo run -p torcular-ps-jit --example emit -- 1 1 /tmp/square.ps /tmp/square.wa
 node crates/torcular-ps-jit/examples/host-demo.mjs /tmp/square.wasm
 ```
 
-## 6. Renderer integration plan
+## 6. Renderer integration (done in this branch)
 
-Do not call the JIT per pixel.  The expensive Type 4 consumers build a whole
-sample grid in one loop:
+Implemented in `torcular-content` + `torcular-web`:
 
-1. **Compile once at parse time.**  `parse_function` keeps the program source
-   and arity; `ShadingFunction::Type4` holds an
-   `Arc<OnceCell<Option<PsWasmModule>>>`.  The cache key is
-   `sha256(source) + inputs + outputs + emitter revision + memory mode`.
-2. **Batch in `parse_sampled_shading`.**  Instead of
-   `function.eval_inputs(&[x, y])` for every cell, build the `f32` input grid
-   and call `eval` once (chunks of 512–1024 samples).  Mesh vertex evaluation
-   can use the same batch API later.
-3. **Inject the executor edge.**  `torcular-content` gets a
-   `Type4Executor` trait/option (default: interpreter).  The wasm adapter
-   implements it with the `ps_jit` host imports above (or binds the same
-   imported memory via `js_sys::WebAssembly`); native tests can use a host
-   implementation.  No new dependency enters `content`'s default build; the
-   module is optional.
-4. **Fallback is explicit and counted.**  If compile, module validation,
-   instantiation or batch execution fails, use the interpreter and increment a
-   diagnostic counter (`ps_jit.rejects`, `ps_jit.fallbacks`), never silently
-   produce a colour.
-5. **Parity gate.**  Differential-test random points against the interpreter
-   and the corpus raster (8-bit tolerance).  Math imports are f32 at the wasm
-   boundary; JS `Math.*` computes in f64 then rounds, so compare pixels, not
-   raw function bits.
-6. **Security.**  The module is numeric and has no host call except the seven
-   math functions.  Keep the fixed memory, cap `repeat`, reject unsupported
-   operators, and let the host validate the module before instantiation.
+1. `parse_function` retains `source`, `inputs` (from `/Domain`) and `outputs`
+   (from `/Range`) on `ShadingFunction::Type4`.
+2. `parse_sampled_shading` builds the complete `width*height*2` grid and calls
+   `eval_inputs_batch` once; on `None` it falls back to the original
+   per-sample interpreter loop.
+3. `torcular-web/src/ps_jit.rs` registers the executor on the first document
+   open.  It compiles once per `(source, inputs, outputs)`, patches a stub
+   table slot through the JS control plane, and calls `call_slot` on the hot
+   path.  Worker/main/pdfjs-compat entry points call `installPsJitHost()`
+   before wasm initialization.
+4. Failures (no host/table, compile rejection, instantiation failure, stub
+   sentinel) return `None`; content falls back with identical pixels.
+5. Security: numeric-only subset, compile-time stack-depth cap (32 KiB),
+   `repeat` cap, rejected unknown/dynamic operators, fixed 32 KiB scratch,
+   and host module validation by `WebAssembly.Module`.
 
-Open questions before enabling by default:
+Still open:
 
-- Caching/compile latency for large SIREN modules (~0.5 MB wasm, ~80 KB
-  source); measure module compile + first batch against interpreter on real
-  pages.
-- Whether to lower the seven math imports to a small in-module polynomial
-  implementation for browser consistency and to avoid per-call imports.
-- Whether general shading mesh functions need a different batching shape.
-- Full Ghostscript/PostScript is out of scope; it is not needed for PDF
-  shading and would materially enlarge the trusted computing base.
+- Inline the seven math functions into the JIT module if we want a true
+  no-import module; today the imports are bound to main-wasm exports
+  (wasm→wasm, no JS).
+- Mesh shading vertex evaluation is not batched yet.
+- Slot cache eviction/GC nudge for many documents with distinct Type 4
+  programs; currently bounded at 64 entries per process.
+- Full Ghostscript/PostScript remains out of scope.

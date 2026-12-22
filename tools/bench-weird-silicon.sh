@@ -19,7 +19,7 @@ timeout_seconds=${CASE_TIMEOUT:-60}
 if [ "${1:-}" = "--build" ] || [ ! -s "$bindings/torcular_web.js" ]; then
     cargo build -p torcular-web --target wasm32-unknown-unknown --release
     rm -rf "$bindings"
-    wasm-bindgen --target nodejs --out-dir "$bindings" \
+    wasm-bindgen --target nodejs --keep-lld-exports --out-dir "$bindings" \
         target/wasm32-unknown-unknown/release/torcular_web.wasm
 fi
 

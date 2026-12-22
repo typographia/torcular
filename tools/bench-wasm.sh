@@ -45,7 +45,7 @@ if [ -z "${TORCULAR_BENCH_BINDINGS:-}" ]; then
     fi
 
     rm -rf "$bindings"
-    wasm-bindgen --target nodejs --out-dir "$bindings" \
+    wasm-bindgen --target nodejs --keep-lld-exports --out-dir "$bindings" \
         target/wasm32-unknown-unknown/release/torcular_web.wasm
 fi
 

@@ -15,7 +15,7 @@ if [ "${1:-}" = "--bundle" ]; then
     cargo build -p torcular-web --target wasm32-unknown-unknown --release
     out=target/wasm-bindgen-check
     rm -rf "$out"
-    wasm-bindgen --target web --out-dir "$out" \
+    wasm-bindgen --target web --keep-lld-exports --out-dir "$out" \
         target/wasm32-unknown-unknown/release/torcular_web.wasm
     test -s "$out/torcular_web.js"
     test -s "$out/torcular_web_bg.wasm"
