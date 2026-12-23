@@ -67,11 +67,33 @@ Supported today:
 - `if ifelse exec repeat` (literal procedures; `repeat` count is runtime and
   capped at 10,000, matching the VM's truncation/clamping; a stack-neutral
   body loops, while a constant count up to 64 unrolls a shape-changing body)
-- `copy`/`index` require constant arguments; `roll` also accepts runtime
-  count/shift (it preserves stack depth).  Constant arguments follow the VM
+- `copy`/`index`/`roll` accept runtime count/index/shift.  Runtime
+  `copy`/`index` switch the compiler to dynamic stack mode (subsequent
+  numeric/stack ops still compile; control ops needing literal procedures
+  reject); `roll` preserves stack depth.  Constant arguments follow the VM
   Type 4 path (truncate/clamp; out-of-range copy/index/roll is a no-op).
   `round` returns `x` unchanged for `|x| >= 2^23` so it matches Rust
   `f32::round` exactly.
+- `gsave`/`grestore` save/restore the numeric context and host register
+  banks + device flags in linear memory; `showpage` increments the per-sample
+  page counter and stops that sample (matching the VM's Type 4 stop).
+- Numeric graphics state: `setlinewidth`, `setmiterlimit`, `setlinecap`,
+  `setlinejoin`, `setflat`, `setstrokeadjust`, `setoverprint`, `setgray`,
+  `setrgbcolor`, `setcmykcolor`, the PDF-only fill/stroke colour variants
+  (`setfillgray`/`setstrokegray`/`setfillrgbcolor`/`setstrokergbcolor`/
+  `setfillcmykcolor`/`setstrokecmykcolor`), `setcharspacing`, `setwordspacing`,
+  `sethorizontalscale`, `settextmatrix`, `setfontid`/`setfontsize` write the
+  same context/host slots as the VM; `currentlinewidth`/`currentmiterlimit`/`currentlinecap`/
+  `currentlinejoin`/`currentflat`/`currentstrokeadjust`/`currentoverprint`/
+  `currentrgbcolor`/`currentcmykcolor`/`currentpoint` read them back;
+  `concat`/`currentmatrix` compose/read the context matrix and append the same
+  `Concat` host command.
+- Path construction/painting: `newpath`, `moveto`, `lineto`, `curveto`,
+  `closepath`, `rect`, `fill`, `eofill`, `stroke`, `clip` append numeric
+  host commands to a bounded queue in linear memory and update
+  `path_x`/`path_y`/`path_start_*`/`path_subpath_count`, matching the VM's
+  `HostCommand` stream byte-for-byte (tested by
+  `jit_path_and_state_stream_matches_the_vm`).
 - JIT-target page content is serializable with `compile_page_content` /
   `restore_page_content` (`PageContent` + `JitPageState`, optional precompiled
   wasm bytes); the same `PageContent` type carries VM-target page snapshots
@@ -79,9 +101,10 @@ Supported today:
 
 Rejected (caller keeps the interpreter):
 
-- unknown operators, non-literal `exec`/`if`/`ifelse`, dynamic
-  `copy`/`index`/`roll`, a procedure left on the operand stack, branch
-  outputs with different stack shapes, stack-heavy `repeat` bodies.
+- unknown operators, `show`/strings/fonts (no tagged heap yet), non-literal
+  `exec`/`if`/`ifelse`, dynamic `copy`/`index`/`roll` over procedures, a procedure left on the operand
+  stack, stack-heavy `repeat` bodies, and names/strings/dictionaries/arrays/
+  `save`/`restore` (no tagged heap in the wasm subset yet).
 - These are not silently treated as no-ops.
 
 Transcendental functions are the only function imports.  The module imports
@@ -95,8 +118,20 @@ Rust `f32` methods or `Math.*` instead.  `sqrt`, `abs`, `floor`, `ceil`,
 ## 4. ABI and host usage (unkernel / rtcl table protocol)
 
 The module exports `eval(scratch, in_ptr, out_ptr, count) -> i32` (0 = ok).
-`scratch` addresses a `STACK_BYTES` (32 KiB) region for the operand stack;
-`in_ptr`/`out_ptr` address row-major `f32` arrays.  Inputs are sample by
+`scratch` addresses a `STACK_BYTES` (32 KiB) region.  Programs that touch
+numeric host state use the low `STACK_LIMIT_BYTES` (12 KiB) as operand stack;
+the remaining 20 KiB hold the numeric host state: current `ContextRegisters` (25 f32), `HostRegisters`
+(56 f32), device flags, `gsave` depth (48 entries), the per-sample `showpage`
+counter, and up to `JIT_HOST_COMMAND_CAPACITY` host commands
+(`{opcode:u16, argc:u16, args:[f32;8]}`, 40 bytes each).  Public address
+helpers (`context_register_addr`, `host_register_addr`, `gstate_depth_addr`,
+`page_count_addr`, `host_command_count_addr`, `host_command_addr`) let a
+native or browser host preload registers and drain the command queue without
+extra ABI functions.  Pure numeric Type 4 programs do not touch that state, so the compiler allows
+their operand stack to use the whole 32 KiB and skips per-sample page/command
+resets.  The browser host reuses one thread-local scratch `Vec<f32>` across
+batches instead of allocating it per eval call.  `in_ptr`/`out_ptr` address
+row-major `f32` arrays.  Inputs are sample by
 sample; output selection copies the interpreter rule: take the last `outputs`
 numeric values, or the first values padded with zeros when the stack has
 fewer.  One call loops over `count` samples inside wasm.  A stale/patched

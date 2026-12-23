@@ -24,6 +24,70 @@ Named registers follow the same contract style as `viewer-debug-registers.md`.
 | `step_limit` | integer (`u64`) | `10_000_000` | Max instructions per `run`; `0` = unlimited. |
 | `debug_enabled` | boolean (`0/1`) | `0` | Enables counters, opcode histogram, trace ring, samples, error reports. |
 | `sample_period` | integer (`u32`) | `0` | Sample every N executed instructions (`0` off; requires `debug_enabled`). |
+| `host_command_count` | integer (`u64`, read-only) | `0` | Pending numeric host commands queued by the VM. |
+| `device_flags` | integer (`u64`) | `0` | Page-boundary/device flag bits, serialized in checkpoints and gsave state. |
+
+## Numeric host registers (read/write)
+
+`HostRegister` is a fixed 56-slot `f32` bank with a presence mask (same
+encoding style as `ContextRegisters`; only written slots are serialized).
+The unwritten CTM slots (`matrix_a`, `matrix_d`) read as the identity matrix;
+other unset slots read as zero.
+Hosts read/write through `Vm::read_host`/`Vm::write_host` or JS
+`readHost`/`writeHost`; the VM never calls host code for these values.
+Named slots (append-only numeric IDs):
+
+- path/device: `line_cap`, `line_join`, `dash_count`, `dash_0`..`dash_7`,
+  `flatness`, `stroke_adjust`, `page_rotation`, `device_dpi`, `page_box_x`,
+  `page_box_y`, `page_box_width`, `page_box_height`, `output_intent`;
+- colour/compositing: `fill_color_space`/`stroke_color_space` (`1` gray,
+  `3` RGB, `4` CMYK), `blend_mode`,
+  `soft_mask`, `overprint`, `fill_cyan`/`fill_magenta`/`fill_yellow`/
+  `fill_black`, `stroke_cyan`/`stroke_magenta`/`stroke_yellow`/`stroke_black`;
+- text: `text_font`, `text_size`, `text_leading`, `text_rise`,
+  `text_render_mode`, `text_char_spacing`, `text_word_spacing`,
+  `text_horizontal_scale`, `text_matrix_a`..`text_matrix_f`;
+- path/clip state: `path_x`, `path_y`, `path_start_x`, `path_start_y`,
+  `path_subpath_count`, `clip_x`, `clip_y`, `clip_width`, `clip_height`.
+
+## Numeric host-command protocol
+
+Rendering operators do not call host traits/callbacks.  The VM queues bounded
+numeric commands (`HostCommand { opcode: u16, args: [f32; 8] }`,
+`HOST_COMMAND_ARGS = 8`, `HOST_COMMAND_LIMIT = 65536`) and the host drains
+them with `host_command_count()`/`host_commands()`/`take_host_commands()` /
+`drain_host_commands()` (JS: `hostCommandCount`/`takeHostCommands`).
+`HostCommandOpcode` numeric IDs are append-only:
+`MoveTo=0`, `LineTo`, `CurveTo`, `ClosePath`, `Rect`, `NewPath`, `Fill`,
+`Eofill`, `Stroke`, `Clip`, `BeginText`, `EndText`, `ShowText`, `ShowImage`,
+`SetFont`, `SetTextMatrix`, `SetPageDevice`, `ShowPage=17`, `Concat=18`, `Eoclip=19`.
+`ShowText` args are `[font_id, text a..f, code]`; `ShowImage` args are
+`[image_id, ctm a..f, 0]`.  Register image samples with
+`Vm::define_image(id, ImageSpec { width, height, components, data })`
+(JS `defineImage`/`imageData`/`clearImages`); `showimageid` emits `ShowImage`
+with the current CTM.  Image tables travel in `PageContent` (`PSPC` v5).
+The queue is part of `PSVC` checkpoints and `PSPS` page snapshots; minimal
+`PageContent` starts with an empty queue (host-level commands are re-emitted
+when the page runs).
+
+## Host font metrics and text commands
+
+Text needs glyph advances, which are host/font data rather than VM state.
+Register a numeric font id with `Vm::define_font(id, FontMetrics { widths,
+default_width })` (JS `defineFont(id, Float32Array, defaultWidth)`); advances
+are text-space units at font size 1, indexed by one-byte code.  `setfontid`
+and `setfontsize` set `text_font`/`text_size`; `setfont` also accepts a number
+or a dictionary with a numeric `/FontId`.  `show` walks the string bytes and
+emits one `ShowText` host command per byte:
+
+```text
+args = [font_id, text_matrix_a, b, c, d, e, f, code]
+```
+
+The VM advances the text matrix by
+`(width*size + char_spacing + word_spacing) * horizontal_scale/100` and
+serializes the font table in `PSVC`/`PSPS`/`PSPC`.  `show` and string values
+are VM-only for now; the Type 4 JIT rejects them and keeps the VM fallback.
 
 ## Debug registers (read-only)
 
@@ -46,6 +110,15 @@ Named registers follow the same contract style as `viewer-debug-registers.md`.
 | `sample_count` | Total sampler events. |
 | `breakpoint_hits` | Breakpoint stops. |
 
+Watchpoints (control-plane, not serialized in checkpoints):
+`set_context_watchpoint(register)` / `set_host_watchpoint(register)` stop
+`run`/`run_limited` with `RunOutcome::Breakpoint` and `step` with
+`StepOutcome::Breakpoint` after an instruction changes that register;
+`clear_context_watchpoint`/`clear_host_watchpoint`/`clear_watchpoints`
+remove them.  The JS bridge exposes `setContextWatchpoint`/
+`setHostWatchpoint` and the matching clear calls; `step()` returns 3 for a
+watchpoint stop.  `gcSaves`/`saveFrameCount` expose save-frame reclamation.
+
 Additional APIs: `read_opcode_count(opcode)` (per-opcode histogram),
 `trace()` (chronological retained ring of `TraceFrame`), `samples()`
 (chronological retained sampler ring), `last_error()` (`VmErrorReport` with
@@ -67,8 +140,10 @@ original.writeControl('debug_enabled', 1);
 original.writeControl('sample_period', 16);
 
 original.setBreakpoint(proc, pc);
+original.setContextWatchpoint('line_width');
+original.setHostWatchpoint('path_x');
 const outcome = original.run();       // 0 Completed, 1 PageBoundary, 2 Breakpoint
-original.step();                      // 0 Executed, 1 PageBoundary, 2 Completed
+original.step();                      // 0 Executed, 1 PageBoundary, 2 Completed, 3 Watchpoint
 original.readControl('debug_enabled');
 original.readDebug('stack_peak');
 original.readOpcodeCount(opcode);
@@ -76,14 +151,20 @@ original.trace();                     // [{step, proc, pc, opcode, stackDepth}]
 original.samples();
 original.lastError();                 // null | {error, proc, pc, step, stackDepth, executionDepth, source}
 original.currentSpan();               // null | {start, end, line, column}
-original.checkpoint();                // PSVC v4 bytes
+original.checkpoint();                // PSVC v6 bytes
 original.restoreCheckpoint(bytes);
 original.readContext('fill_alpha');
 original.writeContext('fill_alpha', 0.5);
-original.pageSnapshot();              // compact PSPS v1 bytes (IR excluded)
+original.readHost('text_size');       // numeric host/device register
+original.writeHost('text_size', 12);
+original.clearHost();
+original.defineFont(1, new Float32Array(256), 0); // widths per byte code
+original.hostCommandCount();
+original.takeHostCommands();          // [{opcode, name, args:[...]}]
+original.pageSnapshot();              // compact PSPS v3 bytes (IR excluded)
 original.restorePageSnapshot(bytes);  // digest checked against loaded program
-original.pageContent();               // self-contained PSPC v2 (IR + context + snapshot)
-original.pageProgramContent();        // minimal PSPC v2 (page PS + context only)
+original.pageContent();               // self-contained PSPC v5 (IR + context + snapshot)
+original.pageProgramContent();        // minimal PSPC v5 (page PS + context only)
 original.restorePageContent(bytes);   // replaces loaded program + VM state
 
 // Reader page-jump cache reuses the viewer's unified CacheProvider
@@ -98,8 +179,8 @@ const snapshot = await viewer.pageContentCache.getSnapshot(page, 'translated');
 `TorcularPsVm` keeps one VM per JS object; do not share a VM between the
 original and translated sides.  Cache keys include the source/document
 revision, side variant (`original`/`translated`) and page; page snapshots
-carry a 32-byte program digest that restore verifies.  PSPC v2 does not accept
-v1 bytes.
+carry a 32-byte program digest that restore verifies.  `PSVC` accepts only
+v5, `PSPS` only v2 and `PSPC` only v3; old version bytes are rejected.
 
 ## Source spans and JIT PC map
 

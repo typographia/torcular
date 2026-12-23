@@ -94,7 +94,6 @@ fn generate(rng: &mut Rng, inputs: usize) -> (String, usize) {
             let count = 1 + rng.below(depth.min(3));
             if depth + count <= 6 {
                 parts.push(format!("{count} copy"));
-                depth += count;
             } else {
                 parts.push("dup".to_string());
                 depth += 1;
@@ -102,15 +101,57 @@ fn generate(rng: &mut Rng, inputs: usize) -> (String, usize) {
         } else if choice < 76 && depth >= 1 && depth < 6 {
             let index = rng.below(depth.min(3));
             parts.push(format!("{index} index"));
-            depth += 1;
         } else if choice < 82 && depth >= 2 {
             let count = 2 + rng.below(depth.min(4) - 1);
             let shift = rng.below(5) as i32 - 2;
             parts.push(format!("{count} {shift} roll"));
-        } else if choice < 89 && depth >= 1 {
+            depth -= 2;
+        } else if choice < 86 && depth >= 1 {
+            let op = match rng.below(8) {
+                0 => "setlinewidth",
+                1 => "setmiterlimit",
+                2 => "setlinecap",
+                3 => "setlinejoin",
+                4 => "setflat",
+                5 => "setstrokeadjust",
+                6 => "setoverprint",
+                _ => "setgray",
+            };
+            parts.push(op.to_string());
+            depth -= 1;
+        } else if choice < 88 && depth >= 3 {
+            parts.push("setrgbcolor".to_string());
+            depth -= 3;
+        } else if choice < 90 && depth >= 2 {
+            parts.push(
+                if rng.below(2) == 0 {
+                    "moveto"
+                } else {
+                    "lineto"
+                }
+                .to_string(),
+            );
+            depth -= 2;
+        } else if choice < 92 && depth >= 6 {
+            parts.push("curveto".to_string());
+            depth -= 6;
+        } else if choice < 93 && depth >= 4 {
+            parts.push("rect".to_string());
+            depth -= 4;
+        } else if choice < 95 {
+            let op = match rng.below(6) {
+                0 => "newpath",
+                1 => "closepath",
+                2 => "fill",
+                3 => "eofill",
+                4 => "stroke",
+                _ => "clip",
+            };
+            parts.push(op.to_string());
+        } else if choice < 98 && depth >= 1 {
             let body = unary_body(rng);
             parts.push(format!("dup 0 gt {{ {body} }} if"));
-        } else if choice < 95 && depth >= 1 {
+        } else if choice < 99 && depth >= 1 {
             let even = unary_body(rng);
             let odd = unary_body(rng);
             parts.push(format!("dup 0 gt {{ {even} }} {{ {odd} }} ifelse"));
@@ -357,5 +398,33 @@ fn vm_handles_constructs_the_jit_rejects() {
                 || source == "{ xyz }"
         );
         assert!(compile_ir(&program, 1, 1).is_err());
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_dynamic_stack_ops() {
+    let cases: &[(&str, usize, usize, &[f32])] = &[
+        ("{copy}", 3, 4, &[7.0, 8.0, 2.0]),
+        ("{copy}", 3, 2, &[7.0, 8.0, 0.0]),
+        ("{copy}", 3, 2, &[7.0, 8.0, 5.0]),
+        ("{index}", 3, 3, &[7.0, 8.0, 1.0]),
+        ("{index}", 3, 2, &[7.0, 8.0, 5.0]),
+        ("{copy add add}", 3, 2, &[7.0, 8.0, 2.0]),
+        ("{copy exch pop}", 3, 3, &[7.0, 8.0, 2.0]),
+        ("{copy clear 5}", 3, 1, &[7.0, 8.0, 2.0]),
+        ("{index dup mul}", 3, 3, &[7.0, 8.0, 1.0]),
+    ];
+    for (source, inputs, outputs, data) in cases {
+        let tokens = parse_ps_program(source).expect("parse");
+        let program = compile_program(&tokens);
+        let expected = vm_eval(source, data, *outputs);
+        let actual = jit_eval(&program, source, *inputs, *outputs, data);
+        assert_eq!(expected.len(), actual.len(), "source: {source}");
+        for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+            assert!(
+                close(*left, *right),
+                "source: {source} output {index}: vm={left:?} jit={right:?}"
+            );
+        }
     }
 }

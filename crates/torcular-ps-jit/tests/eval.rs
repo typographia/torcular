@@ -1,11 +1,13 @@
 use std::sync::Arc;
 
 use torcular_content::ps_vm::{
-    ContextRegister, ContextRegisters, JitPageState, PageContent, PageTarget, VmMode,
+    compile_program, parse_ps_program, ContextRegister, ContextRegisters, HostRegister,
+    JitPageState, PageContent, PageTarget, RunOutcome, Value, Vm, VmMode,
 };
 use torcular_ps_jit::{
-    compile, compile_ir, compile_page_content, compile_with, parse, restore_page_content, Error,
-    MemoryMode, INPUT_OFFSET, OUTPUT_OFFSET,
+    compile, compile_ir, compile_page_content, compile_with, context_register_addr,
+    gstate_depth_addr, host_command_addr, host_command_count_addr, host_register_addr,
+    page_count_addr, parse, restore_page_content, Error, MemoryMode, INPUT_OFFSET, OUTPUT_OFFSET,
 };
 
 fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
@@ -302,6 +304,50 @@ fn runtime_repeat_and_stack_edge_semantics() {
     );
     assert_eq!(eval("{2 {dup} repeat}", 1, 3, &[5.0]), vec![5.0, 5.0, 5.0]);
     assert_eq!(eval("{0 {dup} repeat}", 1, 1, &[5.0]), vec![5.0]);
+    assert_eq!(
+        eval("{copy}", 3, 4, &[7.0, 8.0, 2.0]),
+        vec![7.0, 8.0, 7.0, 8.0]
+    );
+    assert_eq!(eval("{copy}", 3, 2, &[7.0, 8.0, 0.0]), vec![7.0, 8.0]);
+    assert_eq!(eval("{copy}", 3, 2, &[7.0, 8.0, 5.0]), vec![7.0, 8.0]);
+    assert_eq!(eval("{index}", 3, 3, &[7.0, 8.0, 1.0]), vec![7.0, 8.0, 7.0]);
+    assert_eq!(eval("{index}", 3, 2, &[7.0, 8.0, 5.0]), vec![7.0, 8.0]);
+    assert_eq!(
+        eval("{copy add add}", 3, 2, &[7.0, 8.0, 2.0]),
+        vec![7.0, 23.0]
+    );
+    assert_eq!(
+        eval("{copy exch pop}", 3, 3, &[7.0, 8.0, 2.0]),
+        vec![7.0, 8.0, 8.0]
+    );
+    assert_eq!(eval("{copy clear 5}", 3, 1, &[7.0, 8.0, 2.0]), vec![5.0]);
+    assert_eq!(eval("{dup 0 gt {dup} if}", 1, 2, &[5.0]), vec![5.0, 5.0]);
+    assert_eq!(eval("{dup 0 gt {dup} if}", 1, 2, &[0.0]), vec![0.0, 0.0]);
+    assert_eq!(
+        eval("{dup 0 gt {dup} {pop 2 3 add} ifelse}", 1, 2, &[5.0]),
+        vec![5.0, 5.0]
+    );
+    assert_eq!(
+        eval("{dup 0 gt {dup} {pop 2 3 add} ifelse}", 1, 2, &[-1.0]),
+        vec![5.0, 0.0]
+    );
+    assert_eq!(
+        eval("{ {dup} repeat }", 2, 3, &[5.0, 2.0]),
+        vec![5.0, 5.0, 5.0]
+    );
+    assert_eq!(eval("{ {dup} repeat }", 2, 1, &[5.0, 0.0]), vec![5.0]);
+    assert_eq!(
+        eval("{1 add dup 3 ge {exit} if} loop", 1, 1, &[0.0]),
+        vec![3.0]
+    );
+    assert_eq!(eval("{1 2 add} stopped", 1, 2, &[9.0]), vec![3.0, 0.0]);
+    assert_eq!(eval("{pop 0 1 1 4 {add} for}", 1, 1, &[99.0]), vec![10.0]);
+    assert_eq!(eval("{ {add} forall }", 2, 1, &[7.0, 8.0]), vec![7.0]);
+    assert_eq!(eval("{7 8 counttomark}", 1, 1, &[5.0]), vec![3.0]);
+    assert_eq!(
+        eval("{mark 7 8 cleartomark 9}", 1, 2, &[5.0]),
+        vec![5.0, 9.0]
+    );
 }
 
 #[test]
@@ -345,4 +391,505 @@ fn jit_page_content_roundtrip_and_recompile() {
     assert!(lazy_decoded.jit_state().unwrap().compiled_wasm().is_none());
     let recompiled = restore_page_content(&lazy_decoded).expect("recompile");
     assert_eq!(eval_compiled(&recompiled, 1, 1, &[4.0]), vec![17.0]);
+}
+
+#[test]
+fn gsave_grestore_and_showpage_use_numeric_host_state() {
+    let compiled =
+        compile("{dup 1 eq {gsave 1 showpage} {grestore 2} ifelse}", 1, 1).expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let scratch = 0u32;
+    memory
+        .write(
+            &mut store,
+            host_register_addr(scratch, torcular_content::ps_vm::HostRegister::TextSize) as usize,
+            &12.0f32.to_le_bytes(),
+        )
+        .unwrap();
+    memory
+        .write(
+            &mut store,
+            context_register_addr(scratch, ContextRegister::LineWidth) as usize,
+            &2.5f32.to_le_bytes(),
+        )
+        .unwrap();
+
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    let mut input = Vec::new();
+    for value in [1.0f32, 0.0] {
+        input.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input)
+        .unwrap();
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (scratch as i32, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 2)
+        )
+        .unwrap(),
+        0
+    );
+    let mut out = [0u8; 8];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut out)
+        .unwrap();
+    assert_eq!(
+        out.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes))
+            .collect::<Vec<_>>(),
+        vec![1.0, 2.0],
+        "showpage stops the first sample; the second pops the gsave entry"
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, page_count_addr(scratch) as usize, &mut word)
+        .unwrap();
+    assert_eq!(u32::from_le_bytes(word), 0);
+    memory
+        .read(&store, gstate_depth_addr(scratch) as usize, &mut word)
+        .unwrap();
+    assert_eq!(u32::from_le_bytes(word), 0);
+
+    let mut value = [0u8; 4];
+    memory
+        .read(
+            &store,
+            host_register_addr(scratch, torcular_content::ps_vm::HostRegister::TextSize) as usize,
+            &mut value,
+        )
+        .unwrap();
+    assert_eq!(f32::from_le_bytes(value), 12.0);
+    memory
+        .read(
+            &store,
+            context_register_addr(scratch, ContextRegister::LineWidth) as usize,
+            &mut value,
+        )
+        .unwrap();
+    assert_eq!(f32::from_le_bytes(value), 2.5);
+}
+
+#[test]
+fn graphics_state_operators_and_grestore_update_linear_memory() {
+    let compiled = compile(
+        "{0.5 setgray 3 setlinewidth 2 setlinecap true setstrokeadjust gsave 1 0 0 setrgbcolor 9 setlinewidth 0 setlinecap false setstrokeadjust grestore 1}",
+        1,
+        1,
+    )
+    .expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &7.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    let read = |store: &wasmi::Store<()>, address: u32| {
+        let mut bytes = [0u8; 4];
+        memory.read(store, address as usize, &mut bytes).unwrap();
+        f32::from_le_bytes(bytes)
+    };
+    use torcular_content::ps_vm::HostRegister;
+    assert_eq!(
+        read(&store, context_register_addr(0, ContextRegister::FillRed)),
+        0.5
+    );
+    assert_eq!(
+        read(&store, context_register_addr(0, ContextRegister::FillGreen)),
+        0.5
+    );
+    assert_eq!(
+        read(&store, context_register_addr(0, ContextRegister::FillBlue)),
+        0.5
+    );
+    assert_eq!(
+        read(&store, context_register_addr(0, ContextRegister::LineWidth)),
+        3.0
+    );
+    assert_eq!(
+        read(&store, host_register_addr(0, HostRegister::LineCap)),
+        2.0
+    );
+    assert_eq!(
+        read(&store, host_register_addr(0, HostRegister::StrokeAdjust)),
+        1.0
+    );
+}
+
+#[test]
+fn path_operators_queue_host_commands_and_update_path_registers() {
+    let compiled = compile(
+        "{1 2 moveto 3 4 lineto 5 6 7 8 9 10 curveto closepath 0 0 10 20 rect fill stroke clip}",
+        1,
+        1,
+    )
+    .expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &7.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    assert_eq!(u32::from_le_bytes(word), 8);
+    let expected = [
+        ("moveto", 2),
+        ("lineto", 2),
+        ("curveto", 6),
+        ("closepath", 0),
+        ("rect", 4),
+        ("fill", 0),
+        ("stroke", 0),
+        ("clip", 0),
+    ];
+    for (index, (name, argc)) in expected.iter().enumerate() {
+        let base = host_command_addr(0, index as u32) as usize;
+        let mut header = [0u8; 4];
+        memory.read(&store, base, &mut header).unwrap();
+        let header = u32::from_le_bytes(header);
+        let opcode = (header & 0xffff) as u16;
+        let count = (header >> 16) as u16;
+        assert_eq!(
+            torcular_content::ps_vm::HostCommandOpcode::from_u16(opcode)
+                .map(torcular_content::ps_vm::HostCommandOpcode::name),
+            Some(*name)
+        );
+        assert_eq!(count, *argc as u16);
+    }
+    let mut value = [0u8; 4];
+    memory
+        .read(
+            &store,
+            host_register_addr(0, torcular_content::ps_vm::HostRegister::PathX) as usize,
+            &mut value,
+        )
+        .unwrap();
+    assert_eq!(f32::from_le_bytes(value), 0.0);
+    memory
+        .read(
+            &store,
+            host_register_addr(0, torcular_content::ps_vm::HostRegister::PathY) as usize,
+            &mut value,
+        )
+        .unwrap();
+    assert_eq!(f32::from_le_bytes(value), 0.0);
+}
+
+#[test]
+fn current_state_queries_match_assignments() {
+    assert_eq!(
+        eval("{3 setlinewidth currentlinewidth}", 1, 1, &[0.0]),
+        vec![3.0]
+    );
+    assert_eq!(
+        eval("{2 setlinecap currentlinecap}", 1, 1, &[0.0]),
+        vec![2.0]
+    );
+    assert_eq!(
+        eval(
+            "{0.25 0.5 0.75 setrgbcolor currentrgbcolor add add}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.5]
+    );
+    assert_eq!(
+        eval("{1 2 moveto currentpoint add}", 1, 1, &[0.0]),
+        vec![3.0]
+    );
+    assert_eq!(
+        eval("{1 0 0 setrgbcolor currentrgbcolor}", 1, 3, &[9.0]),
+        vec![1.0, 0.0, 0.0]
+    );
+    let cmyk = eval(
+        "{0.1 0.2 0.3 0.4 setcmykcolor currentcmykcolor add add add}",
+        1,
+        1,
+        &[0.0],
+    );
+    assert!((cmyk[0] - 1.0).abs() < 1e-6, "{cmyk:?}");
+}
+
+#[test]
+fn bind_matches_type4_edge_cases() {
+    assert_eq!(eval("{1 bind 2}", 1, 1, &[9.0]), vec![2.0]);
+    assert_eq!(eval("{mark bind 3}", 1, 1, &[9.0]), vec![3.0]);
+    assert_eq!(eval("{{dup mul} bind exec}", 1, 1, &[9.0]), vec![81.0]);
+    assert_eq!(eval("{bind 3}", 1, 1, &[9.0]), vec![3.0]);
+}
+
+#[test]
+fn jit_path_and_state_stream_matches_the_vm() {
+    let source = "{0.5 setgray 3 setlinewidth 2 setlinecap 1 setlinejoin 4 setflat true setstrokeadjust false setoverprint newpath 1 2 moveto 3 4 lineto 5 6 7 8 9 10 curveto closepath 0 0 10 20 rect fill stroke clip}";
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let mut vm = Vm::<()>::new_type4();
+    vm.push(Value::Number(7.0));
+    vm.push_compiled(program.clone());
+    assert_eq!(vm.run().expect("run"), RunOutcome::Completed);
+    let vm_commands: Vec<(u16, Vec<f32>)> = vm
+        .host_commands()
+        .iter()
+        .map(|command| (command.opcode, command.args.to_vec()))
+        .collect();
+
+    let compiled = compile_ir(&program, 1, 1).expect("compile IR");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &7.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    assert_eq!(u32::from_le_bytes(word), vm_commands.len() as u32);
+    for (index, (opcode, args)) in vm_commands.iter().enumerate() {
+        let base = host_command_addr(0, index as u32) as usize;
+        memory.read(&store, base, &mut word).unwrap();
+        let header = u32::from_le_bytes(word);
+        assert_eq!((header & 0xffff) as u16, *opcode);
+        let argc = (header >> 16) as usize;
+        let mut jit_args = Vec::new();
+        for argument in 0..argc {
+            let mut bytes = [0u8; 4];
+            memory
+                .read(&store, base + 4 + argument * 4, &mut bytes)
+                .unwrap();
+            jit_args.push(f32::from_le_bytes(bytes));
+        }
+        assert_eq!(jit_args, args[..argc], "command {index}");
+    }
+    let read = |address: u32| {
+        let mut bytes = [0u8; 4];
+        memory.read(&store, address as usize, &mut bytes).unwrap();
+        f32::from_le_bytes(bytes)
+    };
+    for register in [
+        ContextRegister::LineWidth,
+        ContextRegister::FillRed,
+        ContextRegister::FillGreen,
+        ContextRegister::FillBlue,
+    ] {
+        assert_eq!(
+            read(context_register_addr(0, register)),
+            vm.read_context(register),
+            "context {register:?}"
+        );
+    }
+    for register in [
+        HostRegister::LineCap,
+        HostRegister::LineJoin,
+        HostRegister::Flatness,
+        HostRegister::StrokeAdjust,
+        HostRegister::Overprint,
+        HostRegister::PathX,
+        HostRegister::PathY,
+        HostRegister::PathSubpathCount,
+    ] {
+        assert_eq!(
+            read(host_register_addr(0, register)),
+            vm.read_host(register),
+            "host {register:?}"
+        );
+    }
+}
+
+#[test]
+fn text_and_cmyk_state_matches_the_vm() {
+    let source = "{0.25 setfillgray 1 0 0 setstrokergbcolor 0.1 0.2 0.3 0.4 setfillcmykcolor 5 setcharspacing 6 setwordspacing 90 sethorizontalscale 1 2 3 4 5 6 settextmatrix}";
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let mut vm = Vm::<()>::new_type4();
+    vm.push(Value::Number(7.0));
+    vm.push_compiled(program.clone());
+    assert_eq!(vm.run().expect("run"), RunOutcome::Completed);
+
+    let compiled = compile_ir(&program, 1, 1).expect("compile IR");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &7.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    for register in [
+        HostRegister::FillCyan,
+        HostRegister::FillMagenta,
+        HostRegister::FillYellow,
+        HostRegister::FillBlack,
+        HostRegister::FillColorSpace,
+        HostRegister::StrokeColorSpace,
+        HostRegister::TextCharSpacing,
+        HostRegister::TextWordSpacing,
+        HostRegister::TextHorizontalScale,
+        HostRegister::TextMatrixA,
+        HostRegister::TextMatrixF,
+    ] {
+        let mut bytes = [0u8; 4];
+        memory
+            .read(&store, host_register_addr(0, register) as usize, &mut bytes)
+            .unwrap();
+        assert_eq!(
+            f32::from_le_bytes(bytes),
+            vm.read_host(register),
+            "host {register:?}"
+        );
+    }
+}
+
+#[test]
+fn concat_and_currentmatrix_match_the_vm_stream() {
+    let source = "{2 0 0 2 1 2 concat 1 0 0 1 3 4 concat currentmatrix}";
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let mut vm = Vm::<()>::new_type4();
+    vm.write_context(ContextRegister::MatrixA, 1.0);
+    vm.write_context(ContextRegister::MatrixD, 1.0);
+    vm.push(Value::Number(0.0));
+    vm.push_compiled(program.clone());
+    assert_eq!(vm.run().expect("run"), RunOutcome::Completed);
+    let vm_numbers: Vec<f32> = vm
+        .operands()
+        .iter()
+        .filter_map(Value::as_number)
+        .skip(1)
+        .collect();
+    assert_eq!(vm_numbers, vec![2.0, 0.0, 0.0, 2.0, 7.0, 10.0]);
+
+    let compiled = compile_ir(&program, 1, 6).expect("compile IR");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &0.0f32.to_le_bytes())
+        .unwrap();
+    for register in [ContextRegister::MatrixA, ContextRegister::MatrixD] {
+        memory
+            .write(
+                &mut store,
+                context_register_addr(0, register) as usize,
+                &1.0f32.to_le_bytes(),
+            )
+            .unwrap();
+    }
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    let mut output = [0u8; 6 * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output)
+        .unwrap();
+    let values: Vec<f32> = output
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect();
+    assert_eq!(values, vec![2.0, 0.0, 0.0, 2.0, 7.0, 10.0]);
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    assert_eq!(u32::from_le_bytes(word), 2);
+    let mut header = [0u8; 4];
+    memory
+        .read(&store, host_command_addr(0, 0) as usize, &mut header)
+        .unwrap();
+    assert_eq!(
+        u32::from_le_bytes(header) & 0xffff,
+        torcular_content::ps_vm::HostCommandOpcode::Concat as u32
+    );
 }

@@ -83,8 +83,15 @@ boundary.  A Ghostscript/PostScript-style VM makes that state explicit:
   snapshots and an undo log for array/string/dictionary mutations;
 - `host: G` — host graphics/device state (future `GraphicsState`, page device
   and output device); `gsave`/`grestore` snapshot this host state;
+- `fonts: Vec<(u32, FontMetrics)>` — host-registered glyph advances for the
+  numeric font ids used by `setfontid`/`show`; serialized in checkpoints,
+  page snapshots and page content;
   `Vm::with_program` gives each original/translated side an independent VM;
-- `pages_emitted: u32` — incremented by `showpage`;
+- `pages_emitted: u32` — incremented by `showpage`; `Vm::reset_for_page`
+  clears and shrinks per-page stacks/saves/host commands for page-jump reuse;
+  `Vm::gc_saves` drops save frames unreachable from the operand/dictionary/
+  execution graph and releases later frames' dict snapshots while retaining
+  undo needed for an earlier live save;
 
 `VmCheckpoint<G>` captures all of the above.  `run()` returns
 `RunOutcome::PageBoundary` after executing `showpage`, leaving the remaining
@@ -175,15 +182,26 @@ optimized-VM vs optimized-JIT parity, and the full content library suite.
 (`ContextRegister`: page/device size and scale, origin, matrix, line/miter/
 dash, fill/stroke colours, alpha).  Only written slots are present in the
 presence mask, so reading a pristine bank costs nothing and the serialized
-form is a varint mask plus the set values.
+form is a varint mask plus the set values.  The numeric host interface adds a
+second 56-slot presence-mask bank `HostRegisters` (`HostRegister`: line
+join/cap/dash, text state and matrix, path/clip state, blend/overprint,
+page rotation/DPI/box, output intent), a `device_flags` control register, and
+a bounded queue of numeric `HostCommand { opcode, args[8] }` commands
+(`HostCommandOpcode` path/text/image/page commands, limit 65,536).  Hosts
+read/write registers and drain commands without any host trait or struct in
+the hot path; the legacy `host: G` slot remains for optional opaque host
+payloads.  The contract is documented in `ps-vm-debug-registers.md`.
+`gsave`/`grestore` snapshot the numeric context/host banks and device flags
+(`NumericGState`) alongside the legacy host `G` stack.
 
 Two checkpoint codecs coexist:
 
-- **PSVC v4** (`VmCheckpoint`, self-contained host-independent debug/JS
-  restore): adds the context bank after the mode byte and keeps the full
-  program digest; decode remains compatible with v3.
-- **PSPC v2** (`PageContent`, reader-facing content/snapshot unit): embeds the
-  shared `PsProgram` IR, the context register bank and the target payload.
+- **PSVC v6** (`VmCheckpoint`, self-contained host-independent debug/JS
+  restore): context, host-register and device-flag banks, host-command queue,
+  program IR, font metrics and full VM state; decode accepts only v6.
+- **PSPC v5** (`PageContent`, reader-facing content/snapshot unit): embeds the
+  shared `PsProgram` IR, the context/host register banks, device flags, the
+  host font-metrics and image tables and the target payload.
   `PageTarget::Vm` carries either a compact `PSPS` snapshot (`from_vm`, for
   pages that depend on prior VM stacks/dicts/saves) or no snapshot
   (`from_vm_minimal` / `from_page_program`, the minimal "context + page PS"
@@ -192,18 +210,20 @@ Two checkpoint codecs coexist:
   precompiled wasm bytes).  `PageContent::decode` + `restore_vm` restores it
   without separately retaining the program IR, and `ps_jit::compile_page_content`
   / `restore_page_content` do the same for the JIT target (restoring embedded
-  wasm bytes or recompiling from the embedded IR).  PSPC v2 intentionally
-  rejects v1 bytes (no compatibility path).  For fastest page jumps prefer
+  wasm bytes or recompiling from the embedded IR).  PSPC v5 intentionally
+  rejects v1-v4 bytes (no compatibility path).  For fastest page jumps prefer
   minimal content (context + page PS) when the page program is self-contained;
   use the snapshot form only when the page depends on prior VM state.  The JS
   reader stores serialized `PSPC`/`PSPS` bytes through the existing unified JS
   `CacheProvider` (`viewer.cache` / `viewer.pageContentCache`, prefixes
   `ps-content|` and `ps-snapshot|`); there is no separate wasm cache wrapper.
-- **PSPS v1** (`PageSnapshot`, page-level jump cache): header is magic `PSPS`,
+- **PSPS v3** (`PageSnapshot`, page-level jump cache): header is magic `PSPS`,
   version, mode, 32-byte SHA-256 program digest and compact varints, followed
   by interned strings, identity-deduplicated object graph (shared
   arrays/dicts/aliases and cycles preserved), operands/frames/saves/dicts,
-  context registers and host/gstate codec payloads.  It does not embed the
+  context/host register banks, device flags, font metrics, numeric gsave
+  stack, host-command queue and host/gstate codec payloads.  Decode accepts
+  only v3.  It does not embed the
   program IR or debug/trace state: the host retains `Arc<PsProgram>` and
   checks the digest on `Vm::restore_page_snapshot`.  A snapshot of a program
   with >8 KiB of IR stays under 512 bytes in the unit test.  The
@@ -232,7 +252,8 @@ register-file bytecode VM; it still exposes explicit host-visible registers:
   128-entry sampler ring (`samples()` with `SamplePeriod`), breakpoints and
   single-step (`set_breakpoint`, `step`, `RunOutcome::Breakpoint`),
   `last_error()` (`VmErrorReport` with error, proc/pc, step, operand/execution
-  depth and source span), `current_span`/`source_span`, and a JS
+  depth and source span), `current_span`/`source_span`, context/host
+  watchpoints (`RunOutcome::Breakpoint`/`StepOutcome::Breakpoint`), and a JS
   `TorcularPsVm` bridge.  Counters/trace/sampling are gated by
   `DebugEnabled`.
 - Checkpoints include control state and debug counters; `restore_checkpoint`
@@ -296,6 +317,47 @@ built-ins without rewriting them all at once:
 5. Invalidate checkpoints when document resources, form values, optional
    content configuration or device parameters change.
 
+## Format version and migration policy
+
+The page/checkpoint formats are versioned independently and intentionally
+carry no migration code:
+
+- `PSIR` v3 is the shared program IR (spans included); both VM and JIT decode
+  only the current version.
+- `PSVC` v6 is the self-contained `VmCheckpoint`; it rejects v1-v5.
+- `PSPS` v3 is the compact page snapshot; it rejects v1-v2.
+- `PSPC` v5 is page content (IR + context/host banks + target payload); it
+  rejects v1-v4.
+- `PSRT` v1 is the trace record/replay bundle.
+
+A change to instruction encoding, register/command layout, or the object
+graph bumps the affected format and updates every producer/consumer in the
+same commit.  Reader page caches must drop entries whose format version is
+older than the running build; there is no dual-decoder path.  This is
+deliberate: cached page state is derived data and can always be rebuilt from
+the source page/PS program.
+
+### Implemented PDF lowering slice
+
+`ps_vm/pdf.rs` lowers a PDF content stream's path/state subset to PostScript
+source and compiles it for the VM: `q`/`Q`, `cm`, `w`/`J`/`j`/`M`, `d`,
+`m`/`l`/`c`/`v`/`y`/`h`/`re`, `n`, `f`/`F`/`f*`, `S`/`s`, `W`/`W*`, device
+colour state `g`/`G`/`rg`/`RG`/`k`/`K` (fill/stroke colour-space codes
+`1`/`3`/`4`), and simple text (`BT`/`ET`, `Tf`, `Tc`/`Tw`/`Tz`/`TL`,
+`Tm`/`Td`/`TD`/`T*`, `Tj`/`TJ`/`'`/`"`) when a font resolver supplies
+one-byte advances.  It deliberately
+rejects text (`BT`/`Tf`/`Tj`), colour-space/resource operators
+(`cs`/`scn`/`gs`/`Do`), images and forms, so the caller keeps the legacy
+interpreter for those pages.  `compile_pdf_content` and
+`PageContent::from_pdf_content` expose the slice; the resulting VM emits the
+same numeric host commands as a PS page (`pdf_content_subset_lowers_to_vm_host_commands`).
+`pdf_page_content(document, page_id, context, mode)` builds minimal page
+content directly from a PDF page (page `/Font` resources resolved through the
+legacy `Font` table); `TorcularDocument.pageContent` exposes the same bytes to
+the viewer.  `compile_pdf_content_with_fonts`/
+`PageContent::from_pdf_content_with_fonts` carry the resolved font table.  Full resource colour-space/ExtGState/image/
+XObject/CID-font lowering and `DisplayList` parity remain open.
+
 ## Checkpoint invalidation conditions
 
 A cached checkpoint is valid only for the exact document revision, VM mode and
@@ -320,24 +382,23 @@ device configuration used to produce it.  Invalidate and rebuild on any of:
   clean page boundary (only `showpage` boundaries are cacheable).
 
 Checkpoints are immutable deep snapshots.  `VmCheckpoint<G>` has a binary
-`PSVC` v4 `encode`/`decode` round-trip (program IR + stacks + dicts + save/undo
-chain + page/control state + context registers + sample period + breakpoints +
-host `G`/gsave state; decode accepts v3 and v4; transient debug counters reset
-on load).  The VM also carries a fixed 25-slot `ContextRegisters` bank
-(`ContextRegister`: page/device geometry, transform, line/dash, paint colour
-and alpha) with a presence mask so only written slots are serialized in the
-PSVC/PSPS payload.  Host state is serialized through the
-[`CheckpointHostCodec`] trait (`()` encodes an empty payload; a real graphics
-host implements its own codec).  `CheckpointCache<G>` bounds in-memory
+`PSVC` v6 `encode`/`decode` round-trip (program IR + stacks + dicts + save/undo
+chain + page/control state + context/host register banks + device flags +
+numeric gsave stack + host-command queue + sample period + breakpoints + host
+`G`/gsave state; decode accepts only v6; transient debug counters reset on
+load).  Host state is serialized through the [`CheckpointHostCodec`] trait
+(`()` encodes an empty payload; a real graphics host implements its own
+codec).  `CheckpointCache<G>` bounds in-memory
 checkpoints with LRU entry/byte limits and `estimated_bytes()`.
 
 For reader page jumps, `PageSnapshot` (`ps_vm/snapshot.rs`, magic `PSPS`
-version 1) is the compact page-level serialization: header carries version,
+version 2) is the compact page-level serialization: header carries version,
 mode, a 32-byte SHA-256 program digest and varints for page count / save
-boundary / step limit / context registers, then interned strings and an
-identity-deduplicated object graph (aliases, shared mutable containers and
-cycles preserved) plus operand/execution frames, dictionaries, saves and
-host/gstate payloads.  The program IR is never embedded (the host keeps
+boundary / step limit, then interned strings and an identity-deduplicated
+object graph (aliases, shared mutable containers and cycles preserved) plus
+operand/execution frames, dictionaries, saves, context/host register banks,
+device flags, numeric gsave stack, host-command queue and host/gstate
+payloads.  The program IR is never embedded (the host keeps
 `Arc<PsProgram>` and `Vm::restore_page_snapshot` verifies the digest), and
 debug/trace state is excluded.  A snapshot for a >8 KiB program is under
 512 bytes in the unit test.  `torcular-web/src/ps_vm_debug.rs` exports
@@ -364,16 +425,23 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
 - **JIT lowering**: `torcular-ps-jit` consumes the shared IR and emits a PC
   map/source spans; runtime `repeat` counts, Type 4 copy/index/roll
   truncation/out-of-range no-ops and large-value `round` now match the VM.
-  Runtime `roll` count/shift and constant-count shape-changing `repeat`
-  bodies (unrolled up to 64 iterations) are supported too.  It still rejects
-  dynamic/literal names, strings, dictionaries/arrays/save state and
-  unsupported operators, requires constant `copy`/`index` arguments and
-  literal procedures for `if`/`ifelse`/`exec`, and lowers
-  `if`/`ifelse`/`repeat` itself rather than using shared jump/loop IR
-  instructions.  Page content for the JIT target is serializable via
+  Runtime `roll` count/shift, runtime `copy`/`index` (dynamic stack mode:
+  subsequent numeric/stack ops still compile; control ops needing literal
+  procedures reject), constant-count shape-changing `repeat` bodies
+  (unrolled up to 64 iterations), `if`/`ifelse` with differing branch stack
+  shapes, `loop`/`exit`/`stopped`/`for`/`forall` with literal procedures and
+  `mark`/`counttomark`/`cleartomark`, `gsave`/`grestore` and `showpage` are
+  supported.  The JIT also executes the numeric graphics-state operators and
+  path construction/painting operators, writing the same context/host banks
+  and numeric host-command queue in scratch memory as the VM (bounded queue;
+  see `ps-wasm-jit.md`).  It still rejects dynamic/literal names, strings,
+  dictionaries/arrays/save state and text/image/font operators, requires
+  literal procedures for control operators, rejects control ops after a
+  dynamic stack operation, and lowers control flow itself rather than using
+  shared jump/loop IR instructions.  Page content for the JIT target is serializable via
   `PageContent`/`JitPageState` (with optional precompiled wasm bytes).
 - **IR/checkpoint transport**: IR binary encode/decode (PSIR v3, with source
-  spans), generic-host checkpoint encode/decode (PSVC v4, `CheckpointHostCodec`)
+  spans), generic-host checkpoint encode/decode (PSVC v6, `CheckpointHostCodec`)
   and `CheckpointCache` budgets are implemented; cross-version migration and a
   production graphics-host codec remain open.
 - **Viewer integration for dual VMs**: the VM/IR supports two independent

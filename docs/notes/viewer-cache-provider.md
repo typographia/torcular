@@ -38,8 +38,8 @@ Page content and page snapshots reuse the same provider with their own
 prefixes (see `crates/torcular-web/examples/ps-page-cache.js`):
 
 ```text
-ps-content|<sourceKey>|<side>|<page>    # serialized PSPC v2 PageContent bytes
-ps-snapshot|<sourceKey>|<side>|<page>   # serialized PSPS v1 PageSnapshot bytes
+ps-content|<sourceKey>|<side>|<page>    # serialized PSPC v5 PageContent bytes
+ps-snapshot|<sourceKey>|<side>|<page>   # serialized PSPS v3 PageSnapshot bytes
 ```
 
 `side` is `original` or `translated`.  Values are `Uint8Array`; the viewer
@@ -47,6 +47,27 @@ exposes `viewer.pageContentCache.getContent/putContent/getSnapshot/putSnapshot`
 as thin wrappers over `state.cacheProvider`, so page-jump caching shares the
 same IndexedDB/memory backend, prefix-scoped `stats()`/`clear()` and host
 provider replacement as thumbnails.
+
+`TorcularDocument.pageContent(page)` returns minimal `PSPC` v5 bytes for a
+1-based PDF page (content lowered to the VM with resolved page fonts/images),
+ready for the scheduler/cache.  The dual-VM page-jump scheduler is created per
+document revision:
+
+```js
+const scheduler = viewer.createPageScheduler(() => new TorcularPsVm(), {
+  revision: 7,
+});
+await scheduler.compilePage(3, pagePostScript, 'original', 0); // minimal PSPC
+await scheduler.loadPage(3, 'original');                       // restores cached content
+await scheduler.savePage(3, 'translated', { full: true });     // full resume snapshot
+scheduler.invalidate(8);                                       // drop revision-7 entries/VMs
+```
+
+Each side owns an independent VM; keys include `sourceKey|side|page` plus the
+revision and an invalidation epoch.  `savePage` defaults to the minimal
+`pageProgramContent` (page PS + context); pass `{ full: true }` only for pages
+that depend on prior VM stacks/dicts/save state.  The scheduler is ready for
+the page-jump render path; that path still lives in the host/worker.
 
 The default provider (`IndexedDbCacheProvider` in
 `crates/torcular-web/examples/cache-provider.js`) uses the `kv` object store in
