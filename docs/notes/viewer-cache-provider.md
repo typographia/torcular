@@ -38,7 +38,7 @@ Page content and page snapshots reuse the same provider with their own
 prefixes (see `crates/torcular-web/examples/ps-page-cache.js`):
 
 ```text
-ps-content|<sourceKey>|<side>|<page>    # serialized PSPC v5 PageContent bytes
+ps-content|<sourceKey>|<side>|<page>    # serialized PSPC v6 PageContent bytes
 ps-snapshot|<sourceKey>|<side>|<page>   # serialized PSPS v3 PageSnapshot bytes
 ```
 
@@ -48,7 +48,7 @@ as thin wrappers over `state.cacheProvider`, so page-jump caching shares the
 same IndexedDB/memory backend, prefix-scoped `stats()`/`clear()` and host
 provider replacement as thumbnails.
 
-`TorcularDocument.pageContent(page)` returns minimal `PSPC` v5 bytes for a
+`TorcularDocument.pageContent(page)` returns minimal `PSPC` v6 bytes for a
 1-based PDF page (content lowered to the VM with resolved page fonts/images),
 ready for the scheduler/cache.  The dual-VM page-jump scheduler is created per
 document revision:

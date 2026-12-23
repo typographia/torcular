@@ -65,7 +65,9 @@ them with `host_command_count()`/`host_commands()`/`take_host_commands()` /
 `[image_id, ctm a..f, 0]`.  Register image samples with
 `Vm::define_image(id, ImageSpec { width, height, components, data })`
 (JS `defineImage`/`imageData`/`clearImages`); `showimageid` emits `ShowImage`
-with the current CTM.  Image tables travel in `PageContent` (`PSPC` v5).
+with the current CTM.  `defineImageFiltered` registers DCT/JPX/CCITT/JBIG2
+payloads (`ImageFilter` 1-4) and `imageFilter(id)` reports the codec; image
+tables travel in `PageContent` (`PSPC` v6).
 The queue is part of `PSVC` checkpoints and `PSPS` page snapshots; minimal
 `PageContent` starts with an empty queue (host-level commands are re-emitted
 when the page runs).
@@ -163,8 +165,8 @@ original.hostCommandCount();
 original.takeHostCommands();          // [{opcode, name, args:[...]}]
 original.pageSnapshot();              // compact PSPS v3 bytes (IR excluded)
 original.restorePageSnapshot(bytes);  // digest checked against loaded program
-original.pageContent();               // self-contained PSPC v5 (IR + context + snapshot)
-original.pageProgramContent();        // minimal PSPC v5 (page PS + context only)
+original.pageContent();               // self-contained PSPC v6 (IR + context + snapshot)
+original.pageProgramContent();        // minimal PSPC v6 (page PS + context only)
 original.restorePageContent(bytes);   // replaces loaded program + VM state
 
 // Reader page-jump cache reuses the viewer's unified CacheProvider

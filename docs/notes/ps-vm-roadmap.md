@@ -20,7 +20,7 @@ the order they are closed.
    and the smallest context that page depends on (`PageContent` minimal form:
    page PS + context registers).  Full VM resume snapshots are used only when
    a page genuinely depends on prior stacks/dicts/saves.
-4. **No compatibility baggage for new page formats.** `PSPC` v5 already
+4. **No compatibility baggage for new page formats.** `PSPC` v6 already
    rejects v1-v4; bump versions freely when the numeric register/command layout
    changes.  Keep old decoders only where explicitly required.
 5. **Reuse host infrastructure.** JS page content/snapshot persistence uses
@@ -46,7 +46,7 @@ graphics/PDF operators.
 - [x] Add control registers for host interaction (`host_command_count`
       read-only, `device_flags` read/write) alongside `StepLimit`,
       `DebugEnabled`, `SamplePeriod`.
-- [x] Serialize the numeric banks in `PSVC` v6 / `PSPS` v3 / `PSPC` v5 with
+- [x] Serialize the numeric banks in `PSVC` v6 / `PSPS` v3 / `PSPC` v6 with
       explicit version bumps; `ContextRegisters`/`HostRegisters` keep the
       presence-mask encoding.  Old versions are rejected.
 - [x] Expose the numeric banks through `TorcularPsVm` (`readHost`/`writeHost`/
@@ -120,8 +120,9 @@ host protocol.
       rejects `show`/`setdash` until it has a tagged heap.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
-      PDF `Do` image XObject lowering through an image resolver, and page
-      content image serialization.
+      PDF `Do` image XObject lowering through an image resolver, page content
+      image serialization, and image codec metadata for DCT/JPX/CCITT/JBIG2
+      payloads (`defineImageFiltered`/`imageFilter`).
 - [ ] PS `image`/colour-space filters, image masks and file IO; real device
       output consumption remains host work.
 - [x] `showpage` emits the numeric `ShowPage` host command and stops the
@@ -183,7 +184,7 @@ fast, with dual original/translated VMs.
       can store it through `viewer.pageContentCache`.
 - [ ] Wire that content into the actual page-jump render path; prefetch and
       priority scheduling; measure jump latency.
-- [x] Cross-version policy: `PSPC` v5+ (and `PSVC` v6/`PSPS` v3) reject old
+- [x] Cross-version policy: `PSPC` v6+ (and `PSVC` v6/`PSPS` v3) reject old
       versions; the migration policy is documented in `ps-vm-design.md`
       ("Format version and migration policy").
 - [ ] Acceptance: page jump benchmark shows fast-start from cached minimal
@@ -201,7 +202,7 @@ fast, with dual original/translated VMs.
       reclaims per-page allocations.  Array/string/dict undo remains intact.
 - [x] Numeric register serialization for page-device state
       (`ContextRegisters`/`HostRegisters`/`device_flags`/host commands in
-      `PSVC` v6, `PSPS` v3, `PSPC` v5).  The legacy `CheckpointHostCodec` slot
+      `PSVC` v6, `PSPS` v3, `PSPC` v6).  The legacy `CheckpointHostCodec` slot
       remains available for optional opaque host payloads.
 - [x] VM context/host watchpoints (`set_context_watchpoint`/
       `set_host_watchpoint`, `RunOutcome::Breakpoint`/`StepOutcome::Breakpoint`)
@@ -228,7 +229,7 @@ mark/counttomark/cleartomark and parity fixes; numeric JIT graphics state,
 `gsave`/`grestore`, `showpage` and a bounded host-command queue; e-graph
 optimizer; `ContextRegisters` (25) + `HostRegisters` (56) +
 `device_flags`; numeric `HostCommand` protocol; `PSVC` v6; `PSPS` v3;
-`PSPC` v5 minimal/full page content, fonts/images, `PageContent::from_page_source`
+`PSPC` v6 minimal/full page content, fonts/images, `PageContent::from_page_source`
 and `pdf_page_content`;
 JS `TorcularPsVm` bridge with host register/command access and context/host
 watchpoints; unified JS `CacheProvider` reuse for page content/snapshots;

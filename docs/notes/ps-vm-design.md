@@ -199,7 +199,7 @@ Two checkpoint codecs coexist:
 - **PSVC v6** (`VmCheckpoint`, self-contained host-independent debug/JS
   restore): context, host-register and device-flag banks, host-command queue,
   program IR, font metrics and full VM state; decode accepts only v6.
-- **PSPC v5** (`PageContent`, reader-facing content/snapshot unit): embeds the
+- **PSPC v6** (`PageContent`, reader-facing content/snapshot unit): embeds the
   shared `PsProgram` IR, the context/host register banks, device flags, the
   host font-metrics and image tables and the target payload.
   `PageTarget::Vm` carries either a compact `PSPS` snapshot (`from_vm`, for
@@ -210,7 +210,7 @@ Two checkpoint codecs coexist:
   precompiled wasm bytes).  `PageContent::decode` + `restore_vm` restores it
   without separately retaining the program IR, and `ps_jit::compile_page_content`
   / `restore_page_content` do the same for the JIT target (restoring embedded
-  wasm bytes or recompiling from the embedded IR).  PSPC v5 intentionally
+  wasm bytes or recompiling from the embedded IR).  PSPC v6 intentionally
   rejects v1-v4 bytes (no compatibility path).  For fastest page jumps prefer
   minimal content (context + page PS) when the page program is self-contained;
   use the snapshot form only when the page depends on prior VM state.  The JS
@@ -326,7 +326,7 @@ carry no migration code:
   only the current version.
 - `PSVC` v6 is the self-contained `VmCheckpoint`; it rejects v1-v5.
 - `PSPS` v3 is the compact page snapshot; it rejects v1-v2.
-- `PSPC` v5 is page content (IR + context/host banks + target payload); it
+- `PSPC` v6 is page content (IR + context/host banks + target payload); it
   rejects v1-v4.
 - `PSRT` v1 is the trace record/replay bundle.
 
