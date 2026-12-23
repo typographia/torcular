@@ -41,8 +41,11 @@ graphics/PDF operators.
       clip, blend/soft mask, overprint, flatness, page rotation/DPI, etc.).
 - [x] Define numeric host-command protocol for rendering operators: fixed
       numeric opcode + eight numeric argument slots drained by the host; no
-      Rust trait callbacks in the hot path.  20 opcodes (`moveto` .. `showpage`, `concat`, `eoclip`), bounded queue (`HOST_COMMAND_LIMIT = 65_536`), drained via
-      `take_host_commands`/`drain_host_commands`.
+      Rust trait callbacks in the hot path.  34 opcodes: path/text/image/page
+      commands `moveto` .. `eoclip` (0-19) plus `save_state`/`restore_state`
+      and fill/stroke colour, line, dash, flat, stroke-adjust and overprint
+      state commands (20-33); bounded queue (`HOST_COMMAND_LIMIT = 65_536`),
+      drained via `take_host_commands`/`drain_host_commands`.
 - [x] Add control registers for host interaction (`host_command_count`
       read-only, `device_flags` read/write) alongside `StepLimit`,
       `DebugEnabled`, `SamplePeriod`.
@@ -75,11 +78,13 @@ results.
 - [x] `mark`/`counttomark`/`cleartomark` (sentinel representation) and `bind`
       edge cases (number/mark/empty discard, literal procedure left for
       `exec`).
-- [ ] Names/strings/dictionaries/arrays/`save`/`restore`/`store`/`undef`/
+- [x] Names/strings/dictionaries/arrays/`save`/`restore`/`store`/`undef`/
       `length`/`maxlength`/`get`/`put`/`known`/`where`/`currentdict`/
-      `countdictstack`/`cleardictstack` in JIT (tagged heap/value
-      representation in wasm linear memory; shared semantics with VM).  The
-      JIT continues to reject these and the VM is the fallback.
+      `countdictstack`/`cleardictstack` in JIT via a NaN-boxed tagged heap in
+      scratch-relative wasm linear memory (mutable shared/cyclic objects,
+      undo-backed `save`/`restore`, per-sample reset; `SCRATCH_BYTES = 768 KiB`
+      imported-memory layout).  Runtime procedure values, executable dynamic
+      names and `exec` remain rejected to the VM fallback.
 - [x] `gsave`/`grestore`/`showpage` and numeric context/host registers in the
       JIT.  State lives in the scratch region (`ContextRegisters`,
       `HostRegisters`, device flags, gsave depth, page counter); the host
@@ -89,8 +94,9 @@ results.
       dedicated differential tests for the produced host-command stream.
 - [ ] Acceptance: fuzz gate covers all VM core opcodes; no JIT rejection for
       programs in the shared core subset; Ghostscript differential suite
-      extended for new operators.  Names/strings/dicts remain the open JIT
-      gap.
+      extended for new operators.  Tagged data structures now have VM-vs-JIT
+      differential/fuzz coverage; the open JIT gap is runtime procedure values
+      and executable dynamic names (`exec`).
 
 ## Phase 2 — PostScript graphics/device operators
 
@@ -115,27 +121,39 @@ host protocol.
       `setfontid`/`setfontsize`/`setfont`, `show` with per-byte `ShowText`
       host commands, text-matrix advances, and font serialization in
       `PSVC`/`PSPS`/`PSPC`.
-- [ ] Remaining text/font work: CID/two-byte encodings, font-resource
-      resolution, text rendering modes, image/device operators.  The JIT still
-      rejects `show`/`setdash` until it has a tagged heap.
+- [ ] Remaining text/font work: CID/two-byte encodings, embedded font
+      programs/shaping, text rendering modes.  PDF text lowering resolves
+      page/form font resources; the JIT still rejects `show`/fonts and runtime
+      procedure values.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
       PDF `Do` image XObject lowering through an image resolver, page content
       image serialization, and image codec metadata for DCT/JPX/CCITT/JBIG2
       payloads (`defineImageFiltered`/`imageFilter`).
-- [ ] PS `image`/colour-space filters, image masks and file IO; real device
-      output consumption remains host work.
+- [x] PS `image` dictionary (`/Width` `/Height` `/BitsPerComponent`
+      `/DataSource` `/ImageMatrix` `/Filter` `/ColorSpace`) lowers to the
+      numeric image registry with codec metadata for Raw/Flate/DCT/JPX/CCITT/
+      JBIG2 payloads; image masks, colour-space filter pipelines and file IO
+      remain.
 - [x] `showpage` emits the numeric `ShowPage` host command and stops the
       VM/JIT sample; the page counter and context/host banks travel with
-      checkpoints/page snapshots.  Real device output consumption remains
-      host work.
+      checkpoints/page snapshots.
+- [x] Host rendering protocol: VM emits `save_state`/`restore_state` and
+      colour/line/dash state commands before path/paint commands;
+      `TorcularPsVm.runRenderCommands` returns commands paired with the
+      per-instruction register snapshot; `ps-renderer.js` implements a
+      Canvas2D consumer (user-space paths painted with the paint-time CTM,
+      CMYK/RGB/gray, stroke/dash, clip/even-odd clip, text, raw/DCT/JPX
+      images, crop box/rotation).  Embedded glyph faces and CCITT/JBIG2 image
+      decoding remain host gaps.
 - [x] JIT parity for the implemented numeric state/path operators: the JIT
       writes the same context/host banks and appends the same host commands to
       a bounded linear-memory queue; `jit_path_and_state_stream_matches_the_vm`
       compares commands and registers against the VM.
 - [ ] Acceptance: a PS page program renders through both VM and JIT with
       identical numeric command streams/context registers; snapshots restore
-      mid-page state.
+      mid-page state.  The VM→Canvas2D render path is wired; JIT page command
+      stream parity for the new state commands remains open.
 
 ## Phase 3 — PDF content operator migration to VM
 
@@ -150,11 +168,22 @@ the legacy `interp` path.
       image XObjects (`Do` with an image resolver) map to VM operators/host
       commands; unsupported resource/CID operators
       reject so the caller keeps the legacy interpreter.
+- [x] PDF resource lowering slice (`ps_vm/pdf_resources.rs`,
+      `pdf_page_content`): `cs`/`CS`/`sc`/`scn`/`SC`/`SCN` for device/
+      Cal/ICCBased/Indexed/Separation/DeviceN (nearest-device or gray-tint
+      fallback), `gs` ExtGState line width/cap/join/miter/dash/overprint, and
+      Form XObjects inlined with implicit save/restore, form `Matrix`,
+      `BBox` clip, form-scoped resources and nested forms (depth capped).
+      Alpha/blend/soft-mask fields are parsed but not emitted; patterns,
+      shadings, inline images, Lab and CID/Type3 remain rejected to legacy
+      fallback.
 - [ ] Full PDF content lowering to VM tokens/dictionaries (Ghostscript-style
       PDF interpreter model), including colour spaces, ExtGState, fonts,
       images and resource dictionaries on `dicts`.
 - [ ] Resource scopes, graphics-state stack, Forms, Type3 CharProcs,
       annotation appearances as VM execution frames (no Rust recursion).
+      Colour-space/ExtGState/Form lowering is inlined at compile time; Type3
+      and annotation appearance frames remain.
 - [ ] Emit `DisplayList`/`LayoutPage` as per-page output separate from
       snapshots; keep page-level differential tests against the legacy path.
 - [ ] Keep legacy `interp` as semantic reference until corpus parity; add
@@ -172,18 +201,20 @@ fast, with dual original/translated VMs.
       page's program IR, not a document-wide program.
 - [x] Minimal `PageContent` (page PS + context) is the scheduler's default
       cache entry (`savePage` without `{ full: true }`); full `PageSnapshot`
-      is used only when the page depends on prior VM state.  The render-path
-      consumer remains open.
+      is used only when the page depends on prior VM state.
 - [x] Dual-VM page scheduler (`viewer.createPageScheduler` /
       `createPageJumpScheduler`): independent original/translated VMs,
       per-side `sourceKey|side|page` keys plus revision/epoch, and
-      `invalidate(revision)` that drops cached entries and VMs.  Actual
-      page-jump render wiring remains open.
+      `invalidate(revision)` that drops cached entries and VMs.
 - [x] `TorcularDocument.pageContent(page)` builds minimal `PSPC` content from
       a PDF page (lowered VM program + resolved fonts/images); the scheduler
       can store it through `viewer.pageContentCache`.
-- [ ] Wire that content into the actual page-jump render path; prefetch and
-      priority scheduling; measure jump latency.
+- [x] Wire PSPC content into the actual page-jump render path:
+      `viewer.html?ps=1` (or `?render=ps`) routes visible pages through
+      `ensureRenderedPs` → dual-VM scheduler/cache → `restorePageContent` →
+      `runRenderCommands` → Canvas2D; the worker answers `page-content`
+      requests with PSPC bytes and crop-box/rotation geometry.
+- [ ] Prefetch/priority scheduling for PS pages and measure jump latency.
 - [x] Cross-version policy: `PSPC` v6+ (and `PSVC` v6/`PSPS` v3) reject old
       versions; the migration policy is documented in `ps-vm-design.md`
       ("Format version and migration policy").
@@ -210,7 +241,10 @@ fast, with dual original/translated VMs.
 - [x] JIT sampling/PC-map integration: `compile_ir_instrumented` emits a
       per-instruction counter and ring of `pc_map` indices; hosts set the
       period/read the ring through the public state addresses.
-- [ ] Debugger UI/source-level stepping host work.
+- [x] Debugger UI/source-level stepping: `ps-debugger.html` exposes load/run/
+      step, breakpoints/watchpoints, register/stack/host-command/trace views,
+      current source span, `sourceMap()` gutter breakpoints and current-line
+      highlight.
 - [x] `perf-lint` scope integrity: classified `torcular-typeset` (strict),
       `torcular-docmodel`/`torcular-ps-jit` (relaxed), refreshed the ratchet
       baseline for the current tree, and the strict gate passes
@@ -225,25 +259,32 @@ fast, with dual original/translated VMs.
 
 Done: shared binary IR; VM core + observability; wasm JIT Type4 subset with
 runtime repeat/roll, dynamic branch shapes, loop/exit/stopped/for/forall,
-mark/counttomark/cleartomark and parity fixes; numeric JIT graphics state,
-`gsave`/`grestore`, `showpage` and a bounded host-command queue; e-graph
-optimizer; `ContextRegisters` (25) + `HostRegisters` (56) +
-`device_flags`; numeric `HostCommand` protocol; `PSVC` v6; `PSPS` v3;
+mark/counttomark/cleartomark and parity fixes; JIT tagged heap for literal
+names/strings/arrays/dicts/`save`/`restore` (scratch-relative, `SCRATCH_BYTES`
+= 768 KiB, shared/cyclic objects, per-sample reset); numeric JIT graphics
+state, `gsave`/`grestore`, `showpage`, host-command queue and instrumented
+sampling PC ring; e-graph optimizer; `ContextRegisters` (25) +
+`HostRegisters` (56) + `device_flags`; numeric `HostCommand` protocol (34
+opcodes including save/restore and colour/line state); `PSVC` v6; `PSPS` v3;
 `PSPC` v6 minimal/full page content, fonts/images, `PageContent::from_page_source`
-and `pdf_page_content`;
-JS `TorcularPsVm` bridge with host register/command access and context/host
-watchpoints; unified JS `CacheProvider` reuse for page content/snapshots;
-VM-vs-JIT fuzz gate (numeric/control/state/path) plus differential command
-stream/register comparison; Ghostscript core differential suite extended
-with graphics-state cases.
+and `pdf_page_content`; PDF resource lowering for colour spaces/ExtGState/Form
+XObjects; JS `TorcularPsVm` bridge with host register/command access,
+`runRenderCommands` state snapshots, `sourceMap`, `imageInfo`, context/host
+watchpoints and save GC; Canvas2D `ps-renderer.js`, viewer `?ps=1` page-jump
+render path, worker `page-content`/geometry, debugger source-line
+breakpoints; unified JS `CacheProvider` reuse for page content/snapshots;
+VM-vs-JIT fuzz gate (numeric/control/state/path/tagged data) plus differential
+command stream/register comparison; Ghostscript core differential suite
+extended with graphics-state cases; perf-lint strict gate refreshed.
 
-Open: JIT tagged heap for names/strings/dictionaries/arrays/`save`/`restore`
-(the VM remains the fallback); CID/two-byte text, font-resource resolution,
-image/XObject/device operators; full PDF colour-space/ExtGState/Form lowering
-and DisplayList parity; viewer page-jump render wiring and benchmarks;
-debugger UI and JIT sampling; full corpus gates.
+Open: JIT runtime procedure values and executable dynamic names (`exec`);
+CID/two-byte text, embedded glyph faces/shaping and text rendering modes;
+image masks/colour-space filter pipelines/file IO and CCITT/JBIG2 Canvas
+decoding; patterns/shadings/inline images/Lab/CID-Type3 in PDF resource
+lowering, alpha/blend/soft masks, Type3/annotation VM frames and
+DisplayList/LayoutPage parity; JIT page command-stream parity for the new
+state commands; page-jump PS benchmarks/prefetch; broader Ghostscript
+differential/fuzz coverage and final full corpus gate.
 
-Next: the VM-side text/font/PDF-text and save-GC slices are in; the remaining
-engine work is the JIT tagged heap, image resources and full PDF resource
-lowering, then the viewer render path.  Phase 5 is host/debugger integration
-and corpus verification.
+Next: finish the v6/v3/v6 memory/Rust/JS test gates and full corpus pass for
+this round, then close the remaining engine gaps in the order above.

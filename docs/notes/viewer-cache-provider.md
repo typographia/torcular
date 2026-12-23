@@ -66,8 +66,16 @@ scheduler.invalidate(8);                                       // drop revision-
 Each side owns an independent VM; keys include `sourceKey|side|page` plus the
 revision and an invalidation epoch.  `savePage` defaults to the minimal
 `pageProgramContent` (page PS + context); pass `{ full: true }` only for pages
-that depend on prior VM stacks/dicts/save state.  The scheduler is ready for
-the page-jump render path; that path still lives in the host/worker.
+that depend on prior VM stacks/dicts/save state.
+
+The viewer now wires this scheduler into the page-jump render path: opening
+`viewer.html?ps=1` (or `?render=ps`) sends `page-content` requests to the
+worker, receives `PSPC` bytes plus crop-box/rotation geometry, restores the
+cached page into the main-thread `TorcularPsVm` through
+`createPageJumpScheduler`, and paints the drained host-command stream with
+`ps-renderer.js` on Canvas2D.  Cache hits skip the worker request.  The
+worker remains the owner of the parsed document and the selectable text/link
+layers; the default viewer mode is still worker rasterisation.
 
 The default provider (`IndexedDbCacheProvider` in
 `crates/torcular-web/examples/cache-provider.js`) uses the `kv` object store in

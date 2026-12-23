@@ -385,19 +385,33 @@ fn equality_saturated_ir_matches_vm_and_jit() {
 
 #[test]
 fn vm_handles_constructs_the_jit_rejects() {
-    for source in ["{ (abc) pop 1 }", "{ /name pop 1 }", "{ xyz }"] {
+    // Executable (dynamic) names and runtime `exec` over non-procedures stay
+    // interpreter-only.  Literal names and strings are now tagged JIT values.
+    for source in ["{ xyz }", "{ 1 exec }"] {
         let tokens = parse_ps_program(source).expect("parse");
         let program = compile_program(&tokens);
         let mut vm = Vm::new_type4();
         vm.push_compiled(program.clone());
         assert_eq!(vm.run().expect("run"), RunOutcome::Completed);
         assert!(
-            vm.operands()
-                .iter()
-                .any(|value| value.as_number() == Some(1.0))
-                || source == "{ xyz }"
+            compile_ir(&program, 1, 1).is_err(),
+            "expected JIT rejection for {source}"
         );
-        assert!(compile_ir(&program, 1, 1).is_err());
+    }
+    for source in ["{ (abc) pop 1 }", "{ /name pop 1 }"] {
+        let tokens = parse_ps_program(source).expect("parse");
+        let program = compile_program(&tokens);
+        let mut vm = Vm::new_type4();
+        vm.push_compiled(program.clone());
+        assert_eq!(vm.run().expect("run"), RunOutcome::Completed);
+        assert!(vm
+            .operands()
+            .iter()
+            .any(|value| value.as_number() == Some(1.0)));
+        assert!(
+            compile_ir(&program, 1, 1).is_ok(),
+            "expected JIT support for {source}"
+        );
     }
 }
 
@@ -417,9 +431,158 @@ fn vm_and_jit_agree_on_dynamic_stack_ops() {
     for (source, inputs, outputs, data) in cases {
         let tokens = parse_ps_program(source).expect("parse");
         let program = compile_program(&tokens);
-        let expected = vm_eval(source, data, *outputs);
+        let expected: Vec<f32> = data
+            .chunks_exact(*inputs)
+            .flat_map(|row| vm_eval(source, row, *outputs))
+            .collect();
         let actual = jit_eval(&program, source, *inputs, *outputs, data);
         assert_eq!(expected.len(), actual.len(), "source: {source}");
+        for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+            assert!(
+                close(*left, *right),
+                "source: {source} output {index}: vm={left:?} jit={right:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_tagged_data_structures_and_save_restore() {
+    let cases: &[(&str, usize, usize, &[f32])] = &[
+        ("{/x 5 def /x load}", 1, 1, &[0.0]),
+        ("{/x 1 def 2 /x store /x load}", 1, 1, &[0.0]),
+        ("{(abc) length}", 1, 1, &[0.0]),
+        ("{/hello length}", 1, 1, &[0.0]),
+        ("{(abc) 0 get}", 1, 1, &[0.0]),
+        ("{[10 20 30] dup 1 get exch 0 get add}", 1, 1, &[0.0]),
+        (
+            "{<< /a 4 /b 5 >> dup /a get exch /b get add}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/d 1 dict def /d load /a 3 put /d load /a get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/d 1 dict def /d load /a 3 put /d load /a known}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/d 1 dict def /d load /a 3 put /d load /a undef /d load /a known}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/d 1 dict def /d load /a 1 put /d load maxlength}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{1 dict begin countdictstack end countdictstack}",
+            1,
+            2,
+            &[0.0],
+        ),
+        (
+            "{1 dict begin cleardictstack countdictstack}",
+            1,
+            1,
+            &[0.0],
+        ),
+        ("{/a 1 def /a where pop pop 4}", 1, 1, &[0.0]),
+        ("{/missing where pop 5}", 1, 1, &[0.0]),
+        ("{/n /abc def /n load length}", 1, 1, &[0.0]),
+        ("{/a 1 def /a where pop /a known}", 1, 1, &[0.0]),
+        ("{/a 1 def currentdict /a known}", 1, 1, &[0.0]),
+        (
+            "{/a 1 def save 2 /a store save 3 /a store restore /a load exch restore /a load}",
+            1,
+            2,
+            &[0.0],
+        ),
+        (
+            "{/a 1 def save pop 2 /a store 1 restore /a load}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/a 2 array def /b /a load def /b load 0 7 put /a load 0 get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/a 1 array def /a load 0 /a load put /a load 0 get 0 get length}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/d 1 dict def /d load /self /d load put /d load /self get /self get /self known}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/s (abc) def /s load 1 90 put /s load 1 get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/a 1 def save 9 /a store /a load exch restore /a load}",
+            1,
+            2,
+            &[0.0],
+        ),
+        (
+            "{/a 2 array def /a load 0 5 put save /a load 0 9 put /a load 0 get exch restore /a load 0 get}",
+            1,
+            2,
+            &[0.0],
+        ),
+        (
+            "{/s (abc) def save /s load 0 65 put /s load 0 get exch restore /s load 0 get}",
+            1,
+            2,
+            &[0.0],
+        ),
+        (
+            "{/a 1 def /d 1 dict def save /d load begin /z 3 def end restore /d load /z known /a load}",
+            1,
+            2,
+            &[0.0],
+        ),
+        (
+            "{/a 1 array def /a load 0 /a load put /a load 0 get 0 get length}",
+            1,
+            1,
+            &[0.0, 0.0],
+        ),
+    ];
+    for (source, inputs, outputs, data) in cases {
+        let tokens = parse_ps_program(source)
+            .unwrap_or_else(|error| panic!("parse failed: {error:?}\nsource: {source}"));
+        let program = compile_program(&tokens);
+        let expected: Vec<f32> = data
+            .chunks_exact(*inputs)
+            .flat_map(|row| vm_eval(source, row, *outputs))
+            .collect();
+        let actual = jit_eval(&program, source, *inputs, *outputs, data);
+        assert_eq!(
+            expected.len(),
+            actual.len(),
+            "output length mismatch\nsource: {source}"
+        );
         for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
             assert!(
                 close(*left, *right),

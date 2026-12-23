@@ -9,7 +9,7 @@ use torcular_ps_jit::{
     context_register_addr, gstate_depth_addr, host_command_addr, host_command_count_addr,
     host_register_addr, page_count_addr, parse, restore_page_content, sample_count_addr,
     sample_period_addr, sample_ring_addr, sample_ring_count_addr, Error, MemoryMode, INPUT_OFFSET,
-    OUTPUT_OFFSET,
+    OUTPUT_OFFSET, SCRATCH_BYTES,
 };
 
 fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
@@ -951,4 +951,286 @@ fn instrumented_jit_records_a_pc_sample_ring() {
     assert!(indices
         .iter()
         .all(|index| (*index as usize) < compiled.pc_map.len()));
+}
+
+#[test]
+fn tagged_names_strings_dicts_arrays_and_save_restore() {
+    // Literal names and strings.
+    assert_eq!(eval("{/x 5 def /x load}", 1, 1, &[0.0]), vec![5.0]);
+    assert_eq!(
+        eval("{/x 1 def 2 /x store /x load}", 1, 1, &[0.0]),
+        vec![2.0]
+    );
+    assert_eq!(eval("{(abc) length}", 1, 1, &[0.0]), vec![3.0]);
+    assert_eq!(eval("{/hello length}", 1, 1, &[0.0]), vec![5.0]);
+    assert_eq!(eval("{(abc) 0 get}", 1, 1, &[0.0]), vec![97.0]);
+    // Arrays and dictionaries (containers are fetched with `load`, since
+    // executable names are still rejected).
+    assert_eq!(
+        eval("{[10 20 30] dup 1 get exch 0 get add}", 1, 1, &[0.0]),
+        vec![30.0]
+    );
+    assert_eq!(
+        eval("{<< /a 4 /b 5 >> dup /a get exch /b get add}", 1, 1, &[0.0]),
+        vec![9.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /a 3 put /d load /a get}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![3.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /a 3 put /d load /a known}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /a 3 put /d load /a undef /d load /a known}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![0.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /a 1 put /d load maxlength}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.0]
+    );
+    assert_eq!(
+        eval(
+            "{1 dict begin countdictstack end countdictstack}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![3.0, 2.0]
+    );
+    assert_eq!(
+        eval("{1 dict begin cleardictstack countdictstack}", 1, 1, &[0.0]),
+        vec![2.0]
+    );
+    assert_eq!(
+        eval("{/a 1 def /a where pop pop 4}", 1, 1, &[0.0]),
+        vec![4.0]
+    );
+    assert_eq!(eval("{/missing where pop 5}", 1, 1, &[0.0]), vec![5.0]);
+    // Shared and cyclic containers.
+    assert_eq!(
+        eval(
+            "{/a 2 array def /b /a load def /b load 0 7 put /a load 0 get}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![7.0]
+    );
+    assert_eq!(
+        eval(
+            "{/a 1 array def /a load 0 /a load put /a load 0 get 0 get length}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /self /d load put /d load /self get /self get /x known}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![0.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /self /d load put /d load /self get /self get /self known}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/s (abc) def /s load 1 90 put /s load 1 get}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![90.0]
+    );
+    // save/restore reverts dictionary/array/string mutations and the dict stack.
+    assert_eq!(
+        eval(
+            "{/a 1 def save 9 /a store /a load exch restore /a load}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![9.0, 1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/a 2 array def /a load 0 5 put save /a load 0 9 put /a load 0 get exch restore /a load 0 get}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![9.0, 5.0]
+    );
+    assert_eq!(
+        eval(
+            "{/s (abc) def save /s load 0 65 put /s load 0 get exch restore /s load 0 get}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![65.0, 97.0]
+    );
+    assert_eq!(
+        eval(
+            "{/a 1 def /d 1 dict def save /d load begin /z 3 def end restore /d load /z known /a load}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![0.0, 1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def save /d load begin end restore countdictstack}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![2.0]
+    );
+}
+
+#[test]
+fn imported_memory_supplied_scratch_keeps_heap_relative_and_resets_per_sample() {
+    let compiled = compile_with("{/x 5 def /x load}", 1, 1, MemoryMode::Imported)
+        .expect("compile imported data program");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let scratch = 4096u32;
+    let scratch_end = scratch + SCRATCH_BYTES;
+    let input = scratch_end + 64;
+    let output = input + 16;
+    let pages = (output + 64).div_ceil(65536);
+    let memory = wasmi::Memory::new(&mut store, wasmi::MemoryType::new(pages, None)).unwrap();
+    let mut linker = host_linker(&engine);
+    linker.define("env", "memory", memory).unwrap();
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let guard = [0xABu8; 16];
+    memory
+        .write(&mut store, (scratch - guard.len() as u32) as usize, &guard)
+        .unwrap();
+    memory
+        .write(&mut store, scratch_end as usize, &guard)
+        .unwrap();
+    memory
+        .write(&mut store, input as usize, &0.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(&mut store, (scratch as i32, input as i32, output as i32, 2))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        memory.size(&store),
+        u64::from(pages),
+        "the JIT must not grow host memory"
+    );
+    let mut before = [0u8; 16];
+    memory
+        .read(&store, (scratch - guard.len() as u32) as usize, &mut before)
+        .unwrap();
+    assert_eq!(before, guard);
+    let mut after = [0u8; 16];
+    memory
+        .read(&store, scratch_end as usize, &mut after)
+        .unwrap();
+    assert_eq!(after, guard, "heap writes must stay inside SCRATCH_BYTES");
+    let mut output_bytes = [0u8; 8];
+    memory
+        .read(&store, output as usize, &mut output_bytes)
+        .unwrap();
+    let values: Vec<f32> = output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect();
+    assert_eq!(values, vec![5.0, 5.0]);
+}
+
+#[test]
+fn tagged_heap_edge_cases() {
+    // Indirect name values still report their character length.
+    assert_eq!(
+        eval("{/n /abc def /n load length}", 1, 1, &[0.0]),
+        vec![3.0]
+    );
+    // `where` yields a usable dictionary on the found branch.
+    assert_eq!(
+        eval("{/a 1 def /a where pop /a known}", 1, 1, &[0.0]),
+        vec![1.0]
+    );
+    assert_eq!(
+        eval("{/a 1 def currentdict /a known}", 1, 1, &[0.0]),
+        vec![1.0]
+    );
+    // Nested saves restore to the requested frame.
+    assert_eq!(
+        eval(
+            "{/a 1 def save 2 /a store save 3 /a store restore /a load exch restore /a load}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![2.0, 1.0]
+    );
+    // restore also accepts the numeric save id (first save in a sample is 1).
+    assert_eq!(
+        eval(
+            "{/a 1 def save pop 2 /a store 1 restore /a load}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.0]
+    );
+    // Per-sample reset: each sample starts with a fresh heap and dictionary.
+    assert_eq!(
+        eval(
+            "{/a 1 array def /a load 0 /a load put /a load 0 get 0 get length}",
+            1,
+            1,
+            &[0.0, 0.0]
+        ),
+        vec![1.0, 1.0]
+    );
 }

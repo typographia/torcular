@@ -187,10 +187,15 @@ second 56-slot presence-mask bank `HostRegisters` (`HostRegister`: line
 join/cap/dash, text state and matrix, path/clip state, blend/overprint,
 page rotation/DPI/box, output intent), a `device_flags` control register, and
 a bounded queue of numeric `HostCommand { opcode, args[8] }` commands
-(`HostCommandOpcode` path/text/image/page commands, limit 65,536).  Hosts
-read/write registers and drain commands without any host trait or struct in
-the hot path; the legacy `host: G` slot remains for optional opaque host
-payloads.  The contract is documented in `ps-vm-debug-registers.md`.
+(`HostCommandOpcode` path/text/image/page commands plus save/restore and
+fill/stroke colour/line/dash state commands, 34 append-only opcodes, limit
+65,536).  Hosts read/write registers and drain commands without any host trait
+or struct in the hot path; the legacy `host: G` slot remains for optional
+opaque host payloads.  `TorcularPsVm.runRenderCommands` pairs each drained
+command with the register snapshot of the emitting instruction; the browser
+`ps-renderer.js` consumes that stream on Canvas2D, and the viewer `?ps=1`
+page-jump path restores `PSPC` content through the dual-VM cache scheduler.
+The contract is documented in `ps-vm-debug-registers.md`.
 `gsave`/`grestore` snapshot the numeric context/host banks and device flags
 (`NumericGState`) alongside the legacy host `G` stack.
 
@@ -211,7 +216,7 @@ Two checkpoint codecs coexist:
   without separately retaining the program IR, and `ps_jit::compile_page_content`
   / `restore_page_content` do the same for the JIT target (restoring embedded
   wasm bytes or recompiling from the embedded IR).  PSPC v6 intentionally
-  rejects v1-v4 bytes (no compatibility path).  For fastest page jumps prefer
+  rejects v1-v5 bytes (no compatibility path).  For fastest page jumps prefer
   minimal content (context + page PS) when the page program is self-contained;
   use the snapshot form only when the page depends on prior VM state.  The JS
   reader stores serialized `PSPC`/`PSPS` bytes through the existing unified JS

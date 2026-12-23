@@ -5,7 +5,8 @@ Emitter: `torcular-content/src/ps_jit.rs` (feature `ps-jit`); standalone
 harness: `crates/torcular-ps-jit`  
 Status: wired into the sampled-shading grid path and the browser worker
 behind the wasm table-slot host protocol; native/default builds keep the
-interpreter.
+interpreter.  A tagged-heap subset now covers names, strings, dictionaries,
+arrays and `save`/`restore` in addition to numeric Type 4.
 
 ## 1. Scope
 
@@ -25,7 +26,10 @@ This is deliberate:
   complete operator vocabulary.  Anything outside the subset is a compile
   rejection, so the interpreter remains the semantic fallback.
 - General `.ps`/GS needs a much larger runtime and is a separate project; it
-  must not become an unreviewed execution path for PDF content.
+  must not become an unreviewed execution path for PDF content.  The
+  tagged-heap extension below widens the accepted VM core subset (names,
+  strings, dictionaries, arrays, `save`/`restore`) but still rejects runtime
+  procedures, executable dynamic names and dynamic `exec`.
 
 `docs/notes/display-ir-plan.md` already reserved this as GIR-6; this branch
 opens the module and the wasm ABI, not the final renderer integration.
@@ -98,13 +102,26 @@ Supported today:
   `restore_page_content` (`PageContent` + `JitPageState`, optional precompiled
   wasm bytes); the same `PageContent` type carries VM-target page snapshots
   and minimal VM page content (page PS + context only).
+- Tagged data subset: literal names (`/name`), string literals (`(abc)`),
+  arrays (`[...]`, `array`), dictionaries (`dict`, `<< ... >>`), and the VM
+  core operators `begin end def load where known get put currentdict
+  countdictstack cleardictstack save restore store undef length maxlength`.
+  Values use NaN-boxed f32 words (see section 4); arrays/dictionaries/strings
+  are mutable heap objects with sharing and cycles. `store` follows the VM's
+  operand order (`value name store`), as does `def` (`name value def`).
+  `save`/`restore` snapshot the dictionary stack and log undo records for
+  dictionary/array/string mutations.
 
 Rejected (caller keeps the interpreter):
 
-- unknown operators, `show`/strings/fonts (no tagged heap yet), non-literal
-  `exec`/`if`/`ifelse`, dynamic `copy`/`index`/`roll` over procedures, a procedure left on the operand
-  stack, stack-heavy `repeat` bodies, and names/strings/dictionaries/arrays/
-  `save`/`restore` (no tagged heap in the wasm subset yet).
+- unknown operators, `show`, `setfont`, fonts and any runtime procedure
+  machinery; executable dynamic names (a bare `foo` token) and `exec` over
+  non-literal/procedure values are still rejected.  Run-time procedures,
+  `forall`/`for`/`loop` over containers and dynamic `copy`/`index`/`roll`
+  over procedures remain interpreter-only.
+- a procedure left on the operand stack, stack-heavy `repeat` bodies, and
+  programs that exceed the fixed 512 KiB tagged heap / 64 dictionary stack /
+  32 save-frame limits (numeric Type 4 programs never touch that heap).
 - These are not silently treated as no-ops.
 
 Transcendental functions are the only function imports.  The module imports
@@ -118,31 +135,90 @@ Rust `f32` methods or `Math.*` instead.  `sqrt`, `abs`, `floor`, `ceil`,
 ## 4. ABI and host usage (unkernel / rtcl table protocol)
 
 The module exports `eval(scratch, in_ptr, out_ptr, count) -> i32` (0 = ok).
-`scratch` addresses a `STACK_BYTES` (32 KiB) region.  Programs that touch
-numeric host state use the low `STACK_LIMIT_BYTES` (12 KiB) as operand stack;
-the remaining 20 KiB hold the numeric host state: current `ContextRegisters` (25 f32), `HostRegisters`
-(56 f32), device flags, `gsave` depth (48 entries), the per-sample `showpage`
-counter, and up to `JIT_HOST_COMMAND_CAPACITY` host commands
+`scratch` addresses the caller-supplied scratch region.  Numeric and
+host-state programs need `STACK_BYTES` (32 KiB); programs that touch the
+tagged heap need `SCRATCH_BYTES` (768 KiB: 32 KiB stack/state plus the
+scratch-relative heap at `HEAP_OFFSET = 256 KiB`, `HEAP_SIZE_BYTES = 512 KiB`).
+Programs that touch numeric host state use the low `STACK_LIMIT_BYTES`
+(12 KiB) as operand stack; the remaining 20 KiB hold the numeric host state:
+current `ContextRegisters` (25 f32), `HostRegisters` (56 f32), device flags,
+`gsave` depth (48 entries), the per-sample `showpage` counter, and up to
+`JIT_HOST_COMMAND_CAPACITY` host commands
 (`{opcode:u16, argc:u16, args:[f32;8]}`, 40 bytes each).  Public address
 helpers (`context_register_addr`, `host_register_addr`, `gstate_depth_addr`,
 `page_count_addr`, `host_command_count_addr`, `host_command_addr`) let a
 native or browser host preload registers and drain the command queue without
-extra ABI functions.  Pure numeric Type 4 programs do not touch that state, so the compiler allows
-their operand stack to use the whole 32 KiB and skips per-sample page/command
-resets.  The browser host reuses one thread-local scratch `Vec<f32>` across
-batches instead of allocating it per eval call.  `in_ptr`/`out_ptr` address
-row-major `f32` arrays.  Inputs are sample by
-sample; output selection copies the interpreter rule: take the last `outputs`
-numeric values, or the first values padded with zeros when the stack has
-fewer.  One call loops over `count` samples inside wasm.  A stale/patched
+extra ABI functions.  Pure numeric Type 4 programs do not touch that state, so
+the compiler allows their operand stack to use the whole 32 KiB and skips
+per-sample page/command resets.  The browser host reuses one thread-local
+scratch `Vec<f32>` across batches instead of allocating it per eval call and
+sizes it to `SCRATCH_BYTES`, so the heap never overlaps the main wasm module's
+allocations.  `in_ptr`/`out_ptr` address row-major `f32` arrays.  Inputs are
+sample by sample; output selection copies the interpreter rule: take the last
+`outputs` numeric values, or the first values padded with zeros when the stack
+has fewer.  One call loops over `count` samples inside wasm.  A stale/patched
 stub returns a negative sentinel; the caller falls back.
+
+### Tagged heap layout (data subset)
+
+`MEMORY_PAGES` is 12 (768 KiB) in the `Owned` mode; offsets inside the scratch
+region are relative to the `scratch` pointer passed to `eval` (in the owned
+tests `scratch = 0`, which keeps the legacy absolute layout):
+
+| scratch offset | use |
+|---|---|
+| `0 .. 32 KiB` | operand stack + optional numeric host state |
+| `32 KiB .. 256 KiB` | `INPUT_OFFSET`/`OUTPUT_OFFSET` are legacy owned-mode input/output slots; callers pass explicit `in_ptr`/`out_ptr` |
+| `256 KiB .. 768 KiB` | tagged heap at `scratch + HEAP_OFFSET` (`HEAP_SIZE_BYTES = 512 KiB`, `SCRATCH_BYTES = 768 KiB`) |
+
+A tagged value is still one f32 word, so the ABI and numeric output selection
+are unchanged.  Finite numbers keep their normal f32 bits; tagged words use
+quiet-NaN patterns (`(word & 0x7fc0_0000) == 0x7fc0_0000`):
+
+- bits 31..21: tag mask/base (`0x7fc0_0000`)
+- bits 21..19: 3-bit type (`0` mark, `1` name, `2` string, `3` array,
+  `4` dict, `5` save id, `6` null)
+- bits 18..0: 19-bit payload (name/string id, heap offset, or save id)
+
+Heap object offsets are relative to `scratch + HEAP_OFFSET`; offset 0 is the
+null handle.  Objects are `[kind][len/count]...`:
+
+- array: `[1][len][elem0]...` (tagged f32 element words)
+- string: `[2][len][byte0]...` (one byte per u32 word, mutable)
+- dict: `[3][count][head_rel]`, entries `[next_rel][name_id][value]`
+
+The fixed runtime header at heap offset 0 (first 1024 bytes) holds the bump
+pointer, a dictionary stack (64 handles), a save stack (32 frames of `{id,
+dict snapshot, depth, undo tail}`), the undo-list head, and the next save id
+(save ids start at 1, matching the VM).  A name-length table occupies heap
+bytes `1024..16384` (up to 3840 name ids; `length` on a name value looked up
+through a dictionary/array uses it), and heap objects start at offset 16 KiB.
+The header is reset at the start of every sample (fresh heap and one empty
+user dictionary, bump pointer at 16 KiB), matching the interpreter's
+per-sample Type 4 evaluation.  Mutations to dictionaries, arrays and strings
+push a 24-byte undo record before writing; `restore` unwinds to the saved undo
+tail, restores the dictionary-stack snapshot and discards the target save and
+later frames.  There is no garbage collector and no allocation-failure return:
+exceeding the 512 KiB heap traps the wasm sample (the host treats a failed
+eval call as interpreter fallback).  The wasm helper functions implementing
+these operations are internal and are not exported; `eval` remains the only
+function export.
+
+The heap base is computed at `eval` entry into a wasm global as
+`scratch + HEAP_OFFSET`; helpers and literal stores never use an absolute
+linear-memory offset.  A host that emits a heap program must supply a scratch
+buffer of at least `SCRATCH_BYTES` (768 KiB); numeric-only programs need only
+`STACK_BYTES`.  The module does not call `memory.grow`: `Owned` modules define
+12 fixed pages, and imported-memory hosts must ensure their memory covers the
+scratch buffer they pass.  Pure numeric programs keep working with a small
+scratch and a small (e.g. 4-page) host memory.
 
 Two memory modes are emitted:
 
 | mode | memory | use |
 |---|---|---|
-| `Owned` | module defines/exports 4 fixed pages | standalone tests/benchmarks; `scratch = 0`, input at 32768, output at 65536 |
-| `Imported` | module imports `env.memory` (min 1 page, no max) | production / browser; the host supplies the main instance's memory |
+| `Owned` | module defines/exports 12 fixed pages (768 KiB) | standalone tests/benchmarks; `scratch = 0`, legacy input at 32768, output at 65536, heap at 262144 |
+| `Imported` | module imports `env.memory` (min 1 page, no max) | production / browser; the host supplies shared memory plus a `SCRATCH_BYTES` scratch pointer for heap programs |
 
 The production path follows `~/src.wasm/unkernel` (`js/core/jit.ts`,
 `src/emu/jitcore.zig`) and `rtcl-jit`'s `wasm_host.rs`:

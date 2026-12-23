@@ -60,9 +60,19 @@ them with `host_command_count()`/`host_commands()`/`take_host_commands()` /
 `HostCommandOpcode` numeric IDs are append-only:
 `MoveTo=0`, `LineTo`, `CurveTo`, `ClosePath`, `Rect`, `NewPath`, `Fill`,
 `Eofill`, `Stroke`, `Clip`, `BeginText`, `EndText`, `ShowText`, `ShowImage`,
-`SetFont`, `SetTextMatrix`, `SetPageDevice`, `ShowPage=17`, `Concat=18`, `Eoclip=19`.
+`SetFont`, `SetTextMatrix`, `SetPageDevice`, `ShowPage=17`, `Concat=18`,
+`Eoclip=19`, `SaveState=20`, `RestoreState=21`, `SetFillColorSpace=22`,
+`SetStrokeColorSpace=23`, `SetFillColor=24`, `SetStrokeColor=25`,
+`SetLineWidth=26`, `SetLineCap=27`, `SetLineJoin=28`, `SetMiterLimit=29`,
+`SetDash=30`, `SetFlat=31`, `SetStrokeAdjust=32`, `SetOverprint=33`.
 `ShowText` args are `[font_id, text a..f, code]`; `ShowImage` args are
-`[image_id, ctm a..f, 0]`.  Register image samples with
+`[image_id, ctm a..f, 0]`.  The page-protocol state commands are emitted in
+PostScript mode and suppressed in Type 4 mode: `gsave`/`grestore` append
+`SaveState`/`RestoreState`; `SetFill/StrokeColorSpace` args are `[space]`;
+`SetFill/StrokeColor` args are `[space, c0..c3]` (1 = gray, 3 = RGB, 4 = CMYK);
+line/flat/stroke-adjust/overprint commands carry `[value]`; `SetDash` carries
+`[phase, count, d0..d5]` (at most six entries in the command, full pattern in
+the `dash_*` host registers).  Register image samples with
 `Vm::define_image(id, ImageSpec { width, height, components, data })`
 (JS `defineImage`/`imageData`/`clearImages`); `showimageid` emits `ShowImage`
 with the current CTM.  `defineImageFiltered` registers DCT/JPX/CCITT/JBIG2
@@ -88,8 +98,9 @@ args = [font_id, text_matrix_a, b, c, d, e, f, code]
 
 The VM advances the text matrix by
 `(width*size + char_spacing + word_spacing) * horizontal_scale/100` and
-serializes the font table in `PSVC`/`PSPS`/`PSPC`.  `show` and string values
-are VM-only for now; the Type 4 JIT rejects them and keeps the VM fallback.
+serializes the font table in `PSVC`/`PSPS`/`PSPC`.  The Type 4 JIT tagged heap
+now accepts literal names/strings, arrays, dictionaries and `save`/`restore`,
+but `show`, fonts and runtime procedure values still reject to the VM fallback.
 
 ## Debug registers (read-only)
 
@@ -163,6 +174,9 @@ original.clearHost();
 original.defineFont(1, new Float32Array(256), 0); // widths per byte code
 original.hostCommandCount();
 original.takeHostCommands();          // [{opcode, name, args:[...]}]
+original.runRenderCommands(1000000);// {outcome, steps, commands:[{opcode,name,args,state}]}
+original.sourceMap();                 // [{proc, pc, start, end, line, column}]
+original.imageInfo(imageId);          // {width, height, components, filter, data}
 original.pageSnapshot();              // compact PSPS v3 bytes (IR excluded)
 original.restorePageSnapshot(bytes);  // digest checked against loaded program
 original.pageContent();               // self-contained PSPC v6 (IR + context + snapshot)
@@ -182,7 +196,13 @@ const snapshot = await viewer.pageContentCache.getSnapshot(page, 'translated');
 original and translated sides.  Cache keys include the source/document
 revision, side variant (`original`/`translated`) and page; page snapshots
 carry a 32-byte program digest that restore verifies.  `PSVC` accepts only
-v5, `PSPS` only v2 and `PSPC` only v3; old version bytes are rejected.
+v6, `PSPS` only v3 and `PSPC` only v6; old version bytes are rejected.
+`runRenderCommands(limit)` steps the VM inside wasm and returns host commands
+paired with the per-instruction register snapshot (CTM, fill/stroke colour,
+line/dash/alpha, text state, page box); `outcome` is 0 completed, 1 page
+boundary, 2 breakpoint, 3 step limit.  `sourceMap()` enumerates every IR
+instruction span and `imageInfo(id)` exposes image codec metadata/payload for
+the Canvas2D renderer.
 
 ## Source spans and JIT PC map
 
@@ -191,8 +211,10 @@ v5, `PSPS` only v2 and `PSPC` only v3; old version bytes are rejected.
   expose it in `last_error().source`.
 - `torcular-ps-jit` emits `Compiled.pc_map` (`proc`, `pc`, wasm body
   instruction index, source span) and a `torcular.pcmap` wasm custom section
-  for sampling profilers/stack unwinders.  JIT runtime instrumentation remains
-  debug-gated; prefer host sampling for hot paths.
+  for sampling profilers/stack unwinders.  `compile_ir_instrumented` emits a
+  per-instruction counter and a 256-entry ring of `pc_map` indices; hosts arm
+  it through the public sample-period/count/ring addresses (0 = off).  Prefer
+  host sampling for production hot paths.
 
 ## Trace record/replay
 
