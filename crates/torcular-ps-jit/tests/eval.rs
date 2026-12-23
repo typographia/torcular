@@ -1,14 +1,17 @@
 use std::sync::Arc;
 
 use torcular_content::ps_vm::{
-    compile_program, parse_ps_program, ContextRegister, ContextRegisters, HostRegister,
-    JitPageState, PageContent, PageTarget, RunOutcome, Value, Vm, VmMode,
+    compile_program, parse_ps_program, ContextRegister, ContextRegisters, HostCommand,
+    HostCommandOpcode, HostRegister, JitPageState, PageContent, PageTarget, RunOutcome, Value, Vm,
+    VmMode,
 };
 use torcular_ps_jit::{
-    compile, compile_ir, compile_ir_instrumented, compile_page_content, compile_with,
-    context_register_addr, gstate_depth_addr, host_command_addr, host_command_count_addr,
-    host_register_addr, page_count_addr, parse, restore_page_content, sample_count_addr,
-    sample_period_addr, sample_ring_addr, sample_ring_count_addr, Error, MemoryMode, INPUT_OFFSET,
+    compile, compile_ir, compile_ir_for_mode, compile_ir_instrumented,
+    compile_ir_with_compile_options, compile_page_content, compile_page_content_with_mode,
+    compile_with, compile_with_mode, context_register_addr, gstate_depth_addr, host_command_addr,
+    host_command_count_addr, host_register_addr, page_count_addr, parse, restore_page_content,
+    sample_count_addr, sample_period_addr, sample_ring_addr, sample_ring_count_addr,
+    CompileOptions, Compiled, Error, MemoryMode, INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY,
     OUTPUT_OFFSET, SCRATCH_BYTES,
 };
 
@@ -1233,4 +1236,349 @@ fn tagged_heap_edge_cases() {
         ),
         vec![1.0, 1.0]
     );
+}
+
+fn vm_page_state(source: &str, mode: VmMode) -> (Vec<HostCommand>, Vec<f32>, Vec<f32>) {
+    let tokens = parse_ps_program(source).expect("parse VM page source");
+    let program = compile_program(&tokens);
+    let mut vm = match mode {
+        VmMode::PostScript => Vm::<()>::default(),
+        VmMode::Type4 => Vm::new_type4(),
+    };
+    vm.push(Value::Number(0.0));
+    vm.push_compiled(program);
+    let outcome = vm.run().expect("run VM page program");
+    assert!(
+        matches!(outcome, RunOutcome::Completed | RunOutcome::PageBoundary),
+        "unexpected VM outcome {outcome:?}"
+    );
+    let commands = vm.host_commands().to_vec();
+    let context = ContextRegister::ALL
+        .iter()
+        .map(|register| vm.read_context(*register))
+        .collect();
+    let host = HostRegister::ALL
+        .iter()
+        .map(|register| vm.read_host(*register))
+        .collect();
+    (commands, context, host)
+}
+
+fn jit_page_state(
+    compiled: &Compiled,
+    inputs: usize,
+    _outputs: usize,
+    data: &[f32],
+) -> (Vec<(u16, u16, [f32; 8])>, Vec<f32>, Vec<f32>) {
+    assert_eq!(data.len() % inputs, 0);
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    for register in [ContextRegister::MatrixA, ContextRegister::MatrixD] {
+        memory
+            .write(
+                &mut store,
+                context_register_addr(0, register) as usize,
+                &1.0f32.to_le_bytes(),
+            )
+            .unwrap();
+    }
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .unwrap();
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count)
+        )
+        .unwrap(),
+        0
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    let command_count = u32::from_le_bytes(word);
+    let mut commands = Vec::new();
+    for index in 0..command_count {
+        let base = host_command_addr(0, index) as usize;
+        memory.read(&store, base, &mut word).unwrap();
+        let header = u32::from_le_bytes(word);
+        let opcode = (header & 0xffff) as u16;
+        let argc = (header >> 16) as u16;
+        let mut args = [0.0f32; 8];
+        for (slot, value) in args.iter_mut().enumerate() {
+            let mut bytes = [0u8; 4];
+            memory
+                .read(&store, base + 4 + slot * 4, &mut bytes)
+                .unwrap();
+            *value = f32::from_le_bytes(bytes);
+        }
+        commands.push((opcode, argc, args));
+    }
+    let read = |store: &wasmi::Store<()>, address: u32| {
+        let mut bytes = [0u8; 4];
+        memory.read(store, address as usize, &mut bytes).unwrap();
+        f32::from_le_bytes(bytes)
+    };
+    let context = ContextRegister::ALL
+        .iter()
+        .map(|register| read(&store, context_register_addr(0, *register)))
+        .collect();
+    let host = HostRegister::ALL
+        .iter()
+        .map(|register| read(&store, host_register_addr(0, *register)))
+        .collect();
+    (commands, context, host)
+}
+
+fn assert_page_state_matches(source: &str, mode: VmMode) {
+    let tokens = parse_ps_program(source).expect("parse page source");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_for_mode(&program, 1, 1, MemoryMode::Owned, mode).expect("compile");
+    let (vm_commands, vm_context, vm_host) = vm_page_state(source, mode);
+    let (jit_commands, jit_context, jit_host) = jit_page_state(&compiled, 1, 1, &[0.0]);
+    assert_eq!(
+        jit_commands.len(),
+        vm_commands.len(),
+        "command count mismatch for {mode:?}\nsource: {source}\nvm: {vm_commands:?}\njit: {jit_commands:?}"
+    );
+    for (index, (vm_command, jit_command)) in
+        vm_commands.iter().zip(jit_commands.iter()).enumerate()
+    {
+        let (jit_op, jit_argc, jit_args) = jit_command;
+        assert_eq!(
+            *jit_op, vm_command.opcode,
+            "opcode mismatch at command {index} for {mode:?}\nsource: {source}\nvm: {vm_commands:?}\njit: {jit_commands:?}"
+        );
+        assert!(
+            (*jit_argc as usize) <= 8,
+            "invalid JIT argc at command {index}"
+        );
+        assert_eq!(
+            jit_args.map(f32::to_bits),
+            vm_command.args.map(f32::to_bits),
+            "args mismatch at command {index} ({}) for {mode:?}\nsource: {source}",
+            vm_command.opcode_name().unwrap_or("?")
+        );
+    }
+    assert_eq!(jit_context.len(), vm_context.len());
+    for (register, (vm_value, jit_value)) in ContextRegister::ALL
+        .iter()
+        .zip(vm_context.iter().zip(jit_context.iter()))
+    {
+        assert_eq!(
+            jit_value.to_bits(),
+            vm_value.to_bits(),
+            "context {register:?} mismatch for {mode:?}\nsource: {source}"
+        );
+    }
+    for (register, (vm_value, jit_value)) in HostRegister::ALL
+        .iter()
+        .zip(vm_host.iter().zip(jit_host.iter()))
+    {
+        assert_eq!(
+            jit_value.to_bits(),
+            vm_value.to_bits(),
+            "host {register:?} mismatch for {mode:?}\nsource: {source}"
+        );
+    }
+}
+
+#[test]
+fn postscript_state_command_stream_matches_vm() {
+    let source = "0.5 setgray 3 setlinewidth 2 setlinecap 1 setlinejoin 4 setflat \
+5 setmiterlimit true setstrokeadjust false setoverprint [1 /x 2 3 4 5 6 7] 1.5 setdash \
+0.25 setfillgray 1 0 0 setstrokergbcolor 0.1 0.2 0.3 0.4 setfillcmykcolor \
+gsave 9 setlinewidth 1 0 0 setrgbcolor 0.2 0.3 0.4 setcmykcolor grestore \
+newpath 1 2 moveto 3 4 lineto 5 6 7 8 9 10 curveto closepath 0 0 10 20 rect \
+fill stroke clip";
+    assert_page_state_matches(source, VmMode::PostScript);
+
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_for_mode(&program, 1, 1, MemoryMode::Owned, VmMode::PostScript)
+        .expect("compile PostScript");
+    let (commands, _, _) = jit_page_state(&compiled, 1, 1, &[0.0]);
+    let opcodes: Vec<u16> = commands.iter().map(|(opcode, _, _)| *opcode).collect();
+    for expected in [
+        HostCommandOpcode::SaveState,
+        HostCommandOpcode::RestoreState,
+        HostCommandOpcode::SetFillColorSpace,
+        HostCommandOpcode::SetStrokeColorSpace,
+        HostCommandOpcode::SetFillColor,
+        HostCommandOpcode::SetStrokeColor,
+        HostCommandOpcode::SetLineWidth,
+        HostCommandOpcode::SetLineCap,
+        HostCommandOpcode::SetLineJoin,
+        HostCommandOpcode::SetMiterLimit,
+        HostCommandOpcode::SetDash,
+        HostCommandOpcode::SetFlat,
+        HostCommandOpcode::SetStrokeAdjust,
+        HostCommandOpcode::SetOverprint,
+    ] {
+        assert!(
+            opcodes.contains(&(expected as u16)),
+            "missing {} in {opcodes:?}",
+            expected.name()
+        );
+    }
+    // Paint colour commands carry five args (space + up to four components).
+    let color = commands
+        .iter()
+        .find(|(opcode, _, _)| *opcode == HostCommandOpcode::SetStrokeColor as u16)
+        .expect("stroke colour command");
+    assert_eq!(color.1, 5);
+    let dash = commands
+        .iter()
+        .find(|(opcode, _, _)| *opcode == HostCommandOpcode::SetDash as u16)
+        .expect("setdash command");
+    assert_eq!(dash.1, 8);
+    assert_eq!(dash.2[0], 1.5);
+    assert_eq!(dash.2[1], 6.0);
+    assert_eq!(dash.2[2..8], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+}
+
+#[test]
+fn type4_mode_suppresses_state_commands_but_matches_vm() {
+    let source = "0.5 setgray 3 setlinewidth 2 setlinecap 1 setlinejoin 4 setflat \
+true setstrokeadjust false setoverprint [1 2] 0.5 setdash 0.25 setfillgray \
+1 0 0 setstrokergbcolor 0.1 0.2 0.3 0.4 setfillcmykcolor \
+gsave 9 setlinewidth 1 0 0 setrgbcolor grestore newpath 1 2 moveto 3 4 lineto \
+fill stroke clip";
+    assert_page_state_matches(source, VmMode::Type4);
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_for_mode(&program, 1, 1, MemoryMode::Owned, VmMode::Type4)
+        .expect("compile Type4");
+    let (commands, _, _) = jit_page_state(&compiled, 1, 1, &[0.0]);
+    for (opcode, _, _) in &commands {
+        for forbidden in [
+            HostCommandOpcode::SaveState,
+            HostCommandOpcode::RestoreState,
+            HostCommandOpcode::SetFillColorSpace,
+            HostCommandOpcode::SetStrokeColorSpace,
+            HostCommandOpcode::SetFillColor,
+            HostCommandOpcode::SetStrokeColor,
+            HostCommandOpcode::SetLineWidth,
+            HostCommandOpcode::SetLineCap,
+            HostCommandOpcode::SetLineJoin,
+            HostCommandOpcode::SetMiterLimit,
+            HostCommandOpcode::SetDash,
+            HostCommandOpcode::SetFlat,
+            HostCommandOpcode::SetStrokeAdjust,
+            HostCommandOpcode::SetOverprint,
+        ] {
+            assert_ne!(
+                *opcode,
+                forbidden as u16,
+                "Type4 stream unexpectedly contained {}",
+                forbidden.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn command_queue_capacity_is_enforced_at_compile_time() {
+    let capacity = JIT_HOST_COMMAND_CAPACITY as usize;
+    let over_state = format!("{}1", "0 setlinewidth ".repeat(capacity + 1));
+    assert!(matches!(
+        compile_with_mode(&over_state, 1, 1, MemoryMode::Owned, VmMode::PostScript),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(compile_with_mode(&over_state, 1, 1, MemoryMode::Owned, VmMode::Type4).is_ok());
+
+    let exact_state = format!("{}1", "0 setlinewidth ".repeat(capacity));
+    let compiled = compile_with_mode(&exact_state, 1, 1, MemoryMode::Owned, VmMode::PostScript)
+        .expect("exactly capacity commands fit");
+    let (commands, _, _) = jit_page_state(&compiled, 1, 1, &[0.0]);
+    assert_eq!(commands.len(), capacity);
+
+    let over_path = format!("{}1", "newpath ".repeat(capacity + 1));
+    assert!(matches!(
+        compile_with_mode(&over_path, 1, 1, MemoryMode::Owned, VmMode::PostScript),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(matches!(
+        compile_with_mode(&over_path, 1, 1, MemoryMode::Owned, VmMode::Type4),
+        Err(Error::Unsupported(_))
+    ));
+
+    let loop_state = format!("{} {{gsave grestore}} repeat", capacity);
+    assert!(matches!(
+        compile_with_mode(&loop_state, 1, 1, MemoryMode::Owned, VmMode::PostScript),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(compile_with_mode(&loop_state, 1, 1, MemoryMode::Owned, VmMode::Type4).is_ok());
+}
+
+#[test]
+fn compile_options_and_page_content_preserve_postscript_protocol() {
+    let options = CompileOptions::postscript(MemoryMode::Owned);
+    assert_eq!(options.mode, VmMode::PostScript);
+    let tokens =
+        parse_ps_program("{3 setlinewidth 0.5 0 0 setrgbcolor gsave 1 setlinecap grestore}")
+            .expect("parse");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_with_compile_options(&program, 1, 1, options).expect("compile");
+    let (commands, _, _) = jit_page_state(&compiled, 1, 1, &[0.0]);
+    assert!(commands
+        .iter()
+        .any(|(opcode, _, _)| *opcode == HostCommandOpcode::SaveState as u16));
+
+    let content = compile_page_content_with_mode(
+        program,
+        1,
+        1,
+        MemoryMode::Owned,
+        ContextRegisters::default(),
+        VmMode::PostScript,
+    )
+    .expect("compile page content");
+    let restored = restore_page_content(&content).expect("restore page content");
+    let (restored_commands, _, _) = jit_page_state(&restored, 1, 1, &[0.0]);
+    assert_eq!(restored_commands.len(), commands.len());
+    assert_eq!(
+        restored_commands
+            .iter()
+            .map(|(opcode, _, _)| *opcode)
+            .collect::<Vec<_>>(),
+        commands
+            .iter()
+            .map(|(opcode, _, _)| *opcode)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn showpage_command_argument_matches_vm() {
+    let source = "{newpath 1 2 moveto 3 4 lineto stroke showpage}";
+    assert_page_state_matches(source, VmMode::PostScript);
+    assert_page_state_matches(source, VmMode::Type4);
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    for mode in [VmMode::PostScript, VmMode::Type4] {
+        let compiled =
+            compile_ir_for_mode(&program, 1, 1, MemoryMode::Owned, mode).expect("compile showpage");
+        let (commands, _, _) = jit_page_state(&compiled, 1, 1, &[0.0]);
+        let showpage = commands
+            .iter()
+            .find(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowPage as u16)
+            .expect("showpage command");
+        assert_eq!(showpage.2[0], 1.0);
+    }
 }

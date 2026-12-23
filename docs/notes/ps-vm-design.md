@@ -42,10 +42,14 @@ little-endian byte stream (`magic PSIR`, version 3, tables, spans, then one
 4-byte word per instruction).
 
 The VM and `torcular-ps-jit` both consume `PsProgram`; the JIT no longer owns
-a second parser/token tree.  The JIT remains a Type-4 subset compiler (it
-rejects dynamic names, literal names, strings and unsupported operators), while
-the VM must be able to execute every IR instruction and keeps interpreter
-fallback semantics for the renderer.
+a second parser/token tree.  The JIT remains a core-subset compiler: it accepts
+numeric/control/graphics-state/path programs plus a tagged-heap subset
+(literal names, strings, arrays, dictionaries and `save`/`restore`), and
+rejects runtime procedure values, executable dynamic names, `exec` and
+unsupported operators, while the VM must be able to execute every IR
+instruction and keeps interpreter fallback semantics for the renderer.
+`CompileOptions` selects the Type 4 (state commands suppressed) or PostScript
+(page-state command protocol) emit mode.
 
 There is no Ghostscript/PDF frontend in this crate: we are not calling `gs`.
 Ghostscript itself parses PostScript into executable procedure objects and its
@@ -212,7 +216,8 @@ Two checkpoint codecs coexist:
   (`from_vm_minimal` / `from_page_program`, the minimal "context + page PS"
   form: restoring resets the VM and pushes the page program entry);
   `PageTarget::Jit` carries `JitPageState` (arity, memory mode and optional
-  precompiled wasm bytes).  `PageContent::decode` + `restore_vm` restores it
+  precompiled wasm bytes); the JIT emit mode is currently preserved only by
+  embedded wasm bytes (lazy recompilation defaults to Type 4).  `PageContent::decode` + `restore_vm` restores it
   without separately retaining the program IR, and `ps_jit::compile_page_content`
   / `restore_page_content` do the same for the JIT target (restoring embedded
   wasm bytes or recompiling from the embedded IR).  PSPC v6 intentionally

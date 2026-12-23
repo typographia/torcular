@@ -149,11 +149,21 @@ host protocol.
 - [x] JIT parity for the implemented numeric state/path operators: the JIT
       writes the same context/host banks and appends the same host commands to
       a bounded linear-memory queue; `jit_path_and_state_stream_matches_the_vm`
-      compares commands and registers against the VM.
+      compares commands and registers against the VM.  `CompileOptions`
+      (`compile_ir_for_mode`/`compile_with_mode`/`compile_page_content_with_mode`)
+      selects `VmMode::PostScript`, where the JIT now emits the same appended
+      save/restore, colour-space/colour, line/dash/flat/stroke-adjust/
+      overprint and `ShowPage` argument commands as the VM, with static
+      command-budget checks (`JIT_HOST_COMMAND_CAPACITY = 48`, state stride
+      336 bytes); Type 4 defaults suppress those commands.  VM-vs-JIT
+      differential tests cover both modes, registers and command streams.
 - [ ] Acceptance: a PS page program renders through both VM and JIT with
       identical numeric command streams/context registers; snapshots restore
-      mid-page state.  The VM→Canvas2D render path is wired; JIT page command
-      stream parity for the new state commands remains open.
+      mid-page state.  VM/JIT command streams and registers now match in both
+      modes and the VM→Canvas2D render path is wired; remaining gaps are
+      persisting the JIT mode in `PageContent`/`JitPageState` for lazy
+      recompilation (embedded wasm bytes preserve it) and runtime `gsave`
+      overflow reporting.
 
 ## Phase 3 — PDF content operator migration to VM
 
@@ -170,13 +180,19 @@ the legacy `interp` path.
       reject so the caller keeps the legacy interpreter.
 - [x] PDF resource lowering slice (`ps_vm/pdf_resources.rs`,
       `pdf_page_content`): `cs`/`CS`/`sc`/`scn`/`SC`/`SCN` for device/
-      Cal/ICCBased/Indexed/Separation/DeviceN (nearest-device or gray-tint
-      fallback), `gs` ExtGState line width/cap/join/miter/dash/overprint, and
-      Form XObjects inlined with implicit save/restore, form `Matrix`,
-      `BBox` clip, form-scoped resources and nested forms (depth capped).
-      Alpha/blend/soft-mask fields are parsed but not emitted; patterns,
-      shadings, inline images, Lab and CID/Type3 remain rejected to legacy
-      fallback.
+      Cal/ICCBased/Indexed/Lab/Separation/DeviceN (interpreter colour-space
+      parser + tint transforms; nearest-device or gray-tint fallback),
+      `gs` ExtGState line width/cap/join/miter/dash/overprint (fill/stroke
+      overprint fields no longer mask each other), Form XObjects inlined with
+      implicit save/restore, form `Matrix`, `BBox` clip, form-scoped resources
+      and nested forms (depth capped), and XObject colour-space resolution.
+      Inline images (`BI`/`ID`/`EI`) register unique image ids and emit
+      `showimageid`: raw/Flate/ASCII85 and DCT/JPX/CCITT/JBIG2 payloads,
+      device/Indexed/Lab/Separation/DeviceN inline colour conversion (8-bit),
+      resource-named colour spaces, merged with XObject image tables.
+      Alpha/blend/soft-mask fields are parsed but not emitted; image masks,
+      non-8-bit inline samples, patterns, shadings, Lab custom whitepoints,
+      ICC/Cal profile conversion and CID/Type3 remain rejected/approximated.
 - [ ] Full PDF content lowering to VM tokens/dictionaries (Ghostscript-style
       PDF interpreter model), including colour spaces, ExtGState, fonts,
       images and resource dictionaries on `dicts`.
@@ -214,12 +230,22 @@ fast, with dual original/translated VMs.
       `ensureRenderedPs` → dual-VM scheduler/cache → `restorePageContent` →
       `runRenderCommands` → Canvas2D; the worker answers `page-content`
       requests with PSPC bytes and crop-box/rotation geometry.
-- [ ] Prefetch/priority scheduling for PS pages and measure jump latency.
+- [x] PS page prefetch/priority pipeline (`createPsPagePipeline`): cached
+      PSPC prepare stage with bounded background concurrency, deduped pages,
+      reserved interactive jump slot and lower-priority prefetch cancellation,
+      serialized per-side VM restore/render, epoch invalidation with no stale
+      cache writes, jump upgrade of an in-flight prefetch, and timing/counters
+      (`psMetrics()` + debug registers) for cache/worker-fetch/store/restore/
+      render/total latency.  Viewer prefetches neighbouring visible pages.
+- [ ] Record PS page-jump benchmark numbers against the worker raster path
+      and tune window/concurrency from measurements.
 - [x] Cross-version policy: `PSPC` v6+ (and `PSVC` v6/`PSPS` v3) reject old
       versions; the migration policy is documented in `ps-vm-design.md`
       ("Format version and migration policy").
 - [ ] Acceptance: page jump benchmark shows fast-start from cached minimal
       content; dual-side tests prove no state leakage; invalidation tests.
+      Dual-side/invalidation/prefetch pipeline tests exist; benchmark numbers
+      still to record.
 
 ## Phase 5 — Save/restore memory, host codec, observability, verification
 
@@ -251,9 +277,15 @@ fast, with dual original/translated VMs.
       (`tools/perf-lint.sh --allow-policy-edit`; the policy edit is the
       one-time acknowledgement).
 - [ ] Broader Ghostscript differential suite and VM-vs-JIT fuzz coverage;
-      page-jump benchmarks and full corpus gates.
+      page-jump benchmark numbers and full corpus gates.  Quick gate after the
+      latest release rebuild: text 55/60 pass (5 skip: 1 damaged + 4
+      encryption-unsupported), raster 30/30 pass, item 55/60 ok plus 1 damaged
+      and 4 pre-existing Adobe PubSec `encryption-unsupported` handlers (the
+      canonical gate intentionally exits 1 on those).
 - [ ] Acceptance: memory tests for save/restore, host codec round-trip,
-      debugger contract tests, full corpus/perf gates green.
+      debugger contract tests, full corpus/perf gates green.  Perf-lint strict
+      is at 0 violations with `--allow-policy-edit` ack for the existing
+      baseline edit; the encryption gate failure is unrelated to PS work.
 
 ## Current status snapshot (2026-12-23)
 
@@ -262,29 +294,34 @@ runtime repeat/roll, dynamic branch shapes, loop/exit/stopped/for/forall,
 mark/counttomark/cleartomark and parity fixes; JIT tagged heap for literal
 names/strings/arrays/dicts/`save`/`restore` (scratch-relative, `SCRATCH_BYTES`
 = 768 KiB, shared/cyclic objects, per-sample reset); numeric JIT graphics
-state, `gsave`/`grestore`, `showpage`, host-command queue and instrumented
-sampling PC ring; e-graph optimizer; `ContextRegisters` (25) +
-`HostRegisters` (56) + `device_flags`; numeric `HostCommand` protocol (34
-opcodes including save/restore and colour/line state); `PSVC` v6; `PSPS` v3;
-`PSPC` v6 minimal/full page content, fonts/images, `PageContent::from_page_source`
-and `pdf_page_content`; PDF resource lowering for colour spaces/ExtGState/Form
-XObjects; JS `TorcularPsVm` bridge with host register/command access,
+state, `gsave`/`grestore`, `showpage`, host-command queue, instrumented
+sampling PC ring, and PostScript-mode host-state command parity via
+`CompileOptions` (34 protocol opcodes, `SetDash`, 336-byte gsave stride,
+48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
+`HostRegisters` (56) + `device_flags`; `PSVC` v6; `PSPS` v3; `PSPC` v6
+minimal/full page content, fonts/images, `PageContent::from_page_source` and
+`pdf_page_content`; PDF resource lowering for colour spaces (device/Cal/ICC/
+Indexed/Lab/Separation/DeviceN), ExtGState, Form XObjects and inline images;
+JS `TorcularPsVm` bridge with host register/command access,
 `runRenderCommands` state snapshots, `sourceMap`, `imageInfo`, context/host
-watchpoints and save GC; Canvas2D `ps-renderer.js`, viewer `?ps=1` page-jump
-render path, worker `page-content`/geometry, debugger source-line
-breakpoints; unified JS `CacheProvider` reuse for page content/snapshots;
-VM-vs-JIT fuzz gate (numeric/control/state/path/tagged data) plus differential
-command stream/register comparison; Ghostscript core differential suite
-extended with graphics-state cases; perf-lint strict gate refreshed.
+watchpoints and save GC; Canvas2D `ps-renderer.js` with save/restore clip
+tracking, crop/rotation fix, WinAnsi/font resolver and imageDecoder hook;
+viewer `?ps=1` page-jump render path with `createPsPagePipeline` prefetch/
+priority scheduling and `psMetrics()` latency harness; worker `page-content`/
+geometry; debugger source-line breakpoints; unified JS `CacheProvider` reuse;
+VM-vs-JIT fuzz gate (numeric/control/state/path/tagged data) plus PostScript/
+Type4 command-stream/register differential tests; Ghostscript core
+differential suite; perf-lint strict gate at 0 violations.
 
 Open: JIT runtime procedure values and executable dynamic names (`exec`);
-CID/two-byte text, embedded glyph faces/shaping and text rendering modes;
-image masks/colour-space filter pipelines/file IO and CCITT/JBIG2 Canvas
-decoding; patterns/shadings/inline images/Lab/CID-Type3 in PDF resource
-lowering, alpha/blend/soft masks, Type3/annotation VM frames and
-DisplayList/LayoutPage parity; JIT page command-stream parity for the new
-state commands; page-jump PS benchmarks/prefetch; broader Ghostscript
-differential/fuzz coverage and final full corpus gate.
+persisting JIT PostScript mode in `PageContent`/`JitPageState` for lazy
+recompilation; CID/two-byte text, embedded glyph faces/shaping and text
+rendering modes; image masks/colour-space filter pipelines/file IO and
+CCITT/JBIG2 Canvas decoding; XObject Indexed/Lab/Separation/DeviceN images,
+non-8-bit inline images, patterns/shadings, alpha/blend/soft masks,
+Type3/annotation VM frames and DisplayList/LayoutPage parity; PS page-jump
+benchmark numbers; broader Ghostscript differential/fuzz coverage and the
+pre-existing Adobe PubSec encryption gate failures.
 
-Next: finish the v6/v3/v6 memory/Rust/JS test gates and full corpus pass for
-this round, then close the remaining engine gaps in the order above.
+Next: close remaining engine gaps in the order above; add a benchmark run for
+the PS page-jump pipeline and resolve/document the encryption gate failures.

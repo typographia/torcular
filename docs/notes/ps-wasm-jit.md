@@ -78,23 +78,29 @@ Supported today:
   Type 4 path (truncate/clamp; out-of-range copy/index/roll is a no-op).
   `round` returns `x` unchanged for `|x| >= 2^23` so it matches Rust
   `f32::round` exactly.
-- `gsave`/`grestore` save/restore the numeric context and host register
-  banks + device flags in linear memory; `showpage` increments the per-sample
-  page counter and stops that sample (matching the VM's Type 4 stop).
+- `gsave`/`grestore` save/restore the full numeric context and host register
+  banks + device flags in linear memory (`STATE_GSTATE_BYTES = 336`, including
+  the dash and CMYK registers); `showpage` increments the per-sample page
+  counter and stops that sample (matching the VM's Type 4 stop).
 - Numeric graphics state: `setlinewidth`, `setmiterlimit`, `setlinecap`,
   `setlinejoin`, `setflat`, `setstrokeadjust`, `setoverprint`, `setgray`,
   `setrgbcolor`, `setcmykcolor`, the PDF-only fill/stroke colour variants
   (`setfillgray`/`setstrokegray`/`setfillrgbcolor`/`setstrokergbcolor`/
   `setfillcmykcolor`/`setstrokecmykcolor`), `setcharspacing`, `setwordspacing`,
   `sethorizontalscale`, `settextmatrix`, `setfontid`/`setfontsize` write the
-  same context/host slots as the VM; `currentlinewidth`/`currentmiterlimit`/`currentlinecap`/
+  same context/host slots as the VM (including the fill/stroke colour-space
+  registers); `currentlinewidth`/`currentmiterlimit`/`currentlinecap`/
   `currentlinejoin`/`currentflat`/`currentstrokeadjust`/`currentoverprint`/
   `currentrgbcolor`/`currentcmykcolor`/`currentpoint` read them back;
   `concat`/`currentmatrix` compose/read the context matrix and append the same
   `Concat` host command.
+- `setdash`: operand `[array, phase]`; numeric array elements are filtered and
+  clamped at 0 (tagged non-number entries are skipped), `DashPhase` plus
+  `DashCount`/`Dash0..Dash7` are written, and the page-protocol `SetDash`
+  command carries phase, `min(count,6)` and the first six values.
 - Path construction/painting: `newpath`, `moveto`, `lineto`, `curveto`,
-  `closepath`, `rect`, `fill`, `eofill`, `stroke`, `clip` append numeric
-  host commands to a bounded queue in linear memory and update
+  `closepath`, `rect`, `fill`, `eofill`, `stroke`, `clip`, `eoclip` append
+  numeric host commands to a bounded queue in linear memory and update
   `path_x`/`path_y`/`path_start_*`/`path_subpath_count`, matching the VM's
   `HostCommand` stream byte-for-byte (tested by
   `jit_path_and_state_stream_matches_the_vm`).
@@ -102,6 +108,8 @@ Supported today:
   `restore_page_content` (`PageContent` + `JitPageState`, optional precompiled
   wasm bytes); the same `PageContent` type carries VM-target page snapshots
   and minimal VM page content (page PS + context only).
+  `compile_page_content_with_mode` embeds PostScript-protocol bytes too (see
+  the page-protocol note below for the serialized-mode gap).
 - Tagged data subset: literal names (`/name`), string literals (`(abc)`),
   arrays (`[...]`, `array`), dictionaries (`dict`, `<< ... >>`), and the VM
   core operators `begin end def load where known get put currentdict
@@ -111,6 +119,52 @@ Supported today:
   operand order (`value name store`), as does `def` (`name value def`).
   `save`/`restore` snapshot the dictionary stack and log undo records for
   dictionary/array/string mutations.
+
+### Host-command protocol selection
+
+The default compilation APIs (`compile`, `compile_with`, `compile_ir`,
+`compile_ir_with`, `compile_tokens*`, `compile_page_content`) stay on
+`VmMode::Type4`: state commands are suppressed, matching the VM's Type 4
+stream.  Page/PostScript callers opt in explicitly:
+
+```rust
+use torcular_content::ps_vm::VmMode;
+use torcular_ps_jit::{compile_ir_for_mode, compile_with_mode, CompileOptions};
+
+let compiled = compile_ir_for_mode(&program, inputs, outputs, MemoryMode::Owned, VmMode::PostScript)?;
+// or:
+let options = CompileOptions::postscript(MemoryMode::Owned);
+let compiled = torcular_ps_jit::compile_ir_with_compile_options(&program, inputs, outputs, options)?;
+```
+
+`compile_with_mode`, `compile_tokens_with_mode` and
+`compile_page_content_with_mode` are the corresponding parse/page helpers.
+In `VmMode::PostScript` the JIT emits the same appended state commands as the
+VM's page protocol, in the same order and with the same argument padding:
+
+| operator | commands |
+|---|---|
+| `gsave` / `grestore` | `SaveState` / `RestoreState` |
+| `setlinewidth`, `setmiterlimit`, `setlinecap`, `setlinejoin`, `setflat`, `setstrokeadjust`, `setoverprint` | one command with the stored value |
+| `setgray`, `setrgbcolor`, `setcmykcolor` | fill + stroke: `SetFill/StrokeColorSpace [space]` then `SetFill/StrokeColor [space, components, 0...]` (always 5 args) |
+| `setfill*` / `setstroke*` colour variants | the matching fill or stroke colour-space + colour pair |
+| `setdash` | `SetDash [phase, min(count,6), d0..d5]` (8 args) |
+
+Command queue slots keep `{opcode:u16, argc:u16, args:[f32;8]}` with unused
+args zeroed.  `gsave`/`grestore` also restore the full 56-host-register bank
+(so dash and CMYK state survive state commands).  Existing path/`showpage`/
+`concat` commands are unchanged in both modes.  Differential tests
+`postscript_state_command_stream_matches_vm` and
+`type4_mode_suppresses_state_commands_but_matches_vm` compare every command
+opcode/argument and all context/host registers against the VM.
+
+`VmMode::PostScript` in the VM is `mode != VmMode::Type4`; the JIT mirrors
+that with `CompileOptions { mode, .. }`.  `PageContent::from_jit` still sets
+`PageContent::mode` to `VmMode::Type4` and `JitPageState` has no mode field
+(ownership boundary: `snapshot.rs` is not editable here).  Thus compiled wasm
+bytes embedded by `compile_page_content_with_mode` preserve the protocol across
+serialization/restore, but a lazy `PageContent` without bytes recompiles as
+Type 4; persisting the mode needs a `JitPageState`/`snapshot.rs` API addition.
 
 Rejected (caller keeps the interpreter):
 
@@ -122,6 +176,13 @@ Rejected (caller keeps the interpreter):
 - a procedure left on the operand stack, stack-heavy `repeat` bodies, and
   programs that exceed the fixed 512 KiB tagged heap / 64 dictionary stack /
   32 save-frame limits (numeric Type 4 programs never touch that heap).
+- host-command queue overflow: the fixed state region holds
+  `JIT_HOST_COMMAND_CAPACITY = 48` 40-byte commands after the `gsave` save area.
+  Compilation counts worst-case command sites (including unrolled repeats,
+  bounded constant stack-neutral repeats, and conservatively both `if` arms)
+  and returns `Error::Unsupported` when the budget exceeds capacity.  Command
+  sites inside `loop`/`for` or unbounded `repeat` bodies are rejected because
+  they cannot be bounded; `SetDash` traps on an unexpected runtime overflow.
 - These are not silently treated as no-ops.
 
 Transcendental functions are the only function imports.  The module imports
@@ -142,8 +203,8 @@ scratch-relative heap at `HEAP_OFFSET = 256 KiB`, `HEAP_SIZE_BYTES = 512 KiB`).
 Programs that touch numeric host state use the low `STACK_LIMIT_BYTES`
 (12 KiB) as operand stack; the remaining 20 KiB hold the numeric host state:
 current `ContextRegisters` (25 f32), `HostRegisters` (56 f32), device flags,
-`gsave` depth (48 entries), the per-sample `showpage` counter, and up to
-`JIT_HOST_COMMAND_CAPACITY` host commands
+`gsave` depth (48 entries of 336 bytes each), the per-sample `showpage` counter, and up to
+`JIT_HOST_COMMAND_CAPACITY = 48` host commands
 (`{opcode:u16, argc:u16, args:[f32;8]}`, 40 bytes each).  Public address
 helpers (`context_register_addr`, `host_register_addr`, `gstate_depth_addr`,
 `page_count_addr`, `host_command_count_addr`, `host_command_addr`) let a

@@ -77,6 +77,19 @@ cached page into the main-thread `TorcularPsVm` through
 worker remains the owner of the parsed document and the selectable text/link
 layers; the default viewer mode is still worker rasterisation.
 
+`createPsPagePipeline` in `ps-page-cache.js` wraps the scheduler with a
+two-stage prepare/render queue: cache-read or worker-fetch PSPC bytes with
+bounded background prefetch concurrency (deduped per page), then restore and
+render serially per VM side.  Interactive jumps (priority 0) take a reserved
+prepare slot and cancel queued lower-priority prefetch work for other pages;
+jumping to an in-flight prefetch upgrades it without refetching.  `invalidate`
+bumps the epoch, cancels queued/in-flight work and prevents stale fetches from
+writing the cache.  Timing metrics (`cacheMs`, `fetchMs`, `storeMs`,
+`restoreMs`, `renderMs`, `totalMs`) are exposed as `viewer.psMetrics()`,
+`debugSnapshot().psMetrics`, history and `ps.jump.*` / `ps.prefetch.*` debug
+registers.  The viewer prefetches neighbour pages through this pipeline when
+`prefetchPages` is enabled.
+
 The default provider (`IndexedDbCacheProvider` in
 `crates/torcular-web/examples/cache-provider.js`) uses the `kv` object store in
 the `torcular-viewer-kv` database.  `createCacheProvider()` falls back to
