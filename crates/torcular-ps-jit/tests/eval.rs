@@ -5,9 +5,11 @@ use torcular_content::ps_vm::{
     JitPageState, PageContent, PageTarget, RunOutcome, Value, Vm, VmMode,
 };
 use torcular_ps_jit::{
-    compile, compile_ir, compile_page_content, compile_with, context_register_addr,
-    gstate_depth_addr, host_command_addr, host_command_count_addr, host_register_addr,
-    page_count_addr, parse, restore_page_content, Error, MemoryMode, INPUT_OFFSET, OUTPUT_OFFSET,
+    compile, compile_ir, compile_ir_instrumented, compile_page_content, compile_with,
+    context_register_addr, gstate_depth_addr, host_command_addr, host_command_count_addr,
+    host_register_addr, page_count_addr, parse, restore_page_content, sample_count_addr,
+    sample_period_addr, sample_ring_addr, sample_ring_count_addr, Error, MemoryMode, INPUT_OFFSET,
+    OUTPUT_OFFSET,
 };
 
 fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
@@ -892,4 +894,61 @@ fn concat_and_currentmatrix_match_the_vm_stream() {
         u32::from_le_bytes(header) & 0xffff,
         torcular_content::ps_vm::HostCommandOpcode::Concat as u32
     );
+}
+
+#[test]
+fn instrumented_jit_records_a_pc_sample_ring() {
+    let program = Arc::new(torcular_content::ps_ir::compile_tokens(
+        &parse("{1 2 add 3 mul}").expect("parse"),
+    ));
+    let compiled = compile_ir_instrumented(&program, 1, 1, MemoryMode::Owned).expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &0.0f32.to_le_bytes())
+        .unwrap();
+    memory
+        .write(
+            &mut store,
+            sample_period_addr(0) as usize,
+            &1u32.to_le_bytes(),
+        )
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, sample_count_addr(0) as usize, &mut word)
+        .unwrap();
+    assert!(u32::from_le_bytes(word) > 0);
+    memory
+        .read(&store, sample_ring_count_addr(0) as usize, &mut word)
+        .unwrap();
+    let samples = u32::from_le_bytes(word);
+    assert!(samples > 0);
+    let mut indices = Vec::new();
+    for index in 0..samples.min(8) {
+        memory
+            .read(&store, sample_ring_addr(0, index) as usize, &mut word)
+            .unwrap();
+        indices.push(u32::from_le_bytes(word));
+    }
+    assert!(indices
+        .iter()
+        .all(|index| (*index as usize) < compiled.pc_map.len()));
 }

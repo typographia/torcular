@@ -120,7 +120,7 @@
       "PERF012": 1
     },
     "crates/torcular-content/src/ps_jit.rs": {
-      "ARCH003": 1,
+      "ARCH003": 2,
       "ARCH006": 1
     },
     "crates/torcular-content/src/ps_vm.rs": {

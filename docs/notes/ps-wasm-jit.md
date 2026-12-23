@@ -247,6 +247,12 @@ cargo run -p torcular-ps-jit --example emit -- 2 3 /tmp/siren.ps /tmp/siren.wasm
 node crates/torcular-ps-jit/examples/bench.mjs /tmp/siren.wasm 513 -1.0039 1.0039
 ```
 
+Instrumented compilation (`compile_ir_instrumented`) adds a runtime sampling
+ring: set `sample_period_addr(scratch)` (period 0 = off), run, then read
+`sample_count_addr`, `sample_ring_count_addr` and `sample_ring_addr`; ring
+entries index `Compiled.pc_map`, which carries proc/pc/source spans.  Normal
+compilation emits no sampling instructions.
+
 Unit tests use `wasmi` only as a validity/execution oracle:
 
 ```bash

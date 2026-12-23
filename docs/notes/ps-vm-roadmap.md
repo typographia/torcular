@@ -206,8 +206,10 @@ fast, with dual original/translated VMs.
 - [x] VM context/host watchpoints (`set_context_watchpoint`/
       `set_host_watchpoint`, `RunOutcome::Breakpoint`/`StepOutcome::Breakpoint`)
       and the JS bridge setters/clears.
-- [ ] Debugger UI/source-level stepping host work; JIT sampling/PC-map
-      integration.
+- [x] JIT sampling/PC-map integration: `compile_ir_instrumented` emits a
+      per-instruction counter and ring of `pc_map` indices; hosts set the
+      period/read the ring through the public state addresses.
+- [ ] Debugger UI/source-level stepping host work.
 - [x] `perf-lint` scope integrity: classified `torcular-typeset` (strict),
       `torcular-docmodel`/`torcular-ps-jit` (relaxed), refreshed the ratchet
       baseline for the current tree, and the strict gate passes
