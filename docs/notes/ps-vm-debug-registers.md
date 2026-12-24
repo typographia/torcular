@@ -77,7 +77,7 @@ the `dash_*` host registers).  Register image samples with
 (JS `defineImage`/`imageData`/`clearImages`); `showimageid` emits `ShowImage`
 with the current CTM.  `defineImageFiltered` registers DCT/JPX/CCITT/JBIG2
 payloads (`ImageFilter` 1-4) and `imageFilter(id)` reports the codec; image
-tables travel in `PageContent` (`PSPC` v7).
+tables travel in `PageContent` (`PSPC` v8).
 The queue is part of `PSVC` checkpoints and `PSPS` page snapshots; minimal
 `PageContent` starts with an empty queue (host-level commands are re-emitted
 when the page runs).
@@ -104,14 +104,21 @@ The VM advances the text matrix by
 `(width*size + char_spacing + word_spacing) * horizontal_scale/100` for
 horizontal text, or along the text matrix's vertical axis (`c`/`d`) with no
 horizontal scaling for vertical text.  Word spacing applies to one-byte code
-`0x20`.  The font table is serialized in `PSVC`/`PSPS`/`PSPC`; the high bit of the
-code-shape byte carries the vertical flag, so the v7/v4/v7 layout is
-unchanged.  JS `TorcularPsVm.fontInfo(id)` returns `{id, codeBytes, vertical}`
-for the renderer (`null` when unregistered).  The Type 4 JIT tagged heap
-accepts names/strings/arrays/dictionaries and `save`/`restore` with recursive
-`forall` snapshots, and executes `show` when font metrics are baked at compile
-time (the font-aware compile APIs and page-content fonts); dynamic font
-definitions/`setfont` and unbaked `show` still reject to the VM fallback.
+`0x20`.  `FontMetrics` also carries embedded-CMap codespace ranges (codes must
+fit the exact `ShowText` `f32` range `<= 2^24`, otherwise the legacy shape
+splitter remains active), sparse width overrides for larger codes, and
+per-glyph vertical origins `(v1x, v1y)` with the `/DW2` default.  For vertical
+text the VM shifts only the emitted `ShowText` paint matrix by the origin
+vector while the text matrix advances by the vertical width.  The font table
+is serialized in `PSVC` v8/`PSPS` v5/`PSPC` v8; the code-shape byte still
+carries the vertical flag, with the codespace/origin metadata after the width
+table.  JS `TorcularPsVm.fontInfo(id)` returns `{id, codeBytes, vertical}` for
+the renderer (`null` when unregistered).  The Type 4 JIT tagged heap accepts
+names/strings/arrays/dictionaries and `save`/`restore` with recursive `forall`
+snapshots, and executes `show` when font metrics are baked at compile time
+(the font-aware compile APIs and page-content fonts); dynamic font
+definitions/`setfont`, unbaked `show`, embedded-CMap codespaces, sparse
+overrides and vertical-origin fonts reject to the VM fallback.
 `text_presence_addr(scratch)` exposes the text-register presence mask used by
 baked-font `show` to reproduce VM unset defaults.
 
@@ -177,7 +184,7 @@ original.trace();                     // [{step, proc, pc, opcode, stackDepth}]
 original.samples();
 original.lastError();                 // null | {error, proc, pc, step, stackDepth, executionDepth, source}
 original.currentSpan();               // null | {start, end, line, column}
-original.checkpoint();                // PSVC v7 bytes
+original.checkpoint();                // PSVC v8 bytes
 original.restoreCheckpoint(bytes);
 original.readContext('fill_alpha');
 original.writeContext('fill_alpha', 0.5);
@@ -191,10 +198,10 @@ original.takeHostCommands();          // [{opcode, name, args:[...]}]
 original.runRenderCommands(1000000);// {outcome, steps, commands:[{opcode,name,args,state}]}
 original.sourceMap();                 // [{proc, pc, start, end, line, column}]
 original.imageInfo(imageId);          // {width, height, components, filter, data}
-original.pageSnapshot();              // compact PSPS v4 bytes (IR excluded)
+original.pageSnapshot();              // compact PSPS v5 bytes (IR excluded)
 original.restorePageSnapshot(bytes);  // digest checked against loaded program
-original.pageContent();               // self-contained PSPC v7 (IR + context + snapshot)
-original.pageProgramContent();        // minimal PSPC v7 (page PS + context only)
+original.pageContent();               // self-contained PSPC v8 (IR + context + snapshot)
+original.pageProgramContent();        // minimal PSPC v8 (page PS + context only)
 original.restorePageContent(bytes);   // replaces loaded program + VM state
 
 // Reader page-jump cache reuses the viewer's unified CacheProvider
@@ -210,7 +217,7 @@ const snapshot = await viewer.pageContentCache.getSnapshot(page, 'translated');
 original and translated sides.  Cache keys include the source/document
 revision, side variant (`original`/`translated`) and page; page snapshots
 carry a 32-byte program digest that restore verifies.  `PSVC` accepts only
-v6, `PSPS` only v3 and `PSPC` only v6; old version bytes are rejected.
+v8, `PSPS` only v5 and `PSPC` only v8; old version bytes are rejected.
 `runRenderCommands(limit)` steps the VM inside wasm and returns host commands
 paired with the per-instruction register snapshot (CTM, fill/stroke colour,
 line/dash/alpha, text state, page box); `outcome` is 0 completed, 1 page

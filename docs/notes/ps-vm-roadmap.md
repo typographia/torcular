@@ -20,8 +20,8 @@ the order they are closed.
    and the smallest context that page depends on (`PageContent` minimal form:
    page PS + context registers).  Full VM resume snapshots are used only when
    a page genuinely depends on prior stacks/dicts/saves.
-4. **No compatibility baggage for new page formats.** `PSPC` v7 already
-   rejects v1-v6; bump versions freely when the numeric register/command layout
+4. **No compatibility baggage for new page formats.** `PSPC` v8 already
+   rejects v1-v7; bump versions freely when the numeric register/command layout
    changes.  Keep old decoders only where explicitly required.
 5. **Reuse host infrastructure.** JS page content/snapshot persistence uses
    the existing unified `CacheProvider` (`viewer.cache` /
@@ -49,7 +49,7 @@ graphics/PDF operators.
 - [x] Add control registers for host interaction (`host_command_count`
       read-only, `device_flags` read/write) alongside `StepLimit`,
       `DebugEnabled`, `SamplePeriod`.
-- [x] Serialize the numeric banks in `PSVC` v7 / `PSPS` v4 / `PSPC` v7 with
+- [x] Serialize the numeric banks in `PSVC` v8 / `PSPS` v5 / `PSPC` v8 with
       explicit version bumps; `ContextRegisters`/`HostRegisters` keep the
       presence-mask encoding.  Old versions are rejected.
 - [x] Expose the numeric banks through `TorcularPsVm` (`readHost`/`writeHost`/
@@ -141,19 +141,22 @@ host protocol.
 - [x] VM text slice: host font metrics (`Vm::define_font`/JS `defineFont`),
       `setfontid`/`setfontsize`/`setfont`, `show` with `ShowText` host
       commands, text-matrix advances, and font serialization in
-      `PSVC`/`PSPS`/`PSPC`.  `FontMetrics` supports four source-code shapes
-      (`1` fixed one-byte, `2` fixed two-byte big-endian, `3` Shift-JIS mixed
-      one/two-byte, `4` GBK mixed one/two-byte) plus vertical writing via
-      `new_with_encoding`; PDF CID fonts produce 65536-entry width tables and
-      `Identity-V` uses vertical widths.  VM `show` and PDF `Tj`/`TJ` lowering
-      share `FontCodes`; `PSVC` v7/`PSPS` v4/`PSPC` v7 carry the shape and
-      vertical bit in the existing code-bytes field.
-- [ ] Remaining text/font work: arbitrary embedded CMap codespace ranges,
-      per-glyph vertical origin (`/W2`), and embedded font programs/shaping.
-      PDF text lowering resolves page/form font resources.  The JIT executes
-      `show` when font metrics are baked at compile time with code shapes 1..4;
-      runtime font definitions/`setfont`, `show` without baked metrics, and
-      over-budget width tables still fall back to the VM.
+      `PSVC`/`PSPS`/`PSPC`.  `FontMetrics` supports four legacy source-code
+      shapes (`1` fixed one-byte, `2` fixed two-byte big-endian, `3` Shift-JIS
+      mixed one/two-byte, `4` GBK mixed one/two-byte), embedded-CMap codespace
+      ranges (codes within the exact `ShowText` range), sparse width/origin
+      metadata, per-glyph vertical origins and vertical writing via
+      `new_with_encoding`; PDF CID fonts produce dense or sparse width tables
+      and `Identity-V` uses vertical widths.  VM `show` and PDF `Tj`/`TJ`
+      lowering share `FontMetrics::split_codes`; `PSVC` v8/`PSPS` v5/`PSPC`
+      v8 serialize the metadata.
+- [ ] Remaining text/font work: four-byte CMap ranges above the exact
+      `ShowText` code range, the sparse `/W2` CID-0 default-origin edge case,
+      and embedded font programs/shaping.  PDF text lowering resolves page/form
+      font resources.  The JIT executes `show` when font metrics are baked at
+      compile time with legacy code shapes 1..4; runtime font definitions/
+      `setfont`, codespace/sparse/origin fonts, unbaked `show` and over-budget
+      width tables still fall back to the VM.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
       PDF `Do` image XObject lowering through an image resolver, page content
@@ -288,7 +291,7 @@ fast, with dual original/translated VMs.
       (pipeline 6.9 ms), warm 5.8 ms (pipeline 2.8 ms), worker canvas2d cold
       9.4 ms; final recorded run 8.6/6.7 ms PS and 10.4 ms worker.  No JS or
       console errors; prefetch-driven cached jump verified.
-- [x] Cross-version policy: `PSPC` v7 (and `PSVC` v7/`PSPS` v4) reject old
+- [x] Cross-version policy: `PSPC` v8 (and `PSVC` v8/`PSPS` v5) reject old
       versions; the migration policy is documented in `ps-vm-design.md`
       ("Format version and migration policy").
 - [x] Acceptance: page jump benchmark shows fast-start from cached minimal
@@ -309,7 +312,7 @@ fast, with dual original/translated VMs.
       reclaims per-page allocations.  Array/string/dict undo remains intact.
 - [x] Numeric register serialization for page-device state
       (`ContextRegisters`/`HostRegisters`/`device_flags`/host commands in
-      `PSVC` v7, `PSPS` v4, `PSPC` v7).  The legacy `CheckpointHostCodec` slot
+      `PSVC` v8, `PSPS` v5, `PSPC` v8).  The legacy `CheckpointHostCodec` slot
       remains available for optional opaque host payloads.
 - [x] VM context/host watchpoints (`set_context_watchpoint`/
       `set_host_watchpoint`, `RunOutcome::Breakpoint`/`StepOutcome::Breakpoint`)
@@ -352,9 +355,9 @@ queue, baked-font `show` with code shapes 1..4 (plus text-register presence),
 instrumented sampling PC ring, and PostScript-mode host-state command parity
 via `CompileOptions` (34 protocol opcodes, `SetDash`, 336-byte gsave stride,
 48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
-`HostRegisters` (56) + `device_flags`; `PSVC` v7; `PSPS` v4; `PSPC` v7
-minimal/full page content, fonts/images (fixed 1/2-byte and mixed Shift-JIS/
-GBK codes, vertical/horizontal metrics), `PageContent::from_page_source` and
+`HostRegisters` (56) + `device_flags`; `PSVC` v8; `PSPS` v5; `PSPC` v8
+minimal/full page content, fonts/images (fixed 1/2-byte, mixed Shift-JIS/GBK
+codes, embedded CMap codespaces, vertical origins/horizontal metrics), `PageContent::from_page_source` and
 `pdf_page_content`/`pdf_page_content_with_rasterizer`; PDF resource lowering
 for colour spaces (device/Cal/ICC/Indexed/Lab/Separation/DeviceN), ExtGState
 (line/dash/overprint/alpha/blend), text render modes, Form XObjects, inline
@@ -377,9 +380,10 @@ snapshot mutation) plus PostScript/Type4 command-stream/register differential
 tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
-Open: JIT runtime font definitions/`setfont` and image/device operators;
-arbitrary embedded CMap codespaces and per-glyph vertical origins; embedded
-glyph faces/shaping; image masks/colour-space filter pipelines/file IO;
+Open: JIT runtime font definitions/`setfont`, codespace/sparse/origin fonts
+and image/device operators; four-byte CMap ranges above the exact `ShowText`
+code range and the sparse `/W2` CID-0 default-origin edge; embedded glyph
+faces/shaping; image masks/colour-space filter pipelines/file IO;
 Indexed/Lab/Separation/DeviceN images without a rasterizer, non-8-bit inline
 images without a rasterizer, patterns/shadings, soft masks, Type3/annotation
 VM frames and DisplayList/LayoutPage parity; broader Ghostscript
