@@ -425,20 +425,22 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
 
 ## Known gaps
 
-- **PDF VM still pending**: PDF content operators still run in the legacy
-  `interp` path; resource scopes, graphics state stacks, Forms, Type3
-  CharProcs, annotation appearances and `DisplayList`/`LayoutPage` output are
-  not yet bound to `Vm`.
-- **PostScript graphics/device operators**: core stack/arithmetic/control,
+- **PDF VM gaps**: `compile_pdf_content`/`pdf_page_content` lower a PDF page
+  slice to the VM; arbitrary embedded CMap codespace ranges, per-glyph
+  vertical origins, embedded glyph faces/shaping, patterns/shadings, soft
+  masks, Type3/annotation VM frames and `DisplayList`/`LayoutPage` parity are
+  still open.
+- **PostScript graphics/device gaps**: core stack/arithmetic/control,
   dictionary/array/string access, `forall`/`for`/`loop`/`exit`/`stopped`,
-  `save/restore` (dict + array/string undo), `gsave`/`grestore` host snapshot
-  and `showpage` page boundaries are in the VM, but graphics/path/text/image/
-  font/device operators, filters, file IO and real page-device output are not.
+  `save/restore` (dict + array/string undo), graphics/path/colour/text/image
+  operators, `gsave`/`grestore` host snapshots and `showpage` page boundaries
+  are in the VM; image masks/colour-space filter pipelines, file IO, patterns/
+  shadings/soft masks and real page-device output remain open.
 - **Save/restore memory**: undo covers array/string/dictionary mutations after
-  `save`; save-object invalidation/GC and allocation reclamation are not
-  implemented, and checkpoint decode resets transient debug counters.  Host
-  state serialization works for any `G: CheckpointHostCodec` (unit tests cover
-  a non-unit host and gsave stack).
+  `save`; save-object GC and `reset_for_page` reclamation are implemented.
+  Checkpoint decode resets transient debug counters; host state serialization
+  works for any `G: CheckpointHostCodec` (unit tests cover a non-unit host and
+  gsave stack).
 - **JIT lowering**: `torcular-ps-jit` consumes the shared IR and emits a PC
   map/source spans; runtime `repeat` counts, Type 4 copy/index/roll
   truncation/out-of-range no-ops and large-value `round` now match the VM.
@@ -447,16 +449,20 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   procedures reject), constant-count shape-changing `repeat` bodies
   (unrolled up to 64 iterations), `if`/`ifelse` with differing branch stack
   shapes, `loop`/`exit`/`stopped`/`for`/`forall` with literal procedures and
-  `mark`/`counttomark`/`cleartomark`, `gsave`/`grestore` and `showpage` are
-  supported.  The JIT also executes the numeric graphics-state operators and
-  path construction/painting operators, writing the same context/host banks
-  and numeric host-command queue in scratch memory as the VM (bounded queue;
-  see `ps-wasm-jit.md`).  It still rejects dynamic/literal names, strings,
-  dictionaries/arrays/save state and text/image/font operators, requires
-  literal procedures for control operators, rejects control ops after a
-  dynamic stack operation, and lowers control flow itself rather than using
-  shared jump/loop IR instructions.  Page content for the JIT target is serializable via
-  `PageContent`/`JitPageState` (with optional precompiled wasm bytes).
+  `mark`/`counttomark`/`cleartomark`, tagged names/strings/arrays/dictionaries
+  and `save`/`restore`, dynamic procedures with `exec`/`if`/`ifelse`/`repeat`/
+  `loop`/`for`/`forall`/`stopped`, nested `forall` snapshots, `gsave`/
+  `grestore`, `showpage`, and baked-font `show` (code shapes 1..4, vertical
+  metrics) are supported.  The JIT also executes the numeric graphics-state
+  operators and path construction/painting operators, writing the same
+  context/host banks and numeric host-command queue in scratch memory as the
+  VM (bounded queue; see `ps-wasm-jit.md`).  It still rejects dynamic
+  `setfont`/font definitions, unbaked or over-budget font tables, image/device
+  operators, dynamic procedure bodies needing unsupported ops, and control ops
+  after a dynamic stack operation; it lowers control flow itself rather than
+  using shared jump/loop IR instructions.  Page content for the JIT target is
+  serializable via `PageContent`/`JitPageState` (with optional precompiled wasm
+  bytes).
 - **IR/checkpoint transport**: IR binary encode/decode (PSIR v3, with source
   spans), generic-host checkpoint encode/decode (PSVC v7, `CheckpointHostCodec`)
   and `CheckpointCache` budgets are implemented; cross-version migration and a

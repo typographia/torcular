@@ -116,12 +116,59 @@ Supported today:
   `path_x`/`path_y`/`path_start_*`/`path_subpath_count`, matching the VM's
   `HostCommand` stream byte-for-byte (tested by
   `jit_path_and_state_stream_matches_the_vm`).
+- Text: `show` is supported when font metrics are baked at compile time.  The
+  baked table is normalized by font id and encodes each font's width runs in
+  wasm helper code (no data section or extra scratch region).  Source codes
+  split exactly like `FontMetrics` shapes `1..=4` (fixed one-byte, fixed
+  two-byte big-endian, Shift-JIS mixed 1/2, GBK mixed 1/2), including trailing
+  lead-byte edge cases.  Each code emits a `ShowText` host command with the VM's
+  eight arguments (`font_id, a, b, c, d, e, f, code`) and advances the text
+  matrix with the VM's char spacing, word spacing (`0x20` only for shape 1),
+  horizontal scale and vertical-axis rules.  Missing font ids use the VM's
+  missing-metrics behavior (one-byte codes, width 0).  `setfont` / dynamic font
+  definitions are rejected at compile time (including through operator-name
+  aliases), as are raw code shapes outside `1..=4` and tables requiring more
+  than `MAX_BAKED_FONT_RUNS = 8192` non-default width runs, so callers fall back
+  to the VM.  Type 4 mode also emits `ShowText` commands, matching the VM.
 - JIT-target page content is serializable with `compile_page_content` /
   `restore_page_content` (`PageContent` + `JitPageState`, optional precompiled
   wasm bytes); the same `PageContent` type carries VM-target page snapshots
   and minimal VM page content (page PS + context only).
   `compile_page_content_with_mode` embeds PostScript-protocol bytes too (see
   the page-protocol note below for the serialized-mode gap).
+  `compile_page_content_with_fonts` and
+  `compile_page_content_with_mode_and_fonts` bake the supplied font table and
+  store it on the returned content; lazy `restore_page_content` recompiles with
+  `content.fonts()`.  `compile_page_content_from_content` builds JIT content
+  from an existing content's program, mode, context and fonts.
+
+### Baked fonts and `show` API
+
+Standalone callers pass `&[(u32, FontMetrics)]` to the font-aware variants;
+the original constructors delegate with an empty table:
+
+```rust
+let compiled = torcular_ps_jit::compile_with_mode_and_fonts(
+    source, inputs, outputs, MemoryMode::Owned, VmMode::PostScript, &fonts,
+)?;
+let compiled = torcular_ps_jit::compile_ir_for_mode_with_fonts(
+    &program, inputs, outputs, MemoryMode::Owned, VmMode::PostScript, &fonts,
+)?;
+```
+
+Available wrappers: `compile_with_fonts`,
+`compile_with_mode_and_fonts`, `compile_tokens_with_fonts`,
+`compile_tokens_with_mode_and_fonts`, `compile_ir_with_fonts`,
+`compile_ir_for_mode_with_fonts`,
+`compile_ir_with_compile_options_and_fonts`,
+`compile_page_content_with_fonts` and
+`compile_page_content_with_mode_and_fonts`.
+The four-byte free slot at `STATE_TEXT_PRESENCE_OFFSET` (inside the saved
+gsave state entry, so `gsave`/`grestore` preserves it) records which text host
+registers were explicitly written; `show` uses the VM defaults (size 1,
+horizontal scale 100, matrix `a`/`d` 1) for registers that were not written.
+Nonzero preloaded registers are treated as set; hosts preloading an explicit
+zero for a defaulted text register can set its bit via `text_presence_addr`.
 - Tagged data subset: literal names (`/name`), string literals (`(abc)`),
   arrays (`[...]`, `array`), dictionaries (`dict`, `<< ... >>`), and the VM
   core operators `begin end def load where known get put currentdict
@@ -254,7 +301,9 @@ numeric).
 
 Rejected (caller keeps the interpreter):
 
-- unknown operators, `show`, `setfont`, fonts; dynamic procedure bodies using
+- unknown operators, `setfont` / dynamic font definitions, `show` without a
+  baked font table, fonts whose raw code shape is outside `1..=4` or whose
+  width tables exceed the baked-run budget; dynamic procedure bodies using
   unsupported operators (rejected at compile time when reachable from a
   runtime dispatch site); runtime operator aliases without a compiled helper
   (undefined-name behavior instead of executing the operator).
@@ -293,13 +342,15 @@ scratch-relative heap at `HEAP_OFFSET = 256 KiB`, `HEAP_SIZE_BYTES = 512 KiB`).
 Programs that touch numeric host state use the low `STACK_LIMIT_BYTES`
 (12 KiB) as operand stack; the remaining 20 KiB hold the numeric host state:
 current `ContextRegisters` (25 f32), `HostRegisters` (56 f32), device flags,
-`gsave` depth (48 entries of 336 bytes each), the per-sample `showpage` counter, and up to
+the text-register presence mask (`u32` at `STATE_TEXT_PRESENCE_OFFSET` in the
+alignment padding of the saved gsave entry), `gsave` depth (48 entries of 336
+bytes each), the per-sample `showpage` counter, and up to
 `JIT_HOST_COMMAND_CAPACITY = 48` host commands
 (`{opcode:u16, argc:u16, args:[f32;8]}`, 40 bytes each).  Public address
-helpers (`context_register_addr`, `host_register_addr`, `gstate_depth_addr`,
-`page_count_addr`, `host_command_count_addr`, `host_command_addr`) let a
-native or browser host preload registers and drain the command queue without
-extra ABI functions.  Pure numeric Type 4 programs do not touch that state, so
+helpers (`context_register_addr`, `host_register_addr`, `text_presence_addr`,
+`gstate_depth_addr`, `page_count_addr`, `host_command_count_addr`,
+`host_command_addr`) let a native or browser host preload registers and drain
+the command queue without extra ABI functions.  Pure numeric Type 4 programs do not touch that state, so
 the compiler allows their operand stack to use the whole 32 KiB and skips
 per-sample page/command resets.  The browser host reuses one thread-local
 scratch `Vec<f32>` across batches instead of allocating it per eval call and
@@ -525,4 +576,12 @@ Still open:
 - Mesh shading vertex evaluation is not batched yet.
 - Slot cache eviction/GC nudge for many documents with distinct Type 4
   programs; currently bounded at 64 entries per process.
+- `restore_page_content` returns a `Compiled` module only; a host restoring
+  JIT page state still copies `PageContent::context()` and its host register
+  values into scratch through the address helpers (and can set the text
+  presence mask via `text_presence_addr`).  A direct content-to-scratch state
+  initializer is still an API gap on the `PageContent` side.
+- `show` bakes the `FontMetrics` table it receives; runtime `define_font`
+  changes, `setfont` dictionary code-shape switches, and font tables exceeding
+  `MAX_BAKED_FONT_RUNS` remain VM-only fallbacks.
 - Full Ghostscript/PostScript remains out of scope.

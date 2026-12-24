@@ -104,11 +104,16 @@ The VM advances the text matrix by
 `(width*size + char_spacing + word_spacing) * horizontal_scale/100` for
 horizontal text, or along the text matrix's vertical axis (`c`/`d`) with no
 horizontal scaling for vertical text.  Word spacing applies to one-byte code
-`0x20`.  The font table is serialized in `PSVC`/`PSPS`/`PSPC`; the high bit of
-the code-shape byte carries the vertical flag, so the v7/v4/v7 layout is
-unchanged.  The Type 4 JIT tagged heap accepts literal names/strings, arrays,
-dictionaries and `save`/`restore` with recursive `forall` snapshots, but
-`show`/fonts still reject to the VM fallback.
+`0x20`.  The font table is serialized in `PSVC`/`PSPS`/`PSPC`; the high bit of the
+code-shape byte carries the vertical flag, so the v7/v4/v7 layout is
+unchanged.  JS `TorcularPsVm.fontInfo(id)` returns `{id, codeBytes, vertical}`
+for the renderer (`null` when unregistered).  The Type 4 JIT tagged heap
+accepts names/strings/arrays/dictionaries and `save`/`restore` with recursive
+`forall` snapshots, and executes `show` when font metrics are baked at compile
+time (the font-aware compile APIs and page-content fonts); dynamic font
+definitions/`setfont` and unbaked `show` still reject to the VM fallback.
+`text_presence_addr(scratch)` exposes the text-register presence mask used by
+baked-font `show` to reproduce VM unset defaults.
 
 ## Debug registers (read-only)
 

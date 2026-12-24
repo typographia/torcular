@@ -106,9 +106,11 @@ results.
 - [ ] Acceptance: fuzz gate covers all VM core opcodes; no JIT rejection for
       programs in the shared core subset; Ghostscript differential suite
       extended for new operators.  Tagged data structures and dynamic
-      procedure values/control frames now have VM-vs-JIT differential/fuzz
-      coverage; remaining JIT gaps are variable-length font encodings and
-      recursive deep snapshots for nested containers during `forall`.
+      procedure values/control frames and nested-container `forall` snapshots
+      now have VM-vs-JIT differential/fuzz coverage; text (`show`) is supported
+      with compile-time baked font metrics and code shapes 1..4.  Remaining JIT
+      gaps are dynamic font definitions/`setfont`, unbaked or over-budget width
+      tables, and image/device operators.
 
 ## Phase 2 — PostScript graphics/device operators
 
@@ -148,8 +150,10 @@ host protocol.
       vertical bit in the existing code-bytes field.
 - [ ] Remaining text/font work: arbitrary embedded CMap codespace ranges,
       per-glyph vertical origin (`/W2`), and embedded font programs/shaping.
-      PDF text lowering resolves page/form font resources; the JIT still rejects
-      `show`/fonts.
+      PDF text lowering resolves page/form font resources.  The JIT executes
+      `show` when font metrics are baked at compile time with code shapes 1..4;
+      runtime font definitions/`setfont`, `show` without baked metrics, and
+      over-budget width tables still fall back to the VM.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
       PDF `Do` image XObject lowering through an image resolver, page content
@@ -344,9 +348,10 @@ values + dynamic `exec`/`if`/`ifelse`/`repeat`/`loop`/`for`/`forall`/`stopped`/
 recursion and full host-command graphics helpers through
 `TAG_PROC`/`CallProc` with `EVAL_ERROR_*` statuses;
 numeric JIT graphics state, `gsave`/`grestore`, `showpage`, host-command
-queue, instrumented sampling PC ring, and PostScript-mode host-state command
-parity via `CompileOptions` (34 protocol opcodes, `SetDash`, 336-byte gsave
-stride, 48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
+queue, baked-font `show` with code shapes 1..4 (plus text-register presence),
+instrumented sampling PC ring, and PostScript-mode host-state command parity
+via `CompileOptions` (34 protocol opcodes, `SetDash`, 336-byte gsave stride,
+48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
 `HostRegisters` (56) + `device_flags`; `PSVC` v7; `PSPS` v4; `PSPC` v7
 minimal/full page content, fonts/images (fixed 1/2-byte and mixed Shift-JIS/
 GBK codes, vertical/horizontal metrics), `PageContent::from_page_source` and
@@ -357,10 +362,11 @@ images (converter plus rasterizer-predecoded XObject/inline terminal images
 and masks); lazy/ranged documents resolve the page closure before lowering
 PSPC;
 JS `TorcularPsVm` bridge with host register/command access,
-`runRenderCommands` state snapshots, `sourceMap`, `imageInfo`, context/host
-watchpoints and save GC; Canvas2D `ps-renderer.js` with save/restore clip
-tracking, crop/rotation fix, WinAnsi/font resolver, imageDecoder hook,
-blend-mode mapping and text render modes 0-7;
+`runRenderCommands` state snapshots, `sourceMap`, `imageInfo`, `fontInfo`
+(code shape/vertical), context/host watchpoints and save GC; Canvas2D
+`ps-renderer.js` with save/restore clip tracking, crop/rotation fix, code-shape
+text decoding (WinAnsi/UTF-16BE/Shift-JIS/GBK) and vertical-origin support,
+imageDecoder hook, blend-mode mapping and text render modes 0-7;
 viewer `?ps=1` page-jump render path with `createPsPagePipeline` prefetch/
 priority scheduling, per-page worker-raster fallback for unsupported pages,
 and `psMetrics()` latency/fallback harness; `tools/bench-ps-page-jump.mjs`
@@ -371,13 +377,14 @@ snapshot mutation) plus PostScript/Type4 command-stream/register differential
 tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
-Open: JIT `show`/font encodings; arbitrary embedded CMap codespaces and
-per-glyph vertical origins; embedded glyph faces/shaping; image masks/
-colour-space filter pipelines/file IO; Indexed/Lab/Separation/DeviceN images
-without a rasterizer, non-8-bit inline images without a rasterizer,
-patterns/shadings, soft masks, Type3/annotation VM frames and
-DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz coverage
-and the pre-existing Adobe PubSec encryption gate failures.
+Open: JIT runtime font definitions/`setfont` and image/device operators;
+arbitrary embedded CMap codespaces and per-glyph vertical origins; embedded
+glyph faces/shaping; image masks/colour-space filter pipelines/file IO;
+Indexed/Lab/Separation/DeviceN images without a rasterizer, non-8-bit inline
+images without a rasterizer, patterns/shadings, soft masks, Type3/annotation
+VM frames and DisplayList/LayoutPage parity; broader Ghostscript
+differential/fuzz coverage and the pre-existing Adobe PubSec encryption gate
+failures.
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.

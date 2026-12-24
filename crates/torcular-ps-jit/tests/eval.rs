@@ -1,14 +1,16 @@
 use std::sync::Arc;
 
 use torcular_content::ps_vm::{
-    compile_program, parse_ps_program, ContextRegister, ContextRegisters, HostCommand,
+    compile_program, parse_ps_program, ContextRegister, ContextRegisters, FontMetrics, HostCommand,
     HostCommandOpcode, HostRegister, JitPageState, PageContent, PageTarget, RunOutcome, Value, Vm,
     VmMode,
 };
 use torcular_ps_jit::{
-    compile, compile_ir, compile_ir_for_mode, compile_ir_instrumented,
-    compile_ir_with_compile_options, compile_page_content, compile_page_content_with_mode,
-    compile_with, compile_with_mode, context_register_addr, gstate_depth_addr, host_command_addr,
+    compile, compile_ir, compile_ir_for_mode, compile_ir_for_mode_with_fonts,
+    compile_ir_instrumented, compile_ir_with_compile_options, compile_page_content,
+    compile_page_content_with_fonts, compile_page_content_with_mode,
+    compile_page_content_with_mode_and_fonts, compile_with, compile_with_mode,
+    compile_with_mode_and_fonts, context_register_addr, gstate_depth_addr, host_command_addr,
     host_command_count_addr, host_register_addr, page_count_addr, parse, restore_page_content,
     sample_count_addr, sample_period_addr, sample_ring_addr, sample_ring_count_addr,
     CompileOptions, Compiled, Error, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
@@ -221,6 +223,10 @@ fn jit_consumes_the_shared_binary_ir() {
 
 #[test]
 fn unsupported_programs_are_rejected() {
+    assert!(matches!(
+        compile("{1 2 setfont}", 1, 1),
+        Err(Error::Unsupported(_))
+    ));
     assert!(matches!(
         compile("{(abc) show}", 1, 1),
         Err(Error::Unsupported(_))
@@ -1242,13 +1248,20 @@ fn tagged_heap_edge_cases() {
     );
 }
 
-fn vm_page_state(source: &str, mode: VmMode) -> (Vec<HostCommand>, Vec<f32>, Vec<f32>) {
+fn vm_page_state_with_fonts(
+    source: &str,
+    mode: VmMode,
+    fonts: &[(u32, FontMetrics)],
+) -> (Vec<HostCommand>, Vec<f32>, Vec<f32>) {
     let tokens = parse_ps_program(source).expect("parse VM page source");
     let program = compile_program(&tokens);
     let mut vm = match mode {
         VmMode::PostScript => Vm::<()>::default(),
         VmMode::Type4 => Vm::new_type4(),
     };
+    for (id, metrics) in fonts {
+        vm.define_font(*id, metrics.clone());
+    }
     vm.push(Value::Number(0.0));
     vm.push_compiled(program);
     let outcome = vm.run().expect("run VM page program");
@@ -1350,10 +1363,15 @@ fn jit_page_state(
 }
 
 fn assert_page_state_matches(source: &str, mode: VmMode) {
+    assert_page_state_matches_with_fonts(source, mode, &[]);
+}
+
+fn assert_page_state_matches_with_fonts(source: &str, mode: VmMode, fonts: &[(u32, FontMetrics)]) {
     let tokens = parse_ps_program(source).expect("parse page source");
     let program = compile_program(&tokens);
-    let compiled = compile_ir_for_mode(&program, 1, 1, MemoryMode::Owned, mode).expect("compile");
-    let (vm_commands, vm_context, vm_host) = vm_page_state(source, mode);
+    let compiled = compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, fonts)
+        .expect("compile");
+    let (vm_commands, vm_context, vm_host) = vm_page_state_with_fonts(source, mode, fonts);
     let (jit_commands, jit_context, jit_host) = jit_page_state(&compiled, 1, 1, &[0.0]);
     assert_eq!(
         jit_commands.len(),
@@ -1598,6 +1616,197 @@ fn showpage_command_argument_matches_vm() {
             .expect("showpage command");
         assert_eq!(showpage.2[0], 1.0);
     }
+}
+
+#[test]
+fn show_matches_vm_for_baked_encodings_and_modes() {
+    let mut one_widths = vec![0.0f32; 256];
+    one_widths[b' ' as usize] = 0.25;
+    one_widths[b'A' as usize] = 0.5;
+    one_widths[b'B' as usize] = 1.0;
+    let one = FontMetrics::new(one_widths, 0.0);
+
+    let mut two_widths = vec![0.0f32; 65_536];
+    two_widths[0x0102] = 0.25;
+    two_widths[0x0041] = 0.5;
+    two_widths[0x0020] = 0.75;
+    let two = FontMetrics::new_with_code_bytes(two_widths, 0.0, 2);
+
+    let mut sjis_widths = vec![0.0f32; 65_536];
+    sjis_widths[0x82a0] = 0.75;
+    sjis_widths[0x0041] = 0.5;
+    sjis_widths[0x0020] = 0.25;
+    let sjis = FontMetrics::new_with_encoding(sjis_widths, 0.0, 3, false);
+
+    let mut gbk_widths = vec![0.0f32; 65_536];
+    gbk_widths[0xb0a1] = 0.25;
+    gbk_widths[0x0042] = 0.5;
+    let gbk = FontMetrics::new_with_encoding(gbk_widths, 0.0, 4, false);
+
+    let mut vertical_widths = vec![0.0f32; 65_536];
+    vertical_widths[1] = -1.0;
+    vertical_widths[0x0020] = 0.5;
+    let vertical = FontMetrics::new_with_encoding(vertical_widths, 0.0, 2, true);
+
+    let fonts = vec![(1, one), (2, two), (3, sjis), (4, gbk), (5, vertical)];
+    let sources = [
+        "(AB) show",
+        "1 setfontid 12 setfontsize (A B) show",
+        "1 setfontid 12 setfontsize 2 setcharspacing 3 setwordspacing 80 sethorizontalscale (A B) show",
+        "2 setfontid 10 setfontsize (\\001\\002\\000A) show",
+        "2 setfontid 10 setfontsize 100 setwordspacing (\\000\\040) show",
+        "3 setfontid 10 setfontsize (\\202\\240A) show",
+        "4 setfontid 10 setfontsize (\\260\\241B) show",
+        "5 setfontid 10 setfontsize 1 0 1 0 10 20 settextmatrix (\\000\\001) show",
+        "5 setfontid 10 setfontsize 2 setcharspacing 3 setwordspacing 80 sethorizontalscale 1 0 1 0 10 20 settextmatrix (\\000\\040\\000\\001) show",
+        "1 setfontid 10 setfontsize 1 2 3 4 5 6 settextmatrix gsave 20 setfontsize 5 setcharspacing 90 sethorizontalscale 0 0 1 0 7 8 settextmatrix 2 setfontid (\\001\\002) show grestore (AB) show",
+        "0 setfontid 0 setfontsize 0 sethorizontalscale (A) show",
+        "9 setfontid 10 setfontsize (AB) show",
+        "1 setfontid 10 setfontsize (AB) /show exec",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+}
+
+#[test]
+fn runtime_procedure_show_matches_vm_with_fonts() {
+    let mut widths = vec![0.0f32; 256];
+    widths[b'A' as usize] = 0.5;
+    widths[b' ' as usize] = 0.25;
+    let fonts = vec![(7, FontMetrics::new(widths, 0.0))];
+    let sources = [
+        "{/p { 7 setfontid 10 setfontsize (A A) show } def /p load exec}",
+        "{/p { 7 setfontid 10 setfontsize 2 setcharspacing (A) show } def /p load exec}",
+        "{/p { 7 setfontid 10 setfontsize gsave 2 setcharspacing (A A) show grestore (A) show } def /p load exec}",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+}
+
+#[test]
+fn jit_page_content_restores_fonts_for_show() {
+    let source = "{7 setfontid 10 setfontsize 2 setcharspacing 3 setwordspacing 80 sethorizontalscale 1 0 0 1 5 6 settextmatrix gsave 7 setfontsize 2 0 0 2 1 2 concat (A B) show grestore (AB) show}";
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let mut widths = vec![0.0f32; 256];
+    widths[b'A' as usize] = 0.5;
+    widths[b'B' as usize] = 1.0;
+    widths[b' ' as usize] = 0.25;
+    let fonts = vec![(7, FontMetrics::new(widths, 0.0))];
+    assert_page_state_matches_with_fonts(source, VmMode::PostScript, &fonts);
+
+    let content = compile_page_content_with_mode_and_fonts(
+        Arc::clone(&program),
+        1,
+        1,
+        MemoryMode::Owned,
+        ContextRegisters::default(),
+        VmMode::PostScript,
+        &fonts,
+    )
+    .expect("compile JIT page content with fonts");
+    assert_eq!(content.fonts(), fonts.as_slice());
+    let decoded = PageContent::decode(&content.encode().expect("encode")).expect("decode");
+    assert_eq!(decoded.fonts(), fonts.as_slice());
+    let restored = restore_page_content(&decoded).expect("restore content");
+    let direct = compile_ir_for_mode_with_fonts(
+        &program,
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::PostScript,
+        &fonts,
+    )
+    .expect("compile direct");
+    assert_eq!(
+        jit_page_state(&restored, 1, 1, &[0.0]),
+        jit_page_state(&direct, 1, 1, &[0.0])
+    );
+
+    let lazy = PageContent::from_jit_with_mode(
+        Arc::clone(&program),
+        ContextRegisters::default(),
+        JitPageState::new(1, 1, false, None).expect("lazy state"),
+        VmMode::PostScript,
+    )
+    .with_fonts(fonts.clone());
+    let lazy_decoded =
+        PageContent::decode(&lazy.encode().expect("encode lazy")).expect("decode lazy");
+    let lazy_restored = restore_page_content(&lazy_decoded).expect("restore lazy content");
+    assert_eq!(
+        jit_page_state(&lazy_restored, 1, 1, &[0.0]),
+        jit_page_state(&direct, 1, 1, &[0.0])
+    );
+
+    let page_type4 = compile_page_content_with_fonts(
+        Arc::clone(&program),
+        1,
+        1,
+        MemoryMode::Owned,
+        ContextRegisters::default(),
+        &fonts,
+    )
+    .expect("compile Type4 page content with fonts");
+    assert_eq!(page_type4.mode(), VmMode::Type4);
+    let restored_type4 = restore_page_content(&page_type4).expect("restore Type4 content");
+    assert_eq!(restored_type4.memory, MemoryMode::Owned);
+}
+
+#[test]
+fn show_rejects_unbakeable_font_tables() {
+    let source = "{1 setfontid 10 setfontsize (A) show}";
+    let mut bad_shape = FontMetrics::new(vec![0.0; 256], 0.0);
+    bad_shape.code_bytes = 5;
+    assert!(matches!(
+        compile_with_mode_and_fonts(
+            source,
+            1,
+            1,
+            MemoryMode::Owned,
+            VmMode::PostScript,
+            &[(1, bad_shape)],
+        ),
+        Err(Error::Unsupported(_))
+    ));
+
+    let mut dense = vec![0.0f32; 65_536];
+    for (index, width) in dense.iter_mut().enumerate() {
+        *width = if index % 2 == 0 { 1.0 } else { 2.0 };
+    }
+    let huge = FontMetrics::new_with_code_bytes(dense, 0.0, 2);
+    assert!(matches!(
+        compile_with_mode_and_fonts(
+            source,
+            1,
+            1,
+            MemoryMode::Owned,
+            VmMode::PostScript,
+            &[(1, huge)],
+        ),
+        Err(Error::Unsupported(_))
+    ));
+
+    assert!(matches!(
+        compile_with_mode("{1 2 setfont}", 1, 1, MemoryMode::Owned, VmMode::PostScript,),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(matches!(
+        compile_with_mode_and_fonts(
+            "{1 2 /setfont exec}",
+            1,
+            1,
+            MemoryMode::Owned,
+            VmMode::PostScript,
+            &[],
+        ),
+        Err(Error::Unsupported(_))
+    ));
 }
 
 #[test]
@@ -1912,8 +2121,8 @@ fn runtime_procedure_support_and_precise_rejections() {
         VmMode::Type4,
     )
     .is_ok());
-    // Operators that are still outside the helper ABI remain precise
-    // compile-time rejections when reachable from runtime dispatch.
+    // Operators that cannot be baked remain precise compile-time rejections
+    // when reachable from runtime dispatch.
     for source in [
         "{/p { (abc) show } def /p load exec}",
         "{/p { 1 2 setfont } def /p load exec}",

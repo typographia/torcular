@@ -7,9 +7,13 @@
 use std::sync::Arc;
 use torcular_content::ps_egraph::optimize_program;
 use torcular_content::ps_ir::PsProgram;
-use torcular_content::ps_vm::{compile_program, parse_ps_program, RunOutcome, Value, Vm, VmMode};
+use torcular_content::ps_vm::{
+    compile_program, parse_ps_program, FontMetrics, HostCommand, HostRegister, RunOutcome, Value,
+    Vm, VmMode,
+};
 use torcular_ps_jit::{
-    compile_ir, compile_with_mode, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
+    compile_ir, compile_ir_for_mode_with_fonts, compile_with_mode, host_command_addr,
+    host_command_count_addr, host_register_addr, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
     EVAL_ERROR_RECURSION_DEPTH, INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY, OUTPUT_OFFSET,
 };
 
@@ -267,6 +271,116 @@ fn jit_eval(
         .iter()
         .map(|bytes| f32::from_le_bytes(*bytes))
         .collect()
+}
+
+fn vm_state_with_fonts(
+    source: &str,
+    mode: VmMode,
+    fonts: &[(u32, FontMetrics)],
+) -> (Vec<HostCommand>, Vec<f32>) {
+    let tokens = parse_ps_program(source)
+        .unwrap_or_else(|error| panic!("parse show source failed: {error:?}\nsource: {source}"));
+    let program = compile_program(&tokens);
+    let mut vm = match mode {
+        VmMode::PostScript => Vm::<()>::default(),
+        VmMode::Type4 => Vm::new_type4(),
+    };
+    for (id, metrics) in fonts {
+        vm.define_font(*id, metrics.clone());
+    }
+    vm.push(Value::Number(0.0));
+    vm.push_compiled(program);
+    let outcome = vm.run().expect("run VM show program");
+    assert!(
+        matches!(outcome, RunOutcome::Completed | RunOutcome::PageBoundary),
+        "unexpected VM outcome {outcome:?} for {source}"
+    );
+    let commands = vm.host_commands().to_vec();
+    let host = HostRegister::ALL
+        .iter()
+        .map(|register| vm.read_host(*register))
+        .collect();
+    (commands, host)
+}
+
+fn jit_state_with_fonts(
+    source: &str,
+    mode: VmMode,
+    fonts: &[(u32, FontMetrics)],
+) -> (Vec<(u16, u16, [f32; 8])>, Vec<f32>) {
+    let tokens = parse_ps_program(source).expect("parse show source");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, fonts)
+        .unwrap_or_else(|error| panic!("compile show source {source}: {error}"));
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .unwrap_or_else(|error| panic!("instantiate {source}: {error}"));
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &0.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1),
+        )
+        .expect("eval"),
+        0,
+        "eval failed for {source} mode {mode:?}"
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    let command_count = u32::from_le_bytes(word);
+    let mut commands = Vec::with_capacity(command_count as usize);
+    for index in 0..command_count {
+        let base = host_command_addr(0, index) as usize;
+        memory.read(&store, base, &mut word).unwrap();
+        let header = u32::from_le_bytes(word);
+        let opcode = (header & 0xffff) as u16;
+        let argc = (header >> 16) as u16;
+        let mut args = [0.0f32; 8];
+        for (slot, value) in args.iter_mut().enumerate() {
+            let mut bytes = [0u8; 4];
+            memory
+                .read(&store, base + 4 + slot * 4, &mut bytes)
+                .unwrap();
+            *value = f32::from_le_bytes(bytes);
+        }
+        commands.push((opcode, argc, args));
+    }
+    let host = HostRegister::ALL
+        .iter()
+        .map(|register| {
+            let mut bytes = [0u8; 4];
+            memory
+                .read(
+                    &store,
+                    host_register_addr(0, *register) as usize,
+                    &mut bytes,
+                )
+                .unwrap();
+            f32::from_le_bytes(bytes)
+        })
+        .collect();
+    (commands, host)
+}
+
+fn hex_string(bytes: &[u8]) -> String {
+    let mut out = String::from("<");
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out.push('>');
+    out
 }
 
 fn close(a: f32, b: f32) -> bool {
@@ -875,6 +989,105 @@ fn vm_and_jit_agree_on_dynamic_names_and_forall_mutation() {
                 close(*left, *right),
                 "forall case {case} output {index}: vm={left:?} jit={right:?}\nsource: {source}"
             );
+        }
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_show_programs() {
+    let mut rng = Rng(0x5a0e_7e57_f00d_1234);
+    for case in 0..48 {
+        let shape = 1 + rng.below(4) as u8;
+        let vertical = shape >= 3 && rng.below(4) == 0;
+        let font_id = 1 + rng.below(3) as u32;
+        let count = if shape == 1 { 256 } else { 65_536 };
+        let default_width = if rng.below(3) == 0 { 0.0 } else { 0.5 };
+        let mut widths = vec![default_width; count];
+        for _ in 0..12 {
+            let code = rng.below(count);
+            widths[code] = (rng.below(9) as f32 - 2.0) * 0.25;
+        }
+        let metrics = if shape <= 2 {
+            FontMetrics::new_with_code_bytes(widths, default_width, shape)
+        } else {
+            FontMetrics::new_with_encoding(widths, default_width, shape, vertical)
+        };
+        let fonts = vec![(font_id, metrics)];
+
+        let length = rng.below(8);
+        let mut bytes = Vec::with_capacity(length);
+        for _ in 0..length {
+            bytes.push((rng.next() & 0xff) as u8);
+        }
+        let chosen_font = if rng.below(5) == 0 { 9 } else { font_id };
+        let mut parts = vec![
+            format!("{chosen_font} setfontid"),
+            format!("{} setfontsize", 1 + rng.below(30)),
+            format!("{} setcharspacing", rng.below(5) as i32 - 1),
+            format!("{} setwordspacing", rng.below(7)),
+            format!("{} sethorizontalscale", 50 + rng.below(120)),
+            format!(
+                "{} {} {} {} {} {} settextmatrix",
+                1 + rng.below(3) as i32 - 2,
+                rng.below(5) as i32 - 2,
+                rng.below(5) as i32 - 2,
+                1 + rng.below(3) as i32 - 2,
+                10 + rng.below(40),
+                20 + rng.below(40),
+            ),
+        ];
+        let saved = rng.below(2) == 0;
+        if saved {
+            parts.push("gsave".to_string());
+            parts.push(format!("{} setfontsize", 2 + rng.below(20)));
+            parts.push(format!("{} setcharspacing", rng.below(4) as i32 - 1));
+            parts.push(format!("{} sethorizontalscale", 25 + rng.below(150)));
+        }
+        parts.push(format!("{} show", hex_string(&bytes)));
+        if saved {
+            parts.push("grestore".to_string());
+        }
+        if rng.below(2) == 0 {
+            parts.push(format!("{} show", hex_string(&bytes)));
+        }
+        let body = parts.join(" ");
+        let source = if rng.below(3) == 0 {
+            format!("/p {{ {body} }} def /p load exec")
+        } else {
+            body
+        };
+
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let (vm_commands, vm_host) = vm_state_with_fonts(&source, mode, &fonts);
+            let (jit_commands, jit_host) = jit_state_with_fonts(&source, mode, &fonts);
+            assert_eq!(
+                jit_commands.len(),
+                vm_commands.len(),
+                "case {case} mode {mode:?} shape {shape} command count\nsource: {source}"
+            );
+            for (index, (vm_command, jit_command)) in
+                vm_commands.iter().zip(jit_commands.iter()).enumerate()
+            {
+                assert_eq!(
+                    jit_command.0, vm_command.opcode,
+                    "case {case} mode {mode:?} command {index} opcode\nsource: {source}"
+                );
+                assert_eq!(
+                    jit_command.2.map(f32::to_bits),
+                    vm_command.args.map(f32::to_bits),
+                    "case {case} mode {mode:?} command {index} args\nsource: {source}\nvm: {vm_command:?}\njit: {jit_command:?}"
+                );
+            }
+            for (register, (vm_value, jit_value)) in HostRegister::ALL
+                .iter()
+                .zip(vm_host.iter().zip(jit_host.iter()))
+            {
+                assert_eq!(
+                    jit_value.to_bits(),
+                    vm_value.to_bits(),
+                    "case {case} mode {mode:?} register {register:?}\nsource: {source}"
+                );
+            }
         }
     }
 }
