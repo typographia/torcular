@@ -1248,10 +1248,11 @@ fn tagged_heap_edge_cases() {
     );
 }
 
-fn vm_page_state_with_fonts(
+fn vm_page_state_with_fonts_and_context(
     source: &str,
     mode: VmMode,
     fonts: &[(u32, FontMetrics)],
+    context: Option<&ContextRegisters>,
 ) -> (Vec<HostCommand>, Vec<f32>, Vec<f32>) {
     let tokens = parse_ps_program(source).expect("parse VM page source");
     let program = compile_program(&tokens);
@@ -1259,6 +1260,11 @@ fn vm_page_state_with_fonts(
         VmMode::PostScript => Vm::<()>::default(),
         VmMode::Type4 => Vm::new_type4(),
     };
+    if let Some(context) = context {
+        for register in ContextRegister::ALL {
+            vm.write_context(register, context.read(register));
+        }
+    }
     for (id, metrics) in fonts {
         vm.define_font(*id, metrics.clone());
     }
@@ -1284,8 +1290,18 @@ fn vm_page_state_with_fonts(
 fn jit_page_state(
     compiled: &Compiled,
     inputs: usize,
+    outputs: usize,
+    data: &[f32],
+) -> (Vec<(u16, u16, [f32; 8])>, Vec<f32>, Vec<f32>) {
+    jit_page_state_with_context(compiled, inputs, outputs, data, None)
+}
+
+fn jit_page_state_with_context(
+    compiled: &Compiled,
+    inputs: usize,
     _outputs: usize,
     data: &[f32],
+    context: Option<&ContextRegisters>,
 ) -> (Vec<(u16, u16, [f32; 8])>, Vec<f32>, Vec<f32>) {
     assert_eq!(data.len() % inputs, 0);
     let engine = wasmi::Engine::default();
@@ -1296,12 +1312,14 @@ fn jit_page_state(
         .instantiate_and_start(&mut store, &module)
         .expect("instantiate");
     let memory = instance.get_memory(&store, "memory").expect("memory");
-    for register in [ContextRegister::MatrixA, ContextRegister::MatrixD] {
+    let default_context = ContextRegisters::default();
+    let context = context.unwrap_or(&default_context);
+    for register in ContextRegister::ALL {
         memory
             .write(
                 &mut store,
                 context_register_addr(0, register) as usize,
-                &1.0f32.to_le_bytes(),
+                &context.read(register).to_le_bytes(),
             )
             .unwrap();
     }
@@ -1367,12 +1385,23 @@ fn assert_page_state_matches(source: &str, mode: VmMode) {
 }
 
 fn assert_page_state_matches_with_fonts(source: &str, mode: VmMode, fonts: &[(u32, FontMetrics)]) {
+    assert_page_state_matches_with_fonts_and_context(source, mode, fonts, None);
+}
+
+fn assert_page_state_matches_with_fonts_and_context(
+    source: &str,
+    mode: VmMode,
+    fonts: &[(u32, FontMetrics)],
+    context: Option<&ContextRegisters>,
+) {
     let tokens = parse_ps_program(source).expect("parse page source");
     let program = compile_program(&tokens);
     let compiled = compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, fonts)
         .expect("compile");
-    let (vm_commands, vm_context, vm_host) = vm_page_state_with_fonts(source, mode, fonts);
-    let (jit_commands, jit_context, jit_host) = jit_page_state(&compiled, 1, 1, &[0.0]);
+    let (vm_commands, vm_context, vm_host) =
+        vm_page_state_with_fonts_and_context(source, mode, fonts, context);
+    let (jit_commands, jit_context, jit_host) =
+        jit_page_state_with_context(&compiled, 1, 1, &[0.0], context);
     assert_eq!(
         jit_commands.len(),
         vm_commands.len(),
@@ -2306,5 +2335,124 @@ fn dynamic_names_and_operator_aliases_match_vm_in_both_modes() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn showimageid_matches_vm_with_context_and_commands() {
+    let mut context = ContextRegisters::default();
+    context.write(ContextRegister::MatrixA, 2.5);
+    context.write(ContextRegister::MatrixB, 0.25);
+    context.write(ContextRegister::MatrixC, -0.5);
+    context.write(ContextRegister::MatrixD, 3.0);
+    context.write(ContextRegister::MatrixE, 12.0);
+    context.write(ContextRegister::MatrixF, -4.0);
+    let sources = [
+        "7 showimageid",
+        "1 2 3 4 5 6 concat 9 showimageid",
+        "0.5 2 1.5 3 10 20 concat 9.9 showimageid",
+        "/p { 7 showimageid } def /p load exec",
+        "/p { 2 0 0 2 5 6 concat 7 showimageid } def /p load exec",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts_and_context(source, mode, &[], Some(&context));
+        }
+    }
+
+    let source = "7 showimageid";
+    let tokens = parse_ps_program(source).expect("parse showimageid");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_for_mode(&program, 1, 1, MemoryMode::Owned, VmMode::PostScript)
+        .expect("compile showimageid");
+    let (commands, _, _) = jit_page_state_with_context(&compiled, 1, 1, &[0.0], Some(&context));
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].0, HostCommandOpcode::ShowImage as u16);
+    assert_eq!(commands[0].1, 8);
+    assert_eq!(
+        commands[0].2.map(f32::to_bits),
+        [7.0f32, 2.5, 0.25, -0.5, 3.0, 12.0, -4.0, 0.0,].map(f32::to_bits)
+    );
+
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        let (status, _) = eval_status_for_mode("{7 /showimageid exec}", 1, 1, &[0.0], mode);
+        let expected = match mode {
+            VmMode::Type4 => 0,
+            VmMode::PostScript => EVAL_ERROR_UNDEFINED,
+        };
+        assert_eq!(status, expected, "literal exec in {mode:?}");
+    }
+}
+
+#[test]
+fn image_dictionary_operator_is_rejected_for_vm_fallback() {
+    let source = "<< /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image";
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert!(matches!(
+            compile_with_mode(source, 1, 1, MemoryMode::Owned, mode),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}
+
+#[test]
+fn setfont_matches_vm_for_baked_fonts_and_shapes() {
+    let mut widths = vec![0.0f32; 256];
+    widths[b' ' as usize] = 0.25;
+    widths[b'A' as usize] = 0.5;
+    widths[b'B' as usize] = 1.0;
+    let fonts = vec![(1, FontMetrics::new_with_code_bytes(widths, 7.0, 1))];
+    let sources = [
+        "1 setfont 10 setfontsize (AB) show",
+        "1.9 setfont 10 setfontsize (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1.9 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 2 >> setfont (\\001\\002) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 2 >> setfont (\\001\\002) show << /FontId 1 /CodeBytes 1 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 2.9 >> setfont (\\001\\002) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeLength 2 >> setfont (\\001\\002) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 1 /CodeLength 2 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 3 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId /x >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /Other 1 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 2 >> setfont gsave 5 setfontsize (\\001\\002) show grestore (\\001\\002) show",
+        "/p { (\\001\\002) show } def 1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 2 >> setfont /p load exec",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+}
+
+#[test]
+fn setfont_rejects_dynamic_and_unbaked_cases_for_vm_fallback() {
+    let fonts = vec![(1, FontMetrics::new_with_code_bytes(vec![0.0; 256], 0.0, 1))];
+    let sources = [
+        "2 setfont",
+        "1 2 /setfont exec",
+        "/p { 1 setfont } def /p load exec",
+        "<< /FontId 2 >> setfont",
+        "1 2 add setfont",
+        "<< /FontId 2 index >> setfont",
+        "<< /FontId 1 /CodeBytes 4 index >> setfont",
+        "/d << /FontId 1 >> def /d load setfont",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert!(
+                matches!(
+                    compile_with_mode_and_fonts(source, 1, 1, MemoryMode::Owned, mode, &fonts,),
+                    Err(Error::Unsupported(_))
+                ),
+                "expected setfont rejection for {source} in {mode:?}"
+            );
+        }
+    }
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert!(matches!(
+            compile_with_mode("1 setfont", 1, 1, MemoryMode::Owned, mode),
+            Err(Error::Unsupported(_))
+        ));
     }
 }

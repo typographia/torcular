@@ -8,13 +8,14 @@ use std::sync::Arc;
 use torcular_content::ps_egraph::optimize_program;
 use torcular_content::ps_ir::PsProgram;
 use torcular_content::ps_vm::{
-    compile_program, parse_ps_program, FontMetrics, HostCommand, HostRegister, RunOutcome, Value,
-    Vm, VmMode,
+    compile_program, parse_ps_program, ContextRegister, FontMetrics, HostCommand, HostRegister,
+    RunOutcome, Value, Vm, VmMode,
 };
 use torcular_ps_jit::{
-    compile_ir, compile_ir_for_mode_with_fonts, compile_with_mode, host_command_addr,
-    host_command_count_addr, host_register_addr, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
-    EVAL_ERROR_RECURSION_DEPTH, INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY, OUTPUT_OFFSET,
+    compile_ir, compile_ir_for_mode_with_fonts, compile_with_mode, context_register_addr,
+    host_command_addr, host_command_count_addr, host_register_addr, MemoryMode,
+    EVAL_ERROR_COMMAND_QUEUE, EVAL_ERROR_RECURSION_DEPTH, INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY,
+    OUTPUT_OFFSET,
 };
 
 struct Rng(u64);
@@ -320,6 +321,15 @@ fn jit_state_with_fonts(
         .instantiate_and_start(&mut store, &module)
         .unwrap_or_else(|error| panic!("instantiate {source}: {error}"));
     let memory = instance.get_memory(&store, "memory").expect("memory");
+    for register in [ContextRegister::MatrixA, ContextRegister::MatrixD] {
+        memory
+            .write(
+                &mut store,
+                context_register_addr(0, register) as usize,
+                &1.0f32.to_le_bytes(),
+            )
+            .unwrap();
+    }
     memory
         .write(&mut store, INPUT_OFFSET as usize, &0.0f32.to_le_bytes())
         .unwrap();
@@ -1020,8 +1030,21 @@ fn vm_and_jit_agree_on_generated_show_programs() {
             bytes.push((rng.next() & 0xff) as u8);
         }
         let chosen_font = if rng.below(5) == 0 { 9 } else { font_id };
+        let wrap_proc = rng.below(3) == 0;
+        let font_command = if !wrap_proc && rng.below(3) == 0 && chosen_font == font_id {
+            match rng.below(3) {
+                0 => format!("{chosen_font} setfont"),
+                1 => format!("<< /FontId {chosen_font} >> setfont"),
+                _ => format!(
+                    "<< /FontId {chosen_font} /CodeBytes {} >> setfont",
+                    1 + rng.below(2)
+                ),
+            }
+        } else {
+            format!("{chosen_font} setfontid")
+        };
         let mut parts = vec![
-            format!("{chosen_font} setfontid"),
+            font_command,
             format!("{} setfontsize", 1 + rng.below(30)),
             format!("{} setcharspacing", rng.below(5) as i32 - 1),
             format!("{} setwordspacing", rng.below(7)),
@@ -1051,7 +1074,7 @@ fn vm_and_jit_agree_on_generated_show_programs() {
             parts.push(format!("{} show", hex_string(&bytes)));
         }
         let body = parts.join(" ");
-        let source = if rng.below(3) == 0 {
+        let source = if wrap_proc {
             format!("/p {{ {body} }} def /p load exec")
         } else {
             body
@@ -1076,6 +1099,58 @@ fn vm_and_jit_agree_on_generated_show_programs() {
                     jit_command.2.map(f32::to_bits),
                     vm_command.args.map(f32::to_bits),
                     "case {case} mode {mode:?} command {index} args\nsource: {source}\nvm: {vm_command:?}\njit: {jit_command:?}"
+                );
+            }
+            for (register, (vm_value, jit_value)) in HostRegister::ALL
+                .iter()
+                .zip(vm_host.iter().zip(jit_host.iter()))
+            {
+                assert_eq!(
+                    jit_value.to_bits(),
+                    vm_value.to_bits(),
+                    "case {case} mode {mode:?} register {register:?}\nsource: {source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_showimageid_programs() {
+    let mut rng = Rng(0x1a3e_6701_2b4c_5d6e);
+    for case in 0..32 {
+        let image_id = rng.below(12) as i32 - 1;
+        let matrix = [
+            (rng.below(9) as i32 - 4) as f32 * 0.5,
+            (rng.below(9) as i32 - 4) as f32 * 0.25,
+            (rng.below(9) as i32 - 4) as f32 * 0.5,
+            (rng.below(9) as i32 - 4) as f32 * 0.25,
+            (rng.below(21) as i32 - 10) as f32,
+            (rng.below(21) as i32 - 10) as f32,
+        ];
+        let source = format!(
+            "{} {} {} {} {} {} concat {image_id} showimageid",
+            matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]
+        );
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let (vm_commands, vm_host) = vm_state_with_fonts(&source, mode, &[]);
+            let (jit_commands, jit_host) = jit_state_with_fonts(&source, mode, &[]);
+            assert_eq!(
+                jit_commands.len(),
+                vm_commands.len(),
+                "case {case} mode {mode:?} command count\nsource: {source}"
+            );
+            for (index, (vm_command, jit_command)) in
+                vm_commands.iter().zip(jit_commands.iter()).enumerate()
+            {
+                assert_eq!(
+                    jit_command.0, vm_command.opcode,
+                    "case {case} mode {mode:?} command {index} opcode\nsource: {source}"
+                );
+                assert_eq!(
+                    jit_command.2.map(f32::to_bits),
+                    vm_command.args.map(f32::to_bits),
+                    "case {case} mode {mode:?} command {index} args\nsource: {source}"
                 );
             }
             for (register, (vm_value, jit_value)) in HostRegister::ALL

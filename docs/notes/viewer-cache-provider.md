@@ -38,8 +38,8 @@ Page content and page snapshots reuse the same provider with their own
 prefixes (see `crates/torcular-web/examples/ps-page-cache.js`):
 
 ```text
-ps-content|<sourceKey>|<side>|<page>    # serialized PSPC v8 PageContent bytes
-ps-snapshot|<sourceKey>|<side>|<page>   # serialized PSPS v5 PageSnapshot bytes
+ps-content|<sourceKey>|<side>|<page>    # serialized PSPC v9 PageContent bytes
+ps-snapshot|<sourceKey>|<side>|<page>   # serialized PSPS v6 PageSnapshot bytes
 ```
 
 `side` is `original` or `translated`.  Values are `Uint8Array`; the viewer
@@ -48,7 +48,7 @@ as thin wrappers over `state.cacheProvider`, so page-jump caching shares the
 same IndexedDB/memory backend, prefix-scoped `stats()`/`clear()` and host
 provider replacement as thumbnails.
 
-`TorcularDocument.pageContent(page)` returns minimal `PSPC` v8 bytes for a
+`TorcularDocument.pageContent(page)` returns minimal `PSPC` v9 bytes for a
 1-based PDF page (content lowered to the VM with resolved page fonts/images).
 Lazy/ranged documents resolve the page closure first, so PS mode can keep
 random access; XObject terminal image codecs/masks are predecoded through

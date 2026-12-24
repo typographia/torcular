@@ -125,11 +125,20 @@ Supported today:
   eight arguments (`font_id, a, b, c, d, e, f, code`) and advances the text
   matrix with the VM's char spacing, word spacing (`0x20` only for shape 1),
   horizontal scale and vertical-axis rules.  Missing font ids use the VM's
-  missing-metrics behavior (one-byte codes, width 0).  `setfont` / dynamic font
-  definitions are rejected at compile time (including through operator-name
-  aliases), as are raw code shapes outside `1..=4` and tables requiring more
-  than `MAX_BAKED_FONT_RUNS = 8192` non-default width runs, so callers fall back
-  to the VM.  Type 4 mode also emits `ShowText` commands, matching the VM.
+  missing-metrics behavior (one-byte codes, width 0).  Static `setfont`
+  operands (numeric id or a literal dictionary with `/FontId` and optional
+  `/CodeBytes`/`/CodeLength`) switch the baked font id and source-code shape
+  at runtime, matching VM commands and advances; runtime/dynamic `setfont`
+  operands reject at compile time (including through operator-name aliases),
+  as do font definitions, raw code shapes outside `1..=4` and tables requiring
+  more than `MAX_BAKED_FONT_RUNS = 8192` non-default width runs, so callers
+  fall back to the VM.  Type 4 mode also emits `ShowText` commands, matching
+  the VM.
+- Images: `showimageid` executes through the VM dynamic-name path, pops the
+  image id, and emits `ShowImage` arguments `[id, a, b, c, d, e, f, 0]` from
+  the current context matrix registers with the same queue/error handling in
+  Type 4 and PostScript modes.  The PS `image` dictionary operator still
+  rejects at compile time so callers keep the VM fallback.
 - JIT-target page content is serializable with `compile_page_content` /
   `restore_page_content` (`PageContent` + `JitPageState`, optional precompiled
   wasm bytes); the same `PageContent` type carries VM-target page snapshots
@@ -301,12 +310,13 @@ numeric).
 
 Rejected (caller keeps the interpreter):
 
-- unknown operators, `setfont` / dynamic font definitions, `show` without a
-  baked font table, fonts whose raw code shape is outside `1..=4` or whose
-  width tables exceed the baked-run budget; dynamic procedure bodies using
-  unsupported operators (rejected at compile time when reachable from a
-  runtime dispatch site); runtime operator aliases without a compiled helper
-  (undefined-name behavior instead of executing the operator).
+- unknown operators, dynamic/runtime `setfont` or font definitions, the
+  `image` dictionary operator, `show` without a baked font table, fonts whose
+  raw code shape is outside `1..=4` or whose width tables exceed the
+  baked-run budget; dynamic procedure bodies using unsupported operators
+  (rejected at compile time when reachable from a runtime dispatch site);
+  runtime operator aliases without a compiled helper (undefined-name behavior
+  instead of executing the operator).
 - stack-heavy `repeat` bodies, and programs that exceed the fixed 512 KiB
   tagged heap / 64 dictionary stack / 32 save-frame limits (numeric Type 4
   programs never touch that heap).
@@ -582,6 +592,6 @@ Still open:
   presence mask via `text_presence_addr`).  A direct content-to-scratch state
   initializer is still an API gap on the `PageContent` side.
 - `show` bakes the `FontMetrics` table it receives; runtime `define_font`
-  changes, `setfont` dictionary code-shape switches, and font tables exceeding
-  `MAX_BAKED_FONT_RUNS` remain VM-only fallbacks.
+  changes, dynamic `setfont` operands, the `image` dictionary operator, and
+  font tables exceeding `MAX_BAKED_FONT_RUNS` remain VM-only fallbacks.
 - Full Ghostscript/PostScript remains out of scope.
