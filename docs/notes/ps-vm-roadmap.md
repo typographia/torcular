@@ -252,9 +252,15 @@ host protocol.
       rect and rotation/no-rotate handling; `B`/`B*`/`b`/`b*` lower to
       `FillStroke=42`/`EofillStroke=43` (Canvas2D replays fill then stroke
       from one path in the same optional mask layer, including inside tiling
-      pattern cells and soft-mask groups).  Generated FreeText and
-      widget appearances still reject to fallback because they need font/glyph
-      generation.
+      pattern cells and soft-mask groups).
+- [x] Generated FreeText and widget annotation appearances: the shared legacy
+      generator's content lowers with converted ExtGState resources and
+      registered VM font ids (page/AcroForm `/DR` or Helvetica fallback,
+      including FreeText `/RC` rich-text runs), `/NeedAppearances` regenerates
+      widgets ahead of stored `/AP`, and `Tx`/`Btn`/`Ch` fields cover text,
+      check/radio/push buttons, combos and list boxes; `BMC`/`EMC` marked
+      content is ignored.  Generated appearances that need a Type3 font still
+      reject to fallback.
 - [x] `showpage` emits the numeric `ShowPage` host command and stops the
       VM/JIT sample; the page counter and context/host banks travel with
       checkpoints/page snapshots.
@@ -324,16 +330,18 @@ the legacy `interp` path.
       visibility flags, `/Rect`/`/BBox`/`/Matrix`, `/AS` state, page rotation
       and OCG filtering.  Lab custom whitepoints and ICC/Cal profile
       conversion remain rejected/approximated; generated FreeText and widget
-      appearances without a usable `/AP` still fall back.
+      appearances now lower, while generated Type3-font appearances still fall
+      back.
 - [ ] Full PDF content lowering to VM tokens/dictionaries (Ghostscript-style
       PDF interpreter model), including colour spaces, ExtGState, fonts,
       images and resource dictionaries on `dicts`.
 - [x] Lower Type3 CharProcs and stored annotation appearance frames in the VM
       slice (inline lowering with bounded recursion; annotation visibility,
-      placement, state and resources) and generated vector annotation
-      appearances.  Generated FreeText/widget appearances and appearance
-      `/Group` transparency remain out of scope; full VM execution frames
-      without Rust recursion remain under the next bullet.
+      placement, state and resources), generated vector annotation
+      appearances, and generated FreeText/widget appearances.  Appearance
+      `/Group` transparency and generated Type3-font appearances remain out of
+      scope; full VM execution frames without Rust recursion remain under the
+      next bullet.
 - [ ] Resource scopes, graphics-state stack and Forms as VM execution frames
       (no Rust recursion).  Colour-space/ExtGState/Form lowering is inlined at
       compile time.
@@ -461,7 +469,9 @@ for colour spaces (device/Cal/ICC/Indexed/Lab/Separation/DeviceN), ExtGState
 images (converter plus rasterizer-predecoded XObject/inline terminal images
 and masks), non-rasterizer 1/2/4/8/16-bit raw/XObject/inline images, image
 masks and raw grayscale SMask alpha, axial/radial shadings, sampled/mesh
-raster shadings and `/PatternType 2` shading patterns; lazy/ranged documents
+raster shadings and `/PatternType 2` shading patterns, Type3 CharProcs and
+stored/generated annotation appearances (vector shapes, FreeText and widgets);
+lazy/ranged documents
 resolve the page closure before lowering PSPC;
 JS `TorcularPsVm` bridge with host register/command access,
 `runRenderCommands` state snapshots, `sourceMap`, `imageInfo`
@@ -490,7 +500,7 @@ and remaining image/device operators; embedded glyph faces/shaping;
 codec-image masks/non-device colour spaces/CMYK SMask; tiling tile-cell
 shading/nested-pattern/inline-image fallback and tile-text clipping-mode limits;
 soft-mask group shading/pattern/nested-mask fallback and per-mark masking of
-inlined forms; generated FreeText/widget appearances, appearance
+inlined forms; generated Type3-font appearances, appearance
 `/Group` transparency and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
 coverage (the expanded suite has 5 documented ignored engine/reference gaps)
 and the pre-existing Adobe PubSec encryption gate (now classified as
