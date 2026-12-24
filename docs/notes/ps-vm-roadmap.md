@@ -230,8 +230,9 @@ host protocol.
       clipping, cached device-resolution surfaces, tint, alpha/blend and stroke
       CanvasPattern transforms.  Tile cells replay shadings (opcodes 34-36),
       tiling patterns (opcodes 38/39, depth-capped nested patterns), inline
-      images (`ShowImage`) and combined fill+stroke, merging cell
-      fonts/images/shadings/patterns into the page tables; soft masks,
+      images (`ShowImage`), combined fill+stroke and soft masks (opcodes 40/41
+      with tile-sized mask scopes), merging cell
+      fonts/images/shadings/patterns/soft-masks into the page tables;
       page-device commands, recursive pattern cycles and malformed content
       reject to fallback.  Serialized in `PSVC` v15 / `PSPS` v12 / `PSPC` v14.
 - [x] ExtGState soft-mask slice: `/SMask` dictionaries parse `/S` alpha or
@@ -244,9 +245,10 @@ host protocol.
       v14).  Append-only host commands 40/41 select/clear the mask and
       JS `softMaskInfo(id)` exposes the table; Canvas2D renders alpha or
       luminosity masks (Rec.601 luma over `/BC`, transfer applied) into a
-      cached page surface, masks each mark's own layer with `destination-in`
-      and composites the masked result normally over the backdrop, preserving
-      save/restore and alpha/blend/shading/tiling-pattern marks.
+      cached surface scoped to the base matrix and size (page or tile cell),
+      masks each mark's own layer with `destination-in` and composites the
+      masked result normally over the backdrop, preserving save/restore and
+      alpha/blend/shading/tiling-pattern marks.
 - [x] Generated vector annotation appearances: `/Text` note icons,
       Square/Circle boxes, Ink strokes, Redact outlines and
       Highlight/Underline/Squiggly/StrikeOut quads lower the shared legacy
@@ -501,9 +503,8 @@ violations.
 
 Open: JIT runtime font-definition changes, the `image` dictionary operator
 and remaining image/device operators; embedded glyph faces/shaping;
-codec-image masks/non-device colour spaces/CMYK SMask; tiling tile-cell
-soft-mask fallback and per-mark masking of inlined forms; conservative
-glyph-box approximation for
+codec-image masks/non-device colour spaces/CMYK SMask; per-mark masking of
+inlined forms; conservative glyph-box approximation for
 text clipping modes 4-7 (shared with the page renderer); appearance `/Group`
 transparency and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
 coverage (the expanded suite has 5 documented ignored engine/reference gaps)
