@@ -12,8 +12,8 @@ use torcular_ps_jit::{
     host_command_count_addr, host_register_addr, page_count_addr, parse, restore_page_content,
     sample_count_addr, sample_period_addr, sample_ring_addr, sample_ring_count_addr,
     CompileOptions, Compiled, Error, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
-    EVAL_ERROR_RECURSION_DEPTH, INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY, OUTPUT_OFFSET,
-    SCRATCH_BYTES,
+    EVAL_ERROR_RECURSION_DEPTH, EVAL_ERROR_TYPE, INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY,
+    OUTPUT_OFFSET, SCRATCH_BYTES,
 };
 
 fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
@@ -1770,6 +1770,32 @@ fn runtime_procedure_values_match_vm_in_both_modes() {
             &[2.0, -1.0],
         ),
         (
+            "{/p { dup 0 gt { 1 sub } { exit } ifelse } def /p load loop}",
+            1,
+            1,
+            &[5.0, 0.0, -1.0],
+        ),
+        (
+            "{/p {2 mul} def 1 1 3 /p load for}",
+            1,
+            3,
+            &[0.0],
+        ),
+        ("{/p {1 2 add} def /p load stopped}", 1, 2, &[0.0]),
+        (
+            "{/p {2 mul} def [1 2 3] /p load forall}",
+            1,
+            3,
+            &[0.0],
+        ),
+        ("{/p {1 add} def (AB) /p load forall}", 1, 2, &[0.0]),
+        (
+            "{/p { exch pop } def << /b 2 /a 1 /c 3 >> /p load forall}",
+            1,
+            3,
+            &[0.0],
+        ),
+        (
             "{/p {1 add} def /q {2 mul} def /p load /q load exch pop exec}",
             1,
             1,
@@ -1835,12 +1861,11 @@ fn runtime_procedure_support_and_precise_rejections() {
         VmMode::Type4,
     )
     .is_ok());
-    // Unbounded loop/for/stopped/forall bodies remain precise rejections.
+    // Operators that are still outside the helper ABI remain precise
+    // compile-time rejections when reachable from runtime dispatch.
     for source in [
-        "{/p { {1 add} loop } def /p load exec}",
-        "{/p { 1 2 3 { add } for } def /p load exec}",
-        "{/p { {1 add} stopped } def /p load exec}",
-        "{/p { { add } forall } def /p load exec}",
+        "{/p { (abc) show } def /p load exec}",
+        "{/p { 1 2 setfont } def /p load exec}",
     ] {
         assert!(
             matches!(
@@ -1917,6 +1942,10 @@ fn runtime_procedure_commands_match_vm_in_both_modes() {
         "{/a {2 setlinewidth} def /b {3 setlinecap} def true /a load /b load ifelse}",
         "{/p {3 {1 setlinewidth} repeat} def /p load exec}",
         "{/p {true {2 setlinewidth} {3 setlinecap} ifelse} def /p load exec}",
+        "{/p {dup 0 gt {1 sub 2 setlinewidth} {exit} ifelse} def 4 /p load loop}",
+        "{/p {2 setlinewidth} def 1 1 3 /p load for}",
+        "{/p {2 setlinewidth pop} def [1 2 3] /p load forall}",
+        "{/p {2 setlinewidth} def /p load stopped}",
     ];
     for source in sources {
         for mode in [VmMode::Type4, VmMode::PostScript] {
@@ -1940,4 +1969,21 @@ fn runtime_procedure_failures_return_error_codes() {
         VmMode::PostScript,
     );
     assert_eq!(status, EVAL_ERROR_COMMAND_QUEUE);
+
+    let (status, _) =
+        eval_status_for_mode("{/x 5 def /x load exec}", 1, 1, &[0.0], VmMode::PostScript);
+    assert_eq!(status, EVAL_ERROR_TYPE);
+    let (status, _) = eval_status_for_mode("{/x 5 def /x load exec}", 1, 1, &[0.0], VmMode::Type4);
+    assert_eq!(status, 0);
+    let (status, _) = eval_status_for_mode(
+        "{/p {exit} def /p load exec}",
+        1,
+        1,
+        &[0.0],
+        VmMode::PostScript,
+    );
+    assert_eq!(status, EVAL_ERROR_TYPE);
+    let (status, _) =
+        eval_status_for_mode("{/p {exit} def /p load exec}", 1, 1, &[0.0], VmMode::Type4);
+    assert_eq!(status, 0);
 }

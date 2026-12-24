@@ -41,7 +41,7 @@ Named slots (append-only numeric IDs):
   `flatness`, `stroke_adjust`, `page_rotation`, `device_dpi`, `page_box_x`,
   `page_box_y`, `page_box_width`, `page_box_height`, `output_intent`;
 - colour/compositing: `fill_color_space`/`stroke_color_space` (`1` gray,
-  `3` RGB, `4` CMYK), `blend_mode`,
+  `3` RGB, `4` CMYK), `blend_mode` (VM `setblendmode`),
   `soft_mask`, `overprint`, `fill_cyan`/`fill_magenta`/`fill_yellow`/
   `fill_black`, `stroke_cyan`/`stroke_magenta`/`stroke_yellow`/`stroke_black`;
 - text: `text_font`, `text_size`, `text_leading`, `text_rise`,

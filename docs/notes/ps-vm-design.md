@@ -39,16 +39,18 @@ names, strings, numeric constants and code ranges are numeric indices.
 `Inst` is 4 bytes (asserted at compile time), so an 8 KiB page holds 2048
 instructions.  `PsProgram::encode()`/`decode()` round-trip the exact IR as a
 little-endian byte stream (`magic PSIR`, version 3, tables, spans, then one
-4-byte word per instruction).
+4-byte word per instruction).  The opcode namespace was extended append-only
+with IDs 128-135 for alpha/blend/text-render fidelity state; instruction
+width and PSIR v3 layout are unchanged.
 
 The VM and `torcular-ps-jit` both consume `PsProgram`; the JIT no longer owns
 a second parser/token tree.  The JIT remains a core-subset compiler: it accepts
 numeric/control/graphics-state/path programs plus a tagged-heap subset
 (literal names, strings, arrays, dictionaries and `save`/`restore`), and
 supports bounded tagged runtime procedure values, dynamic
-`exec`/`if`/`ifelse`/`repeat` dispatch and host-command graphics helpers, but
-rejects executable dynamic names, helpers using `loop`/`for`/`stopped`/
-`forall`, and unsupported operators, while the VM must be able to execute every IR
+`exec`/`if`/`ifelse`/`repeat`/`loop`/`for`/`forall`/`stopped` dispatch and
+host-command graphics helpers, but rejects executable dynamic names and
+unsupported operators, while the VM must be able to execute every IR
 instruction and keeps interpreter fallback semantics for the renderer.
 `CompileOptions` selects the Type 4 (state commands suppressed) or PostScript
 (page-state command protocol) emit mode.

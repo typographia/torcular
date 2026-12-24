@@ -184,10 +184,10 @@ The module compiles each referenced procedure into an internal wasm helper
 `fn(scratch, sp, _, _) -> sp` operating on the shared operand stack, and a
 `CallProc(scratch, sp, proc_id) -> sp` helper dispatches to those functions.
 Runtime `exec` pops the value, checks the `TAG_PROC` tag and calls `CallProc`;
-non-procedure values keep the Type 4 no-op behavior (and malformed runtime
-operands are skipped rather than corrupting the stack).  Runtime `if`/`ifelse`
-pop their procedure operands and condition and dispatch the selected
-procedure.  All of this is deterministic and bounded: recursion depth is
+non-procedure values keep the Type 4 no-op behavior, while PostScript mode sets
+the runtime type error and `eval` returns `EVAL_ERROR_TYPE` (3).  Runtime
+`if`/`ifelse` pop their procedure operands and condition and dispatch the
+selected procedure.  All of this is deterministic and bounded: recursion depth is
 capped at `MAX_PROC_CALL_DEPTH = 64`; exceeding the cap sets the runtime
 error global and `eval` returns `EVAL_ERROR_RECURSION_DEPTH` (2) instead of
 silently skipping the call.  The procedure step budget remains the wasm call
@@ -195,26 +195,43 @@ graph plus the existing operand-stack/scratch limits.
 
 Dynamically dispatched procedure bodies are compiled with a dynamic operand
 stack, so they support arithmetic, stack ops, data/heap ops, `exec`,
-`if`/`ifelse`, `bind`, `save`/`restore`, and the full host-command graphics
-subset: `gsave`/`grestore`, line state (`setlinewidth`/`setmiterlimit`/
-`setlinecap`/`setlinejoin`/`setflat`/`setstrokeadjust`/`setoverprint`),
-`setdash`, gray/RGB/CMYK fill and stroke colour (including the fill/stroke
-variants), `newpath`/`moveto`/`lineto`/`curveto`/`closepath`/`rect`/`fill`/
-`eofill`/`stroke`/`clip`/`eoclip`, `concat` and `showpage`.  Runtime `repeat`
-inside a helper is supported through `CallProc`; `showpage` sets a stop flag
-that unwinds helper calls (and ultimately stops the eval sample), and the
-command stream is identical to VM PostScript/Type 4 mode.  Graphics commands
-emitted by runtime helpers are queued at runtime; if the fixed queue is
-exhausted, `eval` returns `EVAL_ERROR_COMMAND_QUEUE` (1) rather than
-silently dropping commands.  `loop`/`for`/`stopped`/`forall` remain
-unsupported inside dynamically dispatched helpers because their `exit`/stop
-control flow cannot be expressed by the bounded helper ABI.  If a program
-contains a runtime dispatch site and any referenced procedure lacks a helper,
-compilation returns `Error::Unsupported` (the caller keeps the interpreter)
-rather than silently skipping a call.  Static inlining of literal procedures
-keeps the existing path/state-command behavior unchanged.  Executable dynamic
-names (a bare `foo` token) remain rejected; `exec` of a runtime `Name` is not
-a dynamic name lookup.
+`if`/`ifelse`, `bind`, `save`/`restore`, control frames, and the full
+host-command graphics subset: `gsave`/`grestore`, line state (`setlinewidth`/
+`setmiterlimit`/`setlinecap`/`setlinejoin`/`setflat`/`setstrokeadjust`/
+`setoverprint`), `setdash`, gray/RGB/CMYK fill and stroke colour (including
+the fill/stroke variants), `newpath`/`moveto`/`lineto`/`curveto`/`closepath`/
+`rect`/`fill`/`eofill`/`stroke`/`clip`/`eoclip`, `concat` and `showpage`.
+Runtime `repeat`, `loop`, `for`, `forall` and `stopped` are supported through
+`CallProc`:
+
+- `loop` is driven by an internal `LoopProc` helper with a runtime loop-depth
+  and exit-target pair.  `exit` in a dynamically dispatched procedure sets the
+  innermost dynamic loop target and unwinds helper calls; the loop driver
+  clears the signal and breaks.  Nested dynamic loops target the innermost one,
+  matching the VM's `ExecFrame::Loop` truncation.  Exit outside any dynamic
+  loop is a Type 4 no-op and a PostScript `EVAL_ERROR_TYPE`.
+- `for` runs with the same numeric current/step/limit conditions as the static
+  path, pushing the current value before each body call.
+- `forall` supports arrays, strings and dictionaries.  Arrays/strings iterate
+  in index order (array elements keep their tagged word/string bytes become
+  numbers); dictionaries iterate in lexicographic key order via the JIT name
+  rank table, matching the VM's `BTreeMap` order.
+- `stopped` calls the body and pushes false normally; helper runtime errors
+  (recursion/command-queue/type errors) are caught, the error flag is cleared,
+  and true is pushed.  `showpage` stop signals and `exit` signals propagate
+  instead of being caught.
+
+`showpage` sets a stop flag that unwinds helper calls (and ultimately stops the
+eval sample), and the command stream is identical to VM PostScript/Type 4 mode.
+Graphics commands emitted by runtime helpers are queued at runtime; if the
+fixed queue is exhausted, `eval` returns `EVAL_ERROR_COMMAND_QUEUE` (1) rather
+than silently dropping commands.  If a program contains a runtime dispatch
+site and any referenced procedure lacks a helper, compilation returns
+`Error::Unsupported` (the caller keeps the interpreter) rather than silently
+skipping a call.  Static inlining of literal procedures keeps the existing
+path/state-command behavior unchanged.  Executable dynamic names (a bare
+`foo` token) remain rejected; `exec` of a runtime `Name` is not a dynamic name
+lookup.
 
 Output selection walks the operand stack and copies the last `outputs`
 numeric words, skipping tagged values like the VM's numeric filter (the mark
@@ -224,10 +241,9 @@ numeric).
 Rejected (caller keeps the interpreter):
 
 - unknown operators, `show`, `setfont`, fonts; executable dynamic names (a
-  bare `foo` token) and runtime `Name` lookup via `exec`; `forall`/`for`/
-  `loop` over containers; dynamic procedure bodies using `loop`/`for`/
-  `stopped`/`forall` (rejected at compile time when reachable from a runtime
-  dispatch site).
+  bare `foo` token) and runtime `Name` lookup via `exec`; dynamic procedure
+  bodies using unsupported operators (rejected at compile time when reachable
+  from a runtime dispatch site).
 - stack-heavy `repeat` bodies, and programs that exceed the fixed 512 KiB
   tagged heap / 64 dictionary stack / 32 save-frame limits (numeric Type 4
   programs never touch that heap).
@@ -253,8 +269,9 @@ Rust `f32` methods or `Math.*` instead.  `sqrt`, `abs`, `floor`, `ceil`,
 
 The module exports `eval(scratch, in_ptr, out_ptr, count) -> i32`.
 `0` means success; positive values are deterministic runtime failures
-(`1 = EVAL_ERROR_COMMAND_QUEUE`, `2 = EVAL_ERROR_RECURSION_DEPTH`, public
-constants).  A stale/patched stub still returns a negative sentinel.
+(`1 = EVAL_ERROR_COMMAND_QUEUE`, `2 = EVAL_ERROR_RECURSION_DEPTH`,
+`3 = EVAL_ERROR_TYPE`, public constants).  A stale/patched stub still returns
+a negative sentinel.
 `scratch` addresses the caller-supplied scratch region.  Numeric and
 host-state programs need `STACK_BYTES` (32 KiB); programs that touch the
 tagged heap need `SCRATCH_BYTES` (768 KiB: 32 KiB stack/state plus the
@@ -314,11 +331,12 @@ null handle.  Objects are `[kind][len/count]...`:
 The fixed runtime header at heap offset 0 (first 1024 bytes) holds the bump
 pointer, a dictionary stack (64 handles), a save stack (32 frames of `{id,
 dict snapshot, depth, undo tail}`), the undo-list head, and the next save id
-(save ids start at 1, matching the VM).  A name-length table occupies heap
-bytes `1024..16384` (up to 3840 name ids; `length` on a name value looked up
-through a dictionary/array uses it), and heap objects start at offset 16 KiB.
-The header is reset at the start of every sample (fresh heap and one empty
-user dictionary, bump pointer at 16 KiB), matching the interpreter's
+(save ids start at 1, matching the VM).  Name metadata occupies heap bytes
+`1024..32768`: a length table and a lexicographic rank table (up to 3968 name
+ids; `length` on a name value and `forall` over dictionaries use them).
+Heap objects start at offset 32 KiB.  The header is reset at the start of
+every sample (fresh heap and one empty user dictionary, bump pointer at
+32 KiB), matching the interpreter's
 per-sample Type 4 evaluation.  Mutations to dictionaries, arrays and strings
 push a 24-byte undo record before writing; `restore` unwinds to the saved undo
 tail, restores the dictionary-stack snapshot and discards the target save and

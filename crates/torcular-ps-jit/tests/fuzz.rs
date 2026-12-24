@@ -7,8 +7,11 @@
 use std::sync::Arc;
 use torcular_content::ps_egraph::optimize_program;
 use torcular_content::ps_ir::PsProgram;
-use torcular_content::ps_vm::{compile_program, parse_ps_program, RunOutcome, Value, Vm};
-use torcular_ps_jit::{compile_ir, INPUT_OFFSET, OUTPUT_OFFSET};
+use torcular_content::ps_vm::{compile_program, parse_ps_program, RunOutcome, Value, Vm, VmMode};
+use torcular_ps_jit::{
+    compile_ir, compile_with_mode, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
+    EVAL_ERROR_RECURSION_DEPTH, INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY, OUTPUT_OFFSET,
+};
 
 struct Rng(u64);
 
@@ -638,4 +641,175 @@ fn vm_and_jit_agree_on_generated_runtime_procedures() {
             );
         }
     }
+}
+
+fn vm_eval_allow_page_boundary(source: &str, inputs: &[f32], outputs: usize) -> Vec<f32> {
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let mut vm = Vm::new_type4();
+    for value in inputs {
+        vm.push(Value::Number(*value));
+    }
+    vm.push_compiled(program);
+    let outcome = vm.run().expect("run");
+    assert!(
+        matches!(outcome, RunOutcome::Completed | RunOutcome::PageBoundary),
+        "unexpected VM outcome {outcome:?}"
+    );
+    let numbers: Vec<f32> = vm.operands().iter().filter_map(Value::as_number).collect();
+    let skip = numbers.len().saturating_sub(outputs);
+    let mut out = numbers[skip..].to_vec();
+    out.resize(outputs, 0.0);
+    out
+}
+
+fn jit_status(
+    source: &str,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+    mode: VmMode,
+) -> (i32, Vec<f32>) {
+    assert_eq!(data.len() % inputs, 0);
+    let compiled = compile_with_mode(source, inputs, outputs, MemoryMode::Owned, mode)
+        .expect("compile status source");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .expect("write inputs");
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    let status = eval
+        .call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+        )
+        .expect("eval call");
+    let mut output_bytes = vec![0u8; count as usize * outputs * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
+        .expect("read outputs");
+    let values = output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect();
+    (status, values)
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_control_procedures() {
+    let mut rng = Rng(0x5a5a_1234_9876_4321);
+    let bodies = ["1 add", "2 mul", "3 sub", "neg abs", "dup mul"];
+    let base_values = [0.0f32, 1.0, -2.0, 3.5, -0.5, 2.25, -4.0, 0.75];
+    for case in 0..64 {
+        let body = bodies[rng.below(bodies.len())];
+        let input = base_values[rng.below(base_values.len())];
+        let (source, outputs) = match rng.below(4) {
+            0 => {
+                let count = rng.below(7) as i32 - 2;
+                (
+                    format!(
+                        "/p {{ dup 0 gt {{ 1 sub }} {{ exit }} ifelse }} def {count} /p load loop"
+                    ),
+                    1,
+                )
+            }
+            1 => {
+                let current = rng.below(3) as i32;
+                let limit = current + 1 + rng.below(3) as i32;
+                (
+                    format!("/p {{ {body} }} def {current} 1 {limit} /p load for"),
+                    4,
+                )
+            }
+            2 => {
+                let values: Vec<String> = (0..3)
+                    .map(|_| format!("{}", rng.below(9) as i32 - 4))
+                    .collect();
+                (
+                    format!("/p {{ {body} }} def [{}] /p load forall", values.join(" ")),
+                    4,
+                )
+            }
+            _ => (format!("/p {{ {body} }} def /p load stopped"), 2),
+        };
+        let tokens = parse_ps_program(&source)
+            .unwrap_or_else(|error| panic!("case {case} parse {error:?}\nsource: {source}"));
+        let program = compile_program(&tokens);
+        let expected = vm_eval(&source, &[input], outputs);
+        let actual = jit_eval(&program, &source, 1, outputs, &[input]);
+        assert_eq!(expected.len(), actual.len(), "case {case} source {source}");
+        for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+            assert!(
+                close(*left, *right),
+                "case {case} output {index}: vm={left:?} jit={right:?}\nsource: {source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_showpage_procedures() {
+    let mut rng = Rng(0xfeed_0bad_1234_5678);
+    let bodies = ["1 add", "2 mul", "neg", "abs"];
+    let base_values = [0.0f32, 1.0, -2.0, 3.5, -0.5, 2.25];
+    for case in 0..32 {
+        let value = base_values[rng.below(base_values.len())];
+        let body = bodies[rng.below(bodies.len())];
+        let source = format!("/p {{ {value} {body} showpage }} def /p load exec");
+        let tokens = parse_ps_program(&source)
+            .unwrap_or_else(|error| panic!("case {case} parse {error:?}\nsource: {source}"));
+        let program = compile_program(&tokens);
+        let expected = vm_eval_allow_page_boundary(&source, &[0.0], 1);
+        let actual = jit_eval(&program, &source, 1, 1, &[0.0]);
+        assert_eq!(expected.len(), actual.len(), "case {case} source {source}");
+        for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+            assert!(
+                close(*left, *right),
+                "case {case} output {index}: vm={left:?} jit={right:?}\nsource: {source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fuzz_runtime_procedure_error_statuses() {
+    let mut rng = Rng(0x0bad_5eed_dead_beef);
+    for case in 0..24 {
+        let count = rng.below(JIT_HOST_COMMAND_CAPACITY as usize + 40) as u32;
+        let source = format!("/p {{{count} {{1 setlinewidth}} repeat}} def /p load exec");
+        let (status, _) = jit_status(&source, 1, 1, &[0.0], VmMode::PostScript);
+        let expected = if count > JIT_HOST_COMMAND_CAPACITY {
+            EVAL_ERROR_COMMAND_QUEUE
+        } else {
+            0
+        };
+        assert_eq!(
+            status, expected,
+            "case {case} count {count}\nsource: {source}"
+        );
+    }
+    let (status, _) = jit_status(
+        "{/p { /p load exec } def /p load exec}",
+        1,
+        1,
+        &[0.0],
+        VmMode::PostScript,
+    );
+    assert_eq!(status, EVAL_ERROR_RECURSION_DEPTH);
 }
