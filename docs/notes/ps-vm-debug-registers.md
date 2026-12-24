@@ -75,7 +75,7 @@ fill/stroke paints the current path with it; color/line ops clear the
 respective shading paint.  The VM shading registry is populated with
 `Vm::define_shading(id, VmShading)` (axial/radial kinds plus `Raster` for
 sampled/mesh shading pixels, matrix, stops, extend flags, background, bbox; JS
-`shadingInfo(id)`) and serialized in `PSVC` v10/`PSPS` v7/`PSPC` v10.  The page-protocol state commands are emitted in
+`shadingInfo(id)`) and serialized in `PSVC` v11/`PSPS` v8/`PSPC` v10.  The page-protocol state commands are emitted in
 PostScript mode and suppressed in Type 4 mode: `gsave`/`grestore` append
 `SaveState`/`RestoreState`; `SetFill/StrokeColorSpace` args are `[space]`;
 `SetFill/StrokeColor` args are `[space, c0..c3]` (1 = gray, 3 = RGB, 4 = CMYK);
@@ -85,8 +85,14 @@ the `dash_*` host registers).  Register image samples with
 `Vm::define_image(id, ImageSpec { width, height, components, data })`
 (JS `defineImage`/`imageData`/`clearImages`); `showimageid` emits `ShowImage`
 with the current CTM.  `defineImageFiltered` registers DCT/JPX/CCITT/JBIG2
-payloads (`ImageFilter` 1-4) and `imageFilter(id)` reports the codec; image
-tables travel in `PageContent` (`PSPC` v10).
+payloads (`ImageFilter` 1-4) and `imageFilter(id)` reports the codec;
+`defineImageMask`/`ImageFilter::Mask = 5` stores 8-bit coverage (0 transparent,
+255 paints current fill colour).  `imageInfo(id)` also returns `filterName`,
+`imageMask` and `mask`.  Image tables (including mask stencils) travel in
+`PSVC` v11, `PSPS` v8 and `PageContent` (`PSPC` v10).  Non-rasterizer image
+lowering normalizes 1/2/4/8/16-bit raw samples with `/Decode` and colour-space
+conversion; raw grayscale `/SMask` combines into RGBA and image masks paint
+with the current fill colour/alpha in Canvas2D.
 The queue is part of `PSVC` checkpoints and `PSPS` page snapshots; minimal
 `PageContent` starts with an empty queue (host-level commands are re-emitted
 when the page runs).
@@ -119,7 +125,7 @@ splitter remains active), sparse width overrides for larger codes, and
 per-glyph vertical origins `(v1x, v1y)` with the `/DW2` default.  For vertical
 text the VM shifts only the emitted `ShowText` paint matrix by the origin
 vector while the text matrix advances by the vertical width.  The font table
-is serialized in `PSVC` v10/`PSPS` v7/`PSPC` v10; the code-shape byte still
+is serialized in `PSVC` v11/`PSPS` v8/`PSPC` v10; the code-shape byte still
 carries the vertical flag, with the codespace/origin metadata after the width
 table.  JS `TorcularPsVm.fontInfo(id)` returns `{id, codeBytes, vertical}` for
 the renderer (`null` when unregistered).  The Type 4 JIT tagged heap accepts
@@ -194,7 +200,7 @@ original.trace();                     // [{step, proc, pc, opcode, stackDepth}]
 original.samples();
 original.lastError();                 // null | {error, proc, pc, step, stackDepth, executionDepth, source}
 original.currentSpan();               // null | {start, end, line, column}
-original.checkpoint();                // PSVC v10 bytes
+original.checkpoint();                // PSVC v11 bytes
 original.restoreCheckpoint(bytes);
 original.readContext('fill_alpha');
 original.writeContext('fill_alpha', 0.5);
@@ -208,7 +214,7 @@ original.takeHostCommands();          // [{opcode, name, args:[...]}]
 original.runRenderCommands(1000000);// {outcome, steps, commands:[{opcode,name,args,state}]}
 original.sourceMap();                 // [{proc, pc, start, end, line, column}]
 original.imageInfo(imageId);          // {width, height, components, filter, data}
-original.pageSnapshot();              // compact PSPS v7 bytes (IR excluded)
+original.pageSnapshot();              // compact PSPS v8 bytes (IR excluded)
 original.restorePageSnapshot(bytes);  // digest checked against loaded program
 original.pageContent();               // self-contained PSPC v10 (IR + context + snapshot)
 original.pageProgramContent();        // minimal PSPC v10 (page PS + context only)
@@ -227,7 +233,7 @@ const snapshot = await viewer.pageContentCache.getSnapshot(page, 'translated');
 original and translated sides.  Cache keys include the source/document
 revision, side variant (`original`/`translated`) and page; page snapshots
 carry a 32-byte program digest that restore verifies.  `PSVC` accepts only
-v10, `PSPS` only v7 and `PSPC` only v10; old version bytes are rejected.
+v11, `PSPS` only v8 and `PSPC` only v10; old version bytes are rejected.
 `runRenderCommands(limit)` steps the VM inside wasm and returns host commands
 paired with the per-instruction register snapshot (CTM, fill/stroke colour,
 line/dash/alpha, text state, page box); `outcome` is 0 completed, 1 page

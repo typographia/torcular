@@ -39,7 +39,7 @@ prefixes (see `crates/torcular-web/examples/ps-page-cache.js`):
 
 ```text
 ps-content|<sourceKey>|<side>|<page>    # serialized PSPC v10 PageContent bytes
-ps-snapshot|<sourceKey>|<side>|<page>   # serialized PSPS v7 PageSnapshot bytes
+ps-snapshot|<sourceKey>|<side>|<page>   # serialized PSPS v8 PageSnapshot bytes
 ```
 
 `side` is `original` or `translated`.  Values are `Uint8Array`; the viewer

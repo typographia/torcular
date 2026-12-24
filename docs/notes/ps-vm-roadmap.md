@@ -51,7 +51,7 @@ graphics/PDF operators.
 - [x] Add control registers for host interaction (`host_command_count`
       read-only, `device_flags` read/write) alongside `StepLimit`,
       `DebugEnabled`, `SamplePeriod`.
-- [x] Serialize the numeric banks in `PSVC` v10 / `PSPS` v7 / `PSPC` v10 with
+- [x] Serialize the numeric banks in `PSVC` v11 / `PSPS` v8 / `PSPC` v10 with
       explicit version bumps; `ContextRegisters`/`HostRegisters` keep the
       presence-mask encoding.  Old versions are rejected.
 - [x] Expose the numeric banks through `TorcularPsVm` (`readHost`/`writeHost`/
@@ -151,7 +151,7 @@ host protocol.
       metadata, per-glyph vertical origins and vertical writing via
       `new_with_encoding`; PDF CID fonts produce dense or sparse width tables
       and `Identity-V` uses vertical widths.  VM `show` and PDF `Tj`/`TJ`
-      lowering share `FontMetrics::split_codes`; `PSVC` v10/`PSPS` v7/`PSPC`
+      lowering share `FontMetrics::split_codes`; `PSVC` v11/`PSPS` v8/`PSPC`
       v10 serialize the metadata.
 - [ ] Remaining text/font work: four-byte CMap ranges above the exact
       `ShowText` code range, the sparse `/W2` CID-0 default-origin edge case,
@@ -172,16 +172,27 @@ host protocol.
       included); the web `pageContent` bridge uses `CpuImageRasterizer`, so
       Canvas2D renders DCT/JPX/CCITT/JBIG2 and SMask-backed images without a
       JS decoder.
+- [x] Non-rasterizer image pipeline: XObject and inline raw images support
+      BitsPerComponent 1/2/4/8/16 (MSB-first packing, row padding, `/Decode`,
+      device/Indexed/Lab/Separation/DeviceN conversion), inline/XObject
+      `/ImageMask` stencils normalize to `ImageFilter::Mask = 5` 8-bit coverage
+      and paint with the current fill colour/alpha in Canvas2D, raw grayscale
+      `/SMask` combines into RGBA, and non-terminal filter chains are stripped
+      around DCT/JPX/CCITT/JBIG2 passthrough.  The VM image registry now
+      serializes in `PSVC` v11 and `PSPS` v8 (and `PSPC` v10); JS
+      `imageInfo` exposes `imageMask`/`mask`/`filterName` and `defineImageMask`.
+      Terminal codecs with non-device colour spaces, codec-image `/SMask`,
+      `/Matte` and `/Mask` colour-key/stencil arrays still reject clearly.
 - [x] PS `image` dictionary (`/Width` `/Height` `/BitsPerComponent`
       `/DataSource` `/ImageMatrix` `/Filter` `/ColorSpace`) lowers to the
       numeric image registry with codec metadata for Raw/Flate/DCT/JPX/CCITT/
-      JBIG2 payloads; image masks, colour-space filter pipelines and file IO
-      remain.
+      JBIG2 payloads; the operator still keeps its 8-bit/no-mask lowering, and
+      PS file IO remains unimplemented.
 - [x] Shading slice: VM `VmShading` registry
       (`define_shading`/`shading_spec`/`shadings`), axial/radial gradient kinds
       plus `VmShadingKind::Raster` for sampled (type 1) and mesh (types 4-7)
       shadings (bounded `Arc<[u8]>` RGBA samples, bounds, row order), serialized
-      in `PSVC` v10 / `PSPS` v7 / `PSPC` v10 and exposed to JS as
+      in `PSVC` v11 / `PSPS` v8 / `PSPC` v10 and exposed to JS as
       `shadingInfo(id)`.  PDF `/Shading` and `/PatternType 2` shading patterns
       lower through `/sh` and `/Pattern` `scn`/`SCN` (fill and stroke);
       pattern matrices anchor to the content-stream start CTM.  Append-only
@@ -248,12 +259,14 @@ the legacy `interp` path.
       resource-named colour spaces, merged with XObject image tables.
       With a host rasterizer, inline images also predecode terminal codecs,
       image masks/SMask, low bit depths and non-device spaces to raw RGBA,
-      using raw resource scopes; without a rasterizer the converter retains
-      its 8-bit fallback.  ExtGState alpha/blend and text render modes now
-      lower to the fidelity ops; axial/radial and sampled/mesh `/Shading` plus
-      `/PatternType 2` shading patterns lower through the shading registry and
-      `/Pattern` `scn`/`SCN` for fill and stroke; soft masks, tiling patterns,
-      Lab custom whitepoints, ICC/Cal profile conversion and CID/Type3 remain
+      using raw resource scopes; without a rasterizer the converter also
+      handles 1/2/4/8/16-bit samples, image masks, device/Indexed/Lab/
+      Separation/DeviceN colour conversion and raw grayscale SMask alpha.
+      ExtGState alpha/blend and text render modes now lower to the fidelity
+      ops; axial/radial and sampled/mesh `/Shading` plus `/PatternType 2`
+      shading patterns lower through the shading registry and `/Pattern`
+      `scn`/`SCN` for fill and stroke; soft masks, tiling patterns, Lab custom
+      whitepoints, ICC/Cal profile conversion and CID/Type3 remain
       rejected/approximated.
 - [ ] Full PDF content lowering to VM tokens/dictionaries (Ghostscript-style
       PDF interpreter model), including colour spaces, ExtGState, fonts,
@@ -312,7 +325,7 @@ fast, with dual original/translated VMs.
       (pipeline 6.9 ms), warm 5.8 ms (pipeline 2.8 ms), worker canvas2d cold
       9.4 ms; final recorded run 8.6/6.7 ms PS and 10.4 ms worker.  No JS or
       console errors; prefetch-driven cached jump verified.
-- [x] Cross-version policy: `PSPC` v10 (and `PSVC` v10/`PSPS` v7) reject old
+- [x] Cross-version policy: `PSPC` v10 (and `PSVC` v11/`PSPS` v8) reject old
       versions; the migration policy is documented in `ps-vm-design.md`
       ("Format version and migration policy").
 - [x] Acceptance: page jump benchmark shows fast-start from cached minimal
@@ -333,7 +346,7 @@ fast, with dual original/translated VMs.
       reclaims per-page allocations.  Array/string/dict undo remains intact.
 - [x] Numeric register serialization for page-device state
       (`ContextRegisters`/`HostRegisters`/`device_flags`/host commands in
-      `PSVC` v10, `PSPS` v7, `PSPC` v10).  The legacy `CheckpointHostCodec` slot
+      `PSVC` v11, `PSPS` v8, `PSPC` v10).  The legacy `CheckpointHostCodec` slot
       remains available for optional opaque host payloads.
 - [x] VM context/host watchpoints (`set_context_watchpoint`/
       `set_host_watchpoint`, `RunOutcome::Breakpoint`/`StepOutcome::Breakpoint`)
@@ -376,7 +389,7 @@ queue, baked-font `show` with code shapes 1..4 (plus text-register presence),
 instrumented sampling PC ring, and PostScript-mode host-state command parity
 via `CompileOptions` (37 protocol opcodes, `SetDash`, 336-byte gsave stride,
 48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
-`HostRegisters` (56) + `device_flags`; `PSVC` v10; `PSPS` v7; `PSPC` v10
+`HostRegisters` (56) + `device_flags`; `PSVC` v11; `PSPS` v8; `PSPC` v10
 minimal/full page content, fonts/images/shadings (fixed 1/2-byte, mixed
 Shift-JIS/GBK codes, embedded CMap codespaces, vertical origins/horizontal
 metrics), `PageContent::from_page_source` and
@@ -384,17 +397,19 @@ metrics), `PageContent::from_page_source` and
 for colour spaces (device/Cal/ICC/Indexed/Lab/Separation/DeviceN), ExtGState
 (line/dash/overprint/alpha/blend), text render modes, Form XObjects, inline
 images (converter plus rasterizer-predecoded XObject/inline terminal images
-and masks), axial/radial shadings, sampled/mesh raster shadings and
-`/PatternType 2` shading patterns; lazy/ranged documents resolve the page
-closure before lowering PSPC;
+and masks), non-rasterizer 1/2/4/8/16-bit raw/XObject/inline images, image
+masks and raw grayscale SMask alpha, axial/radial shadings, sampled/mesh
+raster shadings and `/PatternType 2` shading patterns; lazy/ranged documents
+resolve the page closure before lowering PSPC;
 JS `TorcularPsVm` bridge with host register/command access,
-`runRenderCommands` state snapshots, `sourceMap`, `imageInfo`, `fontInfo`
-(code shape/vertical), `shadingInfo` (axial/radial gradient and raster
-shading specs), context/host watchpoints and save GC; Canvas2D
-`ps-renderer.js` with save/restore clip tracking, crop/rotation fix, code-shape
-text decoding (WinAnsi/UTF-16BE/Shift-JIS/GBK) and vertical-origin support,
-imageDecoder hook, axial/radial gradient and raster shading fills/strokes
-plus `sh` current-clip painting, blend-mode mapping and text render modes 0-7;
+`runRenderCommands` state snapshots, `sourceMap`, `imageInfo`
+(mask/filter metadata), `fontInfo` (code shape/vertical), `shadingInfo`
+(axial/radial gradient and raster shading specs), context/host watchpoints and
+save GC; Canvas2D `ps-renderer.js` with save/restore clip tracking,
+crop/rotation fix, code-shape text decoding (WinAnsi/UTF-16BE/Shift-JIS/GBK)
+and vertical-origin support, imageDecoder hook plus mask-stencil tinting,
+axial/radial gradient and raster shading fills/strokes plus `sh` current-clip
+painting, blend-mode mapping and text render modes 0-7;
 viewer `?ps=1` page-jump render path with `createPsPagePipeline` prefetch/
 priority scheduling, per-page worker-raster fallback for unsupported pages,
 and `psMetrics()` latency/fallback harness; `tools/bench-ps-page-jump.mjs`
@@ -408,10 +423,10 @@ violations.
 Open: JIT runtime font-definition changes, the `image` dictionary operator,
 codespace/sparse/origin fonts and remaining image/device operators; four-byte
 CMap ranges above the exact `ShowText` code range and the sparse `/W2` CID-0
-default-origin edge; embedded glyph faces/shaping; image masks/colour-space
-filter pipelines/file IO; Indexed/Lab/Separation/DeviceN images without a
-rasterizer, non-8-bit inline images without a rasterizer, tiling patterns and
-soft masks, Type3/annotation VM frames and DisplayList/LayoutPage parity;
+default-origin edge; embedded glyph faces/shaping; PS `image` dictionary
+8-bit/no-mask limits, terminal codecs with non-device colour spaces,
+codec-image `/SMask`/`/Matte`/`/Mask` arrays and PS file IO; tiling patterns
+and soft masks, Type3/annotation VM frames and DisplayList/LayoutPage parity;
 broader Ghostscript differential/fuzz coverage and the pre-existing Adobe
 PubSec encryption gate failures.
 
