@@ -261,8 +261,10 @@ host protocol.
       including FreeText `/RC` rich-text runs), `/NeedAppearances` regenerates
       widgets ahead of stored `/AP`, and `Tx`/`Btn`/`Ch` fields cover text,
       check/radio/push buttons, combos and list boxes; `BMC`/`EMC` marked
-      content is ignored.  Generated appearances that need a Type3 font still
-      reject to fallback.
+      content is ignored.  Type3 `/DA` fonts convert their CharProcs and
+      legacy resource scope (fonts/ExtGStates/type3 id registry) into VM
+      Type3 font tables, so generated FreeText/widget appearances with Type3
+      fonts lower inline too (nested Type3 scopes depth-capped).
 - [x] `showpage` emits the numeric `ShowPage` host command and stops the
       VM/JIT sample; the page counter and context/host banks travel with
       checkpoints/page snapshots.
@@ -332,18 +334,16 @@ the legacy `interp` path.
       visibility flags, `/Rect`/`/BBox`/`/Matrix`, `/AS` state, page rotation
       and OCG filtering.  Lab custom whitepoints and ICC/Cal profile
       conversion remain rejected/approximated; generated FreeText and widget
-      appearances now lower, while generated Type3-font appearances still fall
-      back.
+      appearances (including Type3 `/DA` fonts) now lower.
 - [ ] Full PDF content lowering to VM tokens/dictionaries (Ghostscript-style
       PDF interpreter model), including colour spaces, ExtGState, fonts,
       images and resource dictionaries on `dicts`.
 - [x] Lower Type3 CharProcs and stored annotation appearance frames in the VM
       slice (inline lowering with bounded recursion; annotation visibility,
       placement, state and resources), generated vector annotation
-      appearances, and generated FreeText/widget appearances.  Appearance
-      `/Group` transparency and generated Type3-font appearances remain out of
-      scope; full VM execution frames without Rust recursion remain under the
-      next bullet.
+      appearances, and generated FreeText/widget appearances (including Type3
+      fonts).  Appearance `/Group` transparency remains out of scope; full VM
+      execution frames without Rust recursion remain under the next bullet.
 - [ ] Resource scopes, graphics-state stack and Forms as VM execution frames
       (no Rust recursion).  Colour-space/ExtGState/Form lowering is inlined at
       compile time.
@@ -503,8 +503,8 @@ and remaining image/device operators; embedded glyph faces/shaping;
 codec-image masks/non-device colour spaces/CMYK SMask; tiling tile-cell
 nested-pattern/soft-mask fallback; soft-mask group pattern/nested-mask fallback
 and per-mark masking of inlined forms; conservative glyph-box approximation for
-text clipping modes 4-7 (shared with the page renderer); generated Type3-font appearances, appearance
-`/Group` transparency and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
+text clipping modes 4-7 (shared with the page renderer); appearance `/Group`
+transparency and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
 coverage (the expanded suite has 5 documented ignored engine/reference gaps)
 and the pre-existing Adobe PubSec encryption gate (now classified as
 `encryption-key-required` when references also fail without a key; CLI

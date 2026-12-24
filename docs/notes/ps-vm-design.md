@@ -432,12 +432,11 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   and raw grayscale SMask alpha, 4-byte embedded-CMap codespaces (including
   `ShowTextWide`), per-glyph vertical origins, Type3 CharProc glyph lowering,
   stored annotation appearance frames, generated vector annotation
-  appearances and generated FreeText/widget appearances, tiling pattern tiles
-  and ExtGState alpha/luminosity soft-mask groups (cells also replay shadings
-  and inline images); embedded glyph faces/shaping, soft-mask group
-  pattern/nested-mask fallback, generated Type3-font appearances, appearance
-  `/Group` transparency and
-  `DisplayList`/`LayoutPage` parity are still open.  `BMC`/`EMC` marked
+  appearances and generated FreeText/widget appearances (including Type3
+  `/DA` fonts), tiling pattern tiles and ExtGState alpha/luminosity soft-mask
+  groups (cells also replay shadings and inline images); embedded glyph
+  faces/shaping, soft-mask group pattern/nested-mask fallback, appearance
+  `/Group` transparency and `DisplayList`/`LayoutPage` parity are still open.  `BMC`/`EMC` marked
   content is ignored.
 - **PostScript graphics/device gaps**: core stack/arithmetic/control,
   dictionary/array/string access, `forall`/`for`/`loop`/`exit`/`stopped`,
