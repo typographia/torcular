@@ -75,8 +75,9 @@ from one path inside the same optional soft-mask layer).
 Tiling pattern selection commands carry `[pattern_id, matrix a..f, 1]` (the
 pattern tile is exposed to JS as cached `patternInfo(id)` with bounds, steps,
 command list and coloured flag; an uncoloured pattern reads its tint from the
-current fill/stroke paint colour).  Tile cells replay shading commands 34-36
-and `ShowImage`; soft masks and nested patterns inside a cell are rejected.
+current fill/stroke paint colour).  Tile cells replay shading commands 34-36,
+nested tiling patterns 38/39 and `ShowImage`; soft masks inside a cell and
+recursive pattern cycles are rejected (nesting depth capped at 8).
 Soft-mask selection carries `[mask_id, 0..]`
 (`clear_soft_mask` has zero args; `None` selects unmasked painting).  The VM
 pattern and soft-mask tables are serialized with `PSVC` v15/`PSPS` v12/`PSPC` v14.

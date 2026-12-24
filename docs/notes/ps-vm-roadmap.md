@@ -229,10 +229,11 @@ host protocol.
       and JS `patternInfo(id)` drive Canvas2D replicated tiles with bbox
       clipping, cached device-resolution surfaces, tint, alpha/blend and stroke
       CanvasPattern transforms.  Tile cells replay shadings (opcodes 34-36),
-      inline images (`ShowImage`) and combined fill+stroke, merging cell
-      fonts/images/shadings into the page tables; nested tiling patterns, soft
-      masks, page-device commands and malformed content reject to fallback.
-      Serialized in `PSVC` v15 / `PSPS` v12 / `PSPC` v14.
+      tiling patterns (opcodes 38/39, depth-capped nested patterns), inline
+      images (`ShowImage`) and combined fill+stroke, merging cell
+      fonts/images/shadings/patterns into the page tables; soft masks,
+      page-device commands, recursive pattern cycles and malformed content
+      reject to fallback.  Serialized in `PSVC` v15 / `PSPS` v12 / `PSPC` v14.
 - [x] ExtGState soft-mask slice: `/SMask` dictionaries parse `/S` alpha or
       luminosity, `/G` transparency-group form (`/BBox`, `/Matrix`, own scoped
       resources or page-scope fallback), `/BC` backdrop and `/TR`/`/TR2`
@@ -501,7 +502,7 @@ violations.
 Open: JIT runtime font-definition changes, the `image` dictionary operator
 and remaining image/device operators; embedded glyph faces/shaping;
 codec-image masks/non-device colour spaces/CMYK SMask; tiling tile-cell
-nested-pattern/soft-mask fallback; soft-mask group nested-mask fallback
+soft-mask fallback; soft-mask group nested-mask fallback
 and per-mark masking of inlined forms; conservative glyph-box approximation for
 text clipping modes 4-7 (shared with the page renderer); appearance `/Group`
 transparency and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
