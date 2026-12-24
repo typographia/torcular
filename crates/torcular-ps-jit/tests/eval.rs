@@ -1549,6 +1549,7 @@ fn compile_options_and_page_content_preserve_postscript_protocol() {
         VmMode::PostScript,
     )
     .expect("compile page content");
+    assert_eq!(content.mode(), VmMode::PostScript);
     let restored = restore_page_content(&content).expect("restore page content");
     let (restored_commands, _, _) = jit_page_state(&restored, 1, 1, &[0.0]);
     assert_eq!(restored_commands.len(), commands.len());
@@ -1562,6 +1563,18 @@ fn compile_options_and_page_content_preserve_postscript_protocol() {
             .map(|(opcode, _, _)| *opcode)
             .collect::<Vec<_>>()
     );
+
+    let decoded = PageContent::decode(&content.encode().expect("encode")).expect("decode");
+    assert_eq!(decoded.mode(), VmMode::PostScript);
+    let lazy = PageContent::from_jit_with_mode(
+        decoded.program().clone(),
+        decoded.context().clone(),
+        JitPageState::new(1, 1, false, None).expect("lazy JIT state"),
+        VmMode::PostScript,
+    );
+    let recompiled = restore_page_content(&lazy).expect("recompile lazy page content");
+    let (lazy_commands, _, _) = jit_page_state(&recompiled, 1, 1, &[0.0]);
+    assert_eq!(lazy_commands, restored_commands);
 }
 
 #[test]
@@ -1581,4 +1594,249 @@ fn showpage_command_argument_matches_vm() {
             .expect("showpage command");
         assert_eq!(showpage.2[0], 1.0);
     }
+}
+
+#[test]
+fn runtime_procedure_values_and_dynamic_exec() {
+    assert_eq!(
+        eval("{/p {dup mul} def /p load exec}", 1, 1, &[9.0]),
+        vec![81.0]
+    );
+    assert_eq!(eval("{[{2 mul}] 0 get exec}", 1, 1, &[9.0]), vec![18.0]);
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /fn {1 2 add} put /d load /fn get exec}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![3.0]
+    );
+    assert_eq!(eval("{{2 mul} dup pop exec}", 1, 1, &[9.0]), vec![18.0]);
+    assert_eq!(
+        eval("{/p {10 add} def dup 0 gt /p load if}", 1, 1, &[5.0, -1.0]),
+        vec![15.0, -1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/p {10 add} def /q {20 add} def dup 0 gt /p load /q load ifelse}",
+            1,
+            1,
+            &[5.0, -1.0]
+        ),
+        vec![15.0, 19.0]
+    );
+    assert_eq!(
+        eval(
+            "{/fact { dup 1 le { pop 1 } { dup 1 sub /fact load exec mul } ifelse } def 5 /fact load exec}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![120.0]
+    );
+}
+
+fn eval_for_mode(
+    source: &str,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+    mode: VmMode,
+) -> Vec<f32> {
+    assert_eq!(data.len() % inputs, 0);
+    let compiled =
+        compile_with_mode(source, inputs, outputs, MemoryMode::Owned, mode).expect("compile mode");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .unwrap();
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count)
+        )
+        .unwrap(),
+        0
+    );
+    let mut output_bytes = vec![0u8; count as usize * outputs * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
+        .unwrap();
+    output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect()
+}
+
+fn vm_outputs_for_mode(
+    source: &str,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+    mode: VmMode,
+) -> Vec<f32> {
+    assert_eq!(data.len() % inputs, 0);
+    let tokens = parse_ps_program(source).expect("parse VM source");
+    let program = compile_program(&tokens);
+    let mut out = Vec::new();
+    for row in data.chunks_exact(inputs) {
+        let mut vm = match mode {
+            VmMode::PostScript => Vm::<()>::default(),
+            VmMode::Type4 => Vm::new_type4(),
+        };
+        for value in row {
+            vm.push(Value::Number(*value));
+        }
+        vm.push_compiled(program.clone());
+        let outcome = vm.run().expect("run VM source");
+        assert!(matches!(
+            outcome,
+            RunOutcome::Completed | RunOutcome::PageBoundary
+        ));
+        let numbers: Vec<f32> = vm.operands().iter().filter_map(Value::as_number).collect();
+        let skip = numbers.len().saturating_sub(outputs);
+        let mut row_out = numbers[skip..].to_vec();
+        row_out.resize(outputs, 0.0);
+        out.extend(row_out);
+    }
+    out
+}
+
+#[test]
+fn runtime_procedure_values_match_vm_in_both_modes() {
+    let output_cases: &[(&str, usize, usize, &[f32])] = &[
+        ("{/p {dup mul} def /p load exec}", 1, 1, &[9.0, -4.0]),
+        ("{[{2 mul}] 0 get exec}", 1, 1, &[9.0, -4.0]),
+        (
+            "{/d 1 dict def /d load /fn {1 2 add} put /d load /fn get exec}",
+            1,
+            1,
+            &[0.0, 5.0],
+        ),
+        ("{{2 mul} dup pop exec}", 1, 1, &[9.0, -2.0]),
+        (
+            "{/p {3 add} def /p load bind exec}",
+            1,
+            1,
+            &[4.0, -2.0],
+        ),
+        (
+            "{/p {10 add} def dup 0 gt /p load if}",
+            1,
+            1,
+            &[5.0, -1.0],
+        ),
+        (
+            "{/p {10 add} def /q {20 add} def dup 0 gt /p load /q load ifelse}",
+            1,
+            1,
+            &[5.0, -1.0],
+        ),
+        (
+            "{/a 1 array def /a load 0 {3 mul} put save /a load 0 5 put restore /a load 0 get exec}",
+            1,
+            1,
+            &[7.0, -2.0],
+        ),
+        (
+            "{/a 2 array def /a load 0 /a load put /a load 1 {4 mul} put /a load 1 get exec}",
+            1,
+            1,
+            &[6.0, 3.0],
+        ),
+        (
+            "{/p {1 add} def /q {2 mul} def /p load /q load exch pop exec}",
+            1,
+            1,
+            &[5.0, 3.0],
+        ),
+        ("{[{7 add}] 0 get}", 1, 1, &[3.0, 4.0]),
+        (
+            "{/fact { dup 1 le { pop 1 } { dup 1 sub /fact load exec mul } ifelse } def /fact load exec}",
+            1,
+            1,
+            &[5.0, 1.0, 0.0, 3.0],
+        ),
+    ];
+    for &(source, inputs, outputs, data) in output_cases {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let expected = vm_outputs_for_mode(source, inputs, outputs, data, mode);
+            let actual = eval_for_mode(source, inputs, outputs, data, mode);
+            assert_eq!(
+                actual.len(),
+                expected.len(),
+                "source {source} mode {mode:?}"
+            );
+            for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+                let same = if left.is_nan() && right.is_nan() {
+                    true
+                } else {
+                    left == right
+                };
+                assert!(
+                    same,
+                    "source {source} mode {mode:?} output {index}: vm={left:?} jit={right:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unsupported_runtime_procedure_bodies_fall_back() {
+    // Runtime procedure bodies cannot carry host state commands in page mode.
+    assert!(matches!(
+        compile_with_mode(
+            "{/p {1 setlinewidth} def /p load exec}",
+            1,
+            1,
+            MemoryMode::Owned,
+            VmMode::PostScript,
+        ),
+        Err(Error::Unsupported(_))
+    ));
+    // In Type 4 mode setlinewidth is register-only, so the same helper is
+    // allowed and dispatches.
+    assert!(compile_with_mode(
+        "{/p {1 setlinewidth} def /p load exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::Type4,
+    )
+    .is_ok());
+    // Runtime procedure helpers do not support dynamic repeat bodies yet.
+    assert!(matches!(
+        compile_with_mode(
+            "{/p {3 {2 mul} repeat} def /p load exec}",
+            1,
+            1,
+            MemoryMode::Owned,
+            VmMode::Type4,
+        ),
+        Err(Error::Unsupported(_))
+    ));
+    // The VM fallback handles dynamic executable names; the JIT rejects them.
+    assert!(matches!(
+        compile_with_mode("{ xyz }", 1, 1, MemoryMode::Owned, VmMode::PostScript),
+        Err(Error::Unsupported(_))
+    ));
 }

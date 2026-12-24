@@ -591,3 +591,51 @@ fn vm_and_jit_agree_on_tagged_data_structures_and_save_restore() {
         }
     }
 }
+
+#[test]
+fn vm_and_jit_agree_on_generated_runtime_procedures() {
+    let mut rng = Rng(0x1a2b_3c4d_5e6f_7788);
+    let bodies = ["1 add", "2 mul", "3 sub", "neg abs", "dup mul", "abs 2 mul"];
+    let base_values = [0.0f32, 1.0, -2.0, 3.5, -0.5, 2.25];
+    const CASES: usize = 96;
+    const ROWS: usize = 3;
+    for case in 0..CASES {
+        let first = bodies[rng.below(bodies.len())];
+        let second = bodies[rng.below(bodies.len())];
+        let index = rng.below(2);
+        let source = match rng.below(7) {
+            0 => format!("/p {{ {first} }} def /p load exec"),
+            1 => format!("[{{ {first} }}] 0 get exec"),
+            2 => format!("/d 1 dict def /d load /p {{ {first} }} put /d load /p get exec"),
+            3 => format!("/p {{ {first} }} def /p load dup pop exec"),
+            4 => format!(
+                "/p {{ {first} }} def /q {{ {second} }} def dup 0 gt /p load /q load ifelse"
+            ),
+            5 => format!("/p {{ {first} }} def /p load bind exec"),
+            _ => format!("[{{ {first} }} {{ {second} }}] {index} get exec"),
+        };
+        let tokens = parse_ps_program(&source)
+            .unwrap_or_else(|error| panic!("case {case} parse {error:?}\nsource: {source}"));
+        let program = compile_program(&tokens);
+        let mut data = Vec::with_capacity(ROWS);
+        for row in 0..ROWS {
+            data.push(base_values[(row * 2 + case) % base_values.len()]);
+        }
+        let expected: Vec<f32> = data
+            .iter()
+            .flat_map(|value| vm_eval(&source, &[*value], 1))
+            .collect();
+        let actual = jit_eval(&program, &source, 1, 1, &data);
+        assert_eq!(
+            expected.len(),
+            actual.len(),
+            "case {case} length\nsource: {source}"
+        );
+        for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+            assert!(
+                close(*left, *right),
+                "case {case} sample {index}: vm={left:?} jit={right:?}\nsource: {source}"
+            );
+        }
+    }
+}

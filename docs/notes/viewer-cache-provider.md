@@ -49,8 +49,11 @@ same IndexedDB/memory backend, prefix-scoped `stats()`/`clear()` and host
 provider replacement as thumbnails.
 
 `TorcularDocument.pageContent(page)` returns minimal `PSPC` v6 bytes for a
-1-based PDF page (content lowered to the VM with resolved page fonts/images),
-ready for the scheduler/cache.  The dual-VM page-jump scheduler is created per
+1-based PDF page (content lowered to the VM with resolved page fonts/images).
+Lazy/ranged documents resolve the page closure first, so PS mode can keep
+random access; XObject terminal image codecs/masks are predecoded through
+`torcular_render::CpuImageRasterizer` into raw RGBA image specs.  The dual-VM
+page-jump scheduler is created per
 document revision:
 
 ```js
@@ -88,7 +91,9 @@ writing the cache.  Timing metrics (`cacheMs`, `fetchMs`, `storeMs`,
 `restoreMs`, `renderMs`, `totalMs`) are exposed as `viewer.psMetrics()`,
 `debugSnapshot().psMetrics`, history and `ps.jump.*` / `ps.prefetch.*` debug
 registers.  The viewer prefetches neighbour pages through this pipeline when
-`prefetchPages` is enabled.
+`prefetchPages` is enabled.  `tools/bench-ps-page-jump.mjs` drives the real
+wasm viewer in headless Chrome, verifies painted page pixels and records
+cold/warm jump and worker-raster timings.
 
 The default provider (`IndexedDbCacheProvider` in
 `crates/torcular-web/examples/cache-provider.js`) uses the `kv` object store in

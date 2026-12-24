@@ -28,8 +28,9 @@ This is deliberate:
 - General `.ps`/GS needs a much larger runtime and is a separate project; it
   must not become an unreviewed execution path for PDF content.  The
   tagged-heap extension below widens the accepted VM core subset (names,
-  strings, dictionaries, arrays, `save`/`restore`) but still rejects runtime
-  procedures, executable dynamic names and dynamic `exec`.
+  strings, dictionaries, arrays, `save`/`restore`) and supports bounded
+  runtime procedure values / dynamic `exec`, while executable dynamic names
+  and unsupported procedure bodies still fall back to the interpreter.
 
 `docs/notes/display-ir-plan.md` already reserved this as GIR-6; this branch
 opens the module and the wasm ABI, not the final renderer integration.
@@ -59,8 +60,13 @@ PostScript source
 The runtime operand stack is a `[f32]` in linear memory with `SP` as a wasm
 `i32` local.  This keeps `copy`, `index`, `roll`, arbitrary `ifelse` stack
 shapes and nested procedures faithful without a static type system for the
-PostScript stack.  Literal procedures never become runtime values: `if`,
-`ifelse`, `exec` and a constant-count `repeat` resolve them at compile time.
+PostScript stack.  Literal procedures are materialized as tagged procedure
+values (`TAG_PROC`, payload = IR procedure id); when a literal procedure is
+statically consumed by `if`, `ifelse`, `exec` or `repeat`, the compiler still
+inlines its body for the numeric fast path.  Procedure values stored in
+arrays/dictionaries/strings, copied on the stack or loaded at runtime are real
+values; dynamic `exec`, `if` and `ifelse` dispatch them through `CallProc` to
+compiled procedure functions (see "Runtime procedures" below).
 
 Supported today:
 
@@ -68,9 +74,15 @@ Supported today:
   truncate round atan`
 - `dup exch pop copy index roll`, `true false cvr`
 - `eq ne gt ge lt le`, `and or bitshift not`
-- `if ifelse exec repeat` (literal procedures; `repeat` count is runtime and
-  capped at 10,000, matching the VM's truncation/clamping; a stack-neutral
-  body loops, while a constant count up to 64 unrolls a shape-changing body)
+- `if ifelse exec repeat` (literal procedures inline; `repeat` count is
+  runtime and capped at 10,000, matching the VM's truncation/clamping; a
+  stack-neutral body loops, while a constant count up to 64 unrolls a
+  shape-changing body)
+- runtime procedure values and dynamic `exec`/`if`/`ifelse`: procedure
+  literals are tagged f32 values that survive `dup/exch/copy/index/roll`,
+  `bind`, arrays, dictionaries, `put/get/load/def/store`, `save/restore` and
+  stack output filtering; executing one dispatches to a compiled procedure
+  helper (bounded recursion depth 64)
 - `copy`/`index`/`roll` accept runtime count/index/shift.  Runtime
   `copy`/`index` switch the compiler to dynamic stack mode (subsequent
   numeric/stack ops still compile; control ops needing literal procedures
@@ -159,23 +171,56 @@ args zeroed.  `gsave`/`grestore` also restore the full 56-host-register bank
 opcode/argument and all context/host registers against the VM.
 
 `VmMode::PostScript` in the VM is `mode != VmMode::Type4`; the JIT mirrors
-that with `CompileOptions { mode, .. }`.  `PageContent::from_jit` still sets
-`PageContent::mode` to `VmMode::Type4` and `JitPageState` has no mode field
-(ownership boundary: `snapshot.rs` is not editable here).  Thus compiled wasm
-bytes embedded by `compile_page_content_with_mode` preserve the protocol across
-serialization/restore, but a lazy `PageContent` without bytes recompiles as
-Type 4; persisting the mode needs a `JitPageState`/`snapshot.rs` API addition.
+that with `CompileOptions { mode, .. }`.  `compile_page_content_with_mode`
+uses `PageContent::from_jit_with_mode`, so the `PSPC` header carries the emit
+mode: compiled wasm bytes embedded in the content and lazy recompilation from
+the embedded IR (via `restore_page_content`) both preserve the PostScript
+protocol.  `PageContent::from_jit` remains the Type 4 convenience constructor.
+
+### Runtime procedures and dynamic dispatch
+
+Procedure literals push a `TAG_PROC` word (type 7, payload = procedure id).
+The module compiles each referenced procedure into an internal wasm helper
+`fn(scratch, sp, _, _) -> sp` operating on the shared operand stack, and a
+`CallProc(scratch, sp, proc_id) -> sp` helper dispatches to those functions.
+Runtime `exec` pops the value, checks the `TAG_PROC` tag and calls `CallProc`;
+non-procedure values keep the Type 4 no-op behavior (and malformed runtime
+operands are skipped rather than corrupting the stack).  Runtime `if`/`ifelse`
+pop their procedure operands and condition and dispatch the selected
+procedure.  All of this is deterministic and bounded: recursion depth is
+capped at `MAX_PROC_CALL_DEPTH = 64`; a call past the cap is skipped rather
+than unboundedly recursing, and the procedure step budget remains the wasm
+call graph plus the existing operand-stack/scratch limits.
+
+Dynamically dispatched procedure bodies are compiled with a dynamic operand
+stack, so they support arithmetic, stack ops, data/heap ops, `exec`,
+`if`/`ifelse`, `bind`, `save`/`restore`, etc.  They intentionally do **not**
+emit graphics state commands: a body that needs host commands (or uses
+`loop`/`for`/`stopped`/`forall`/runtime `repeat`, dynamic executable names,
+or `showpage`) cannot be a runtime procedure helper.  If a program contains a
+runtime dispatch site and any referenced procedure lacks a helper, compilation
+returns `Error::Unsupported` (the caller keeps the interpreter) rather than
+silently skipping a call.  Static inlining of literal procedures keeps the
+existing path/state-command behavior unchanged.  Executable dynamic names (a
+bare `foo` token) remain rejected; `exec` of a runtime `Name` is not a dynamic
+name lookup.
+
+Output selection walks the operand stack and copies the last `outputs`
+numeric words, skipping tagged values like the VM's numeric filter (the mark
+bit pattern `0x7fc00001` is non-numeric; ordinary canonical NaNs remain
+numeric).
 
 Rejected (caller keeps the interpreter):
 
-- unknown operators, `show`, `setfont`, fonts and any runtime procedure
-  machinery; executable dynamic names (a bare `foo` token) and `exec` over
-  non-literal/procedure values are still rejected.  Run-time procedures,
-  `forall`/`for`/`loop` over containers and dynamic `copy`/`index`/`roll`
-  over procedures remain interpreter-only.
-- a procedure left on the operand stack, stack-heavy `repeat` bodies, and
-  programs that exceed the fixed 512 KiB tagged heap / 64 dictionary stack /
-  32 save-frame limits (numeric Type 4 programs never touch that heap).
+- unknown operators, `show`, `setfont`, fonts; executable dynamic names (a
+  bare `foo` token) and runtime `Name` lookup via `exec`; `forall`/`for`/
+  `loop` over containers; dynamic procedure bodies using host commands,
+  `loop`/`for`/`stopped`/`forall`/runtime `repeat` or recursion past the
+  depth cap (when reachable from a runtime dispatch site they reject at
+  compile time).
+- stack-heavy `repeat` bodies, and programs that exceed the fixed 512 KiB
+  tagged heap / 64 dictionary stack / 32 save-frame limits (numeric Type 4
+  programs never touch that heap).
 - host-command queue overflow: the fixed state region holds
   `JIT_HOST_COMMAND_CAPACITY = 48` 40-byte commands after the `gsave` save area.
   Compilation counts worst-case command sites (including unrolled repeats,
@@ -216,9 +261,10 @@ scratch `Vec<f32>` across batches instead of allocating it per eval call and
 sizes it to `SCRATCH_BYTES`, so the heap never overlaps the main wasm module's
 allocations.  `in_ptr`/`out_ptr` address row-major `f32` arrays.  Inputs are
 sample by sample; output selection copies the interpreter rule: take the last
-`outputs` numeric values, or the first values padded with zeros when the stack
-has fewer.  One call loops over `count` samples inside wasm.  A stale/patched
-stub returns a negative sentinel; the caller falls back.
+`outputs` numeric values (tagged words are skipped, not emitted as NaNs), or
+the first values padded with zeros when the stack has fewer.  One call loops
+over `count` samples inside wasm.  A stale/patched stub returns a negative
+sentinel; the caller falls back.
 
 ### Tagged heap layout (data subset)
 
@@ -238,8 +284,11 @@ quiet-NaN patterns (`(word & 0x7fc0_0000) == 0x7fc0_0000`):
 
 - bits 31..21: tag mask/base (`0x7fc0_0000`)
 - bits 21..19: 3-bit type (`0` mark, `1` name, `2` string, `3` array,
-  `4` dict, `5` save id, `6` null)
-- bits 18..0: 19-bit payload (name/string id, heap offset, or save id)
+  `4` dict, `5` save id, `6` null, `7` procedure id)
+- bits 18..0: 19-bit payload (name/string/procedure id, heap offset, or save id)
+
+Procedure words (`0x7ff80000 | id`) are ordinary tagged values on the operand
+stack and in arrays/dictionaries; they are not heap objects.
 
 Heap object offsets are relative to `scratch + HEAP_OFFSET`; offset 0 is the
 null handle.  Objects are `[kind][len/count]...`:

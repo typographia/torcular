@@ -45,7 +45,9 @@ The VM and `torcular-ps-jit` both consume `PsProgram`; the JIT no longer owns
 a second parser/token tree.  The JIT remains a core-subset compiler: it accepts
 numeric/control/graphics-state/path programs plus a tagged-heap subset
 (literal names, strings, arrays, dictionaries and `save`/`restore`), and
-rejects runtime procedure values, executable dynamic names, `exec` and
+supports bounded tagged runtime procedure values and dynamic
+`exec`/`if`/`ifelse` dispatch, but rejects executable dynamic names,
+procedure helpers touching host commands/remaining control frames, and
 unsupported operators, while the VM must be able to execute every IR
 instruction and keeps interpreter fallback semantics for the renderer.
 `CompileOptions` selects the Type 4 (state commands suppressed) or PostScript
@@ -216,8 +218,10 @@ Two checkpoint codecs coexist:
   (`from_vm_minimal` / `from_page_program`, the minimal "context + page PS"
   form: restoring resets the VM and pushes the page program entry);
   `PageTarget::Jit` carries `JitPageState` (arity, memory mode and optional
-  precompiled wasm bytes); the JIT emit mode is currently preserved only by
-  embedded wasm bytes (lazy recompilation defaults to Type 4).  `PageContent::decode` + `restore_vm` restores it
+  precompiled wasm bytes); `compile_page_content_with_mode` stores the emit
+  mode in the `PSPC` header (`PageContent::from_jit_with_mode`), so embedded
+  wasm bytes and lazy recompilation preserve PostScript host commands.
+  `PageContent::decode` + `restore_vm` restores it
   without separately retaining the program IR, and `ps_jit::compile_page_content`
   / `restore_page_content` do the same for the JIT target (restoring embedded
   wasm bytes or recompiling from the embedded IR).  PSPC v6 intentionally
