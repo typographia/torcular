@@ -20,6 +20,7 @@ import argparse
 import concurrent.futures
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -29,6 +30,82 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TORCULAR = ROOT / "target" / "debug" / "torcular"
 PDFJS = ROOT / "tools" / "oracle" / "pdfjs-dump.mjs"
+SKIP_ERROR_KINDS = {
+    "encryption-key-required",
+    "encryption-password",
+    "damaged",
+}
+SKIP_STATUSES = {
+    "skipped-encrypted",
+    "encryption-key-required",
+    "encryption-password",
+    "damaged",
+    "reference-error",
+}
+
+
+def pubsec_key_path() -> str | None:
+    """Recipient key PEM, preferring TORCULAR_PUBSEC_KEY over the fixture."""
+    key = os.environ.get("TORCULAR_PUBSEC_KEY", "").strip()
+    if not key:
+        default = (
+            ROOT
+            / "crates/torcular-content/tests/fixtures/pubsec/recipient.pem"
+        )
+        if default.is_file():
+            key = str(default)
+    return key or None
+
+
+def is_pubsec_pdf(path: Path) -> bool:
+    """True when the encryption dictionary names Adobe.PubSec."""
+    try:
+        return b"/Adobe.PubSec" in path.read_bytes()
+    except OSError:
+        return False
+
+
+def pubsec_key_args(pdf: Path) -> list[str]:
+    """Key arguments only for Adobe.PubSec fixtures (other encryptions differ)."""
+    key = pubsec_key_path()
+    if key and is_pubsec_pdf(pdf):
+        return ["--pubsec-key", key]
+    return []
+
+
+def classify_error(stderr: str) -> str:
+    """Why Torcular could not load a page, for skip accounting.
+
+    `Adobe.PubSec` is the documented recipient-key handler; every other
+    unsupported security handler stays a failure because symmetric handlers
+    must load.
+    """
+    text = (stderr or "").lower()
+    if "unsupported security handler" in text:
+        if "adobe.pubsec" in text:
+            return "encryption-key-required"
+        return "encryption-unsupported"
+    if "no /recipients entry matches" in text or "pem bundle has" in text:
+        return "encryption-key-invalid"
+    if "password is required" in text:
+        return "encryption-password"
+    if "no catalog" in text or "damaged" in text:
+        return "damaged"
+    return "error"
+
+
+def reference_open(pdf: Path, pdfjs: Path) -> bool:
+    """True when the reference reader opens the PDF without a key."""
+    try:
+        result = subprocess.run(
+            ["node", str(pdfjs), str(pdf), "1"],
+            cwd=ROOT,
+            capture_output=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and bool(result.stdout.strip())
 
 
 def norm(text: str) -> str:
@@ -141,7 +218,14 @@ def compare(tor_path: Path, pdf_path: Path, tol: float, details: bool = False) -
     }
 
 
-def run_one(pdf: Path, tol: float, skip_encrypted: bool, details: bool) -> dict:
+def run_one(
+    pdf: Path,
+    tol: float,
+    skip_encrypted: bool,
+    details: bool,
+    torcular: Path,
+    pdfjs_path: Path,
+) -> dict:
     stem = pdf.name
     if skip_encrypted:
         try:
@@ -153,35 +237,44 @@ def run_one(pdf: Path, tol: float, skip_encrypted: bool, details: bool) -> dict:
     pdf_path = Path("/tmp") / f"pdfjs-{abs(hash(str(pdf)))}.json"
     try:
         tor = subprocess.run(
-            [str(TORCULAR), "layout", "items", str(pdf), "1"],
+            [
+                str(torcular),
+                "layout",
+                "items",
+                str(pdf),
+                "1",
+                *pubsec_key_args(pdf),
+            ],
             cwd=ROOT,
             capture_output=True,
             timeout=120,
         )
         if tor.returncode != 0 or not tor.stdout.strip():
             error = tor.stderr.decode(errors="replace")
-            lowered = error.lower()
-            if "unsupported security handler" in lowered:
-                # Encrypted PDFs must load; an unsupported handler is a bug.
+            kind = classify_error(error)
+            if kind in SKIP_ERROR_KINDS:
+                # A malicious/damaged or recipient-key fixture is only a
+                # skip when the reference reader also cannot open it without
+                # a key.  If the reference opens it, keep the failure visible.
+                if reference_open(pdf, pdfjs_path):
+                    return {
+                        "file": stem,
+                        "status": "torcular-failed",
+                        "error": f"{kind} but reference opened: {error[:180]}",
+                    }
+                return {"file": stem, "status": kind, "error": error[:200]}
+            if kind == "encryption-unsupported":
+                # Encrypted PDFs must load; an unsupported symmetric handler
+                # is a bug, never a skip.
                 return {
                     "file": stem,
                     "status": "encryption-unsupported",
                     "error": error[:200],
                 }
-            if "password is required" in lowered:
-                return {
-                    "file": stem,
-                    "status": "encryption-password",
-                    "error": error[:200],
-                }
-            if "no catalog" in lowered or "damaged" in lowered:
-                # A fixture that is damaged on purpose (FRC_3.5_Encrypt_is_damage)
-                # is not an engine failure.
-                return {"file": stem, "status": "damaged", "error": error[:200]}
             return {"file": stem, "status": "torcular-failed", "error": error[:200]}
         tor_path.write_bytes(tor.stdout)
         pdfjs = subprocess.run(
-            ["node", str(PDFJS), str(pdf), "1"],
+            ["node", str(pdfjs_path), str(pdf), "1"],
             cwd=ROOT,
             capture_output=True,
             timeout=120,
@@ -210,6 +303,8 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--tol", type=float, default=0.05)
     parser.add_argument("--skip-encrypted", action="store_true")
+    parser.add_argument("--torcular", type=Path, default=TORCULAR)
+    parser.add_argument("--pdfjs", type=Path, default=PDFJS)
     parser.add_argument(
         "--details",
         type=Path,
@@ -225,7 +320,14 @@ def main() -> int:
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for index, result in enumerate(
             pool.map(
-                lambda pdf: run_one(pdf, args.tol, args.skip_encrypted, bool(args.details)),
+                lambda pdf: run_one(
+                    pdf,
+                    args.tol,
+                    args.skip_encrypted,
+                    bool(args.details),
+                    args.torcular,
+                    args.pdfjs,
+                ),
                 pdfs,
             ),
             1,
@@ -234,24 +336,29 @@ def main() -> int:
             if index % 50 == 0:
                 print(f"progress {index}/{len(pdfs)}", file=sys.stderr)
     ok = [r for r in results if r["status"] == "ok"]
-    # Skips that are not failures: --skip-encrypted pre-scan and PDFs that
-    # need a user password.  "encryption-unsupported" is a bug
-    # (unsupported security handlers must not exist), so it stays a failure.
-    skip_statuses = {
-        "skipped-encrypted",
-        "encryption-password",
-        "damaged",
-        "reference-error",
-    }
+    # Skips that are not failures: --skip-encrypted pre-scan, a documented
+    # damaged fixture, a user password, and Adobe.PubSec only when the
+    # reference also cannot open without a key.  "encryption-unsupported" is
+    # a bug (symmetric security handlers must not exist), so it stays a
+    # failure.
+    skip_statuses = SKIP_STATUSES
+    skip_counts: dict[str, int] = {}
+    for r in results:
+        if r["status"] in skip_statuses:
+            skip_counts[r["status"]] = skip_counts.get(r["status"], 0) + 1
     summary = {
         "schema": "torcular.layout-items-corpus.v1",
         "corpus": str(args.corpus),
         "checked": len(results),
         "ok": len(ok),
         "skipped_encrypted": sum(1 for r in results if r["status"] == "skipped-encrypted"),
+        "encryption_key_required": sum(
+            1 for r in results if r["status"] == "encryption-key-required"
+        ),
         "encryption_password": sum(1 for r in results if r["status"] == "encryption-password"),
         "damaged": sum(1 for r in results if r["status"] == "damaged"),
         "reference_error": sum(1 for r in results if r["status"] == "reference-error"),
+        "skip_kinds": dict(sorted(skip_counts.items())),
         "encryption_unsupported": [
             r["file"] for r in results if r["status"] == "encryption-unsupported"
         ],

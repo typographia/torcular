@@ -89,10 +89,34 @@ def pdfium_lines(pdf: Path, pdfium: Path) -> list[str] | None:
     return lines
 
 
+def pubsec_key_args(pdf: Path) -> list[str]:
+    """Key arguments only for Adobe.PubSec fixtures (other encryptions differ)."""
+    key = os.environ.get("TORCULAR_PUBSEC_KEY", "").strip()
+    if not key:
+        default = (
+            SCRIPT_DIR.parent
+            / "crates/torcular-content/tests/fixtures/pubsec/recipient.pem"
+        )
+        if default.is_file():
+            key = str(default)
+    if not key:
+        return []
+    try:
+        if b"/Adobe.PubSec" not in pdf.read_bytes():
+            return []
+    except OSError:
+        return []
+    return ["--pubsec-key", key]
+
+
 def classify_error(stderr: str) -> str:
     text = (stderr or "").lower()
     if "unsupported security handler" in text:
+        if "adobe.pubsec" in text:
+            return "encryption-key-required"
         return "encryption-unsupported"
+    if "no /recipients entry matches" in text or "pem bundle has" in text:
+        return "encryption-key-invalid"
     if "password is required" in text:
         return "encryption-password"
     if "no catalog" in text or "damaged" in text:
@@ -105,29 +129,49 @@ def main() -> int:
     files = sorted(args.corpus.rglob("*.pdf"))[: args.limit]
     exact = order_only = text_diff = spacing_diff = empty = skipped = 0
     skip_kinds: dict[str, int] = {}
+    encryption_failures: list[str] = []
+    load_failures: list[str] = []
     failures: list[tuple[Path, list[str], list[str]]] = []
     spacing_failures: list[tuple[Path, list[str], list[str]]] = []
 
     for pdf in files:
         expected = pdfium_lines(pdf, args.pdfium)
         if expected is None:
-            skipped += 1
+            # Do not pass the recipient key to this probe: the skip reason is
+            # whether the fixture needs a key, and pdfium failed without one.
             probe = run([str(args.torcular), "text", str(pdf), "--pages", "1"])
             kind = (
                 classify_error(probe.stderr)
                 if probe is not None and probe.returncode != 0
                 else "reference-error"
             )
+            if kind == "encryption-unsupported":
+                # Symmetric security handlers must load; do not hide the bug
+                # as a reference skip just because pdfium also refused.
+                encryption_failures.append(pdf.name)
+                continue
+            skipped += 1
             skip_kinds[kind] = skip_kinds.get(kind, 0) + 1
             continue
         if not expected:
             empty += 1
             continue
-        result = run([str(args.torcular), "text", str(pdf), "--pages", "1"])
+        result = run(
+            [
+                str(args.torcular),
+                "text",
+                str(pdf),
+                "--pages",
+                "1",
+                *pubsec_key_args(pdf),
+            ]
+        )
         if result is None or result.returncode != 0:
-            skipped += 1
             kind = classify_error(result.stderr if result is not None else "")
-            skip_kinds[kind] = skip_kinds.get(kind, 0) + 1
+            if kind == "encryption-unsupported":
+                encryption_failures.append(pdf.name)
+            else:
+                load_failures.append(f"{pdf.name}: {kind}")
             continue
         actual = [
             NORMALIZE.sub(" ", line).strip()
@@ -157,6 +201,10 @@ def main() -> int:
     if skip_kinds:
         detail = ", ".join(f"{kind}: {count}" for kind, count in sorted(skip_kinds.items()))
         print(f"skip kinds: {detail}")
+    if encryption_failures:
+        print(f"encryption failures: {', '.join(encryption_failures)}")
+    if load_failures:
+        print(f"load failures: {', '.join(load_failures)}")
     for pdf, expected, actual in spacing_failures[:5]:
         print(f"\nspacing {pdf}")
         for index, (want, got) in enumerate(zip(expected, actual)):
@@ -173,9 +221,15 @@ def main() -> int:
                 break
         if len(expected) != len(actual):
             print(f"  line count: pdfium={len(expected)} torcular={len(actual)}")
-    ratio = text_diff / checked if checked else 1.0
+    ratio = text_diff / checked if checked else 0.0
     print(f"text-diff ratio: {ratio:.1%} (limit {args.fail_ratio:.1%})")
-    return 0 if ratio <= args.fail_ratio else 1
+    return (
+        0
+        if ratio <= args.fail_ratio
+        and not encryption_failures
+        and not load_failures
+        else 1
+    )
 
 
 if __name__ == "__main__":

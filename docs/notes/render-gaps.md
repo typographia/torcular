@@ -225,8 +225,11 @@ No engine render task is open.  Evidence:
 - text gate: 836 checked / 460 pass / 0 fail / 376 skip; the 35 dynamic-XFA
   pages are skipped because pdf.js getTextContent() only exposes the
   placeholder while Torcular extracts the laid-out template text (covered by
-  the XFA gate), and the four public-key pages are skipped because both
-  pdfium-dump and pdf.js fail to open them.
+  the XFA gate), and the four public-key pages are skipped as
+  `encryption-key-required` because both pdfium-dump and pdf.js fail to open
+  them without a recipient key.  The corpus tools accept
+  `TORCULAR_PUBSEC_KEY` (or the checked-in fixture key) and never downgrade
+  symmetric security-handler failures to skips.
 
 Accepted reference disagreements are listed in
 `tools/known-differences.toml`: `gradient_many_stops` (golden vs local
@@ -249,8 +252,12 @@ rather than pdfium) and damaged-file recovery.
 - **Annotation authoring (stamp/ink/caret)** — reader parses and paints
   annotation appearances; creating new annotations is editing, outside the
   reader/translation mission.
-- **Adobe.PubSec** — decryption, not rendering; requires PKCS#7/PKCS#12 and
-  an RSA implementation not present in the dependency tree.
+- **Adobe.PubSec** — decryption, not rendering; CMS EnvelopedData unwrap
+  (RSA PKCS#1 v1.5 + PEM recipient key) and `torcular text|layout|render|xfa
+  --pubsec-key` extract the compliant S5 fixture, but the FRC fixtures label
+  `/AESV2` with a 24-byte DES-EDE3 key and PKCS#12 bundles are not parsed.
+  Corpus gates record these as `encryption-key-required` skips only when the
+  references also fail without a key.
 - **XFA dynamic scripts** — static XFA layout/painter/writer is complete;
   FormCalc/JavaScript execution is a separate sandbox item.
 - **ICC per-transform LUT / form resource scoped stack** — performance-only

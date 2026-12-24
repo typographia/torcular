@@ -3,18 +3,31 @@
 #
 # Encrypted PDFs are deliberately NOT skipped: every symmetric security
 # handler is supported, so an "unsupported security handler" is an engine bug
-# and must fail the gate.  PDFs that need a user password are the only
-# encryption skip (the password is not in the corpus).
+# and must fail the gate.  PDFs that need a user password remain skips.
+#
+# Adobe.PubSec fixtures use a recipient key from TORCULAR_PUBSEC_KEY (a PEM
+# certificate + RSA private key) when set, otherwise the checked-in fixture
+# key is tried.  A fixture that still needs a key is classified as
+# `encryption-key-required` and skipped only when the reference readers also
+# cannot open it without that key; it is never treated as a text/render
+# failure.  Symmetric encryption failures stay failures.
 #
 #   tools/full-corpus-gate.sh                 # uses ../refs/.../corpus
 #   tools/full-corpus-gate.sh --quick         # small spot-check (fast)
 #   CORPUS=/path tools/full-corpus-gate.sh
+#   TORCULAR_PUBSEC_KEY=/path/recipient.pem tools/full-corpus-gate.sh
 #
 # The reference trees are pinned by refs.lock:
 #   tools/refresh-refs.sh engines/pdfium engines/pdf.js
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORPUS="${CORPUS:-$ROOT/../refs/engines/pdfium/testing/corpus}"
+if [[ -z "${TORCULAR_PUBSEC_KEY:-}" ]]; then
+    PUBSEC_FIXTURE_KEY="$ROOT/crates/torcular-content/tests/fixtures/pubsec/recipient.pem"
+    if [[ -f "$PUBSEC_FIXTURE_KEY" ]]; then
+        export TORCULAR_PUBSEC_KEY="$PUBSEC_FIXTURE_KEY"
+    fi
+fi
 QUICK=0
 case "${1:-}" in
     --quick|-q) QUICK=1 ;;

@@ -164,11 +164,14 @@ On the pdfium corpus (page 1, whitespace-insensitive):
 - Both text gates print a skip breakdown.  The pdf.js gate's 126 full-corpus
   skips are 93 pages with no glyphs, 28 `fx/form` / `fx/js` fixtures where
   pdf.js returns no text items (Torcular sees a single space glyph), 4
-  `Adobe.PubSec` documents and 1 damaged encryption fixture.  The pdfium gate
-  skips the same 5 encryption/damaged files and counts 121 empty pages
-  (93 without glyphs plus the 28 whitespace-only form pages).  Public-key
-  documents report `unsupported security handler: Adobe.PubSec`, so they are
-  not mistaken for a renderer that skipped text.
+  `Adobe.PubSec` documents classified `encryption-key-required`, and 1
+  damaged encryption fixture.  The pdfium gate skips the same 5
+  encryption/damaged files and counts 121 empty pages (93 without glyphs
+  plus the 28 whitespace-only form pages).  Public-key documents report
+  `unsupported security handler: Adobe.PubSec` without a recipient key; the
+  gates keep symmetric `encryption-unsupported` failures and corrupt/rejected
+  keys as failures, and only treat PubSec as a key-required skip when the
+  reference readers also cannot open the fixture without a key.
 - Full corpus (every fixture, page 1): 274 non-empty pages checked, 233
   exact, 0 order-only, 0 spacing differences, 41 text differences.  38 of the
   41 are the `FRC_8.2.4_part1` encoding fixtures where pdfium falls back to

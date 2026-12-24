@@ -181,13 +181,15 @@ host protocol.
       around DCT/JPX/CCITT/JBIG2 passthrough.  The VM image registry now
       serializes in `PSVC` v11 and `PSPS` v8 (and `PSPC` v10); JS
       `imageInfo` exposes `imageMask`/`mask`/`filterName` and `defineImageMask`.
-      Terminal codecs with non-device colour spaces, codec-image `/SMask`,
-      `/Matte` and `/Mask` colour-key/stencil arrays still reject clearly.
+      Terminal codecs with non-device colour spaces, codec-image `/SMask`/
+      `/Matte`/`/Mask` arrays and CMYK-base `/SMask` still reject clearly.
 - [x] PS `image` dictionary (`/Width` `/Height` `/BitsPerComponent`
-      `/DataSource` `/ImageMatrix` `/Filter` `/ColorSpace`) lowers to the
-      numeric image registry with codec metadata for Raw/Flate/DCT/JPX/CCITT/
-      JBIG2 payloads; the operator still keeps its 8-bit/no-mask lowering, and
-      PS file IO remains unimplemented.
+      `/DataSource` `/ImageMatrix` `/Filter` `/ColorSpace`): shares the
+      non-rasterizer image decode path, including `/ImageMask`, 1/2/4/8/16-bit
+      samples, `/Decode`, device/Indexed/Lab/Separation/DeviceN conversion,
+      grayscale `/SMask`, `/Mask` colour-key/stencil arrays and representable
+      `/Matte` unpremultiplication; codec payloads with masks/non-device spaces
+      reject clearly to fallback, and PS file IO remains unimplemented.
 - [x] Shading slice: VM `VmShading` registry
       (`define_shading`/`shading_spec`/`shadings`), axial/radial gradient kinds
       plus `VmShadingKind::Raster` for sampled (type 1) and mesh (types 4-7)
@@ -420,15 +422,16 @@ snapshot mutation) plus PostScript/Type4 command-stream/register differential
 tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
-Open: JIT runtime font-definition changes, the `image` dictionary operator,
-codespace/sparse/origin fonts and remaining image/device operators; four-byte
-CMap ranges above the exact `ShowText` code range and the sparse `/W2` CID-0
-default-origin edge; embedded glyph faces/shaping; PS `image` dictionary
-8-bit/no-mask limits, terminal codecs with non-device colour spaces,
-codec-image `/SMask`/`/Matte`/`/Mask` arrays and PS file IO; tiling patterns
-and soft masks, Type3/annotation VM frames and DisplayList/LayoutPage parity;
-broader Ghostscript differential/fuzz coverage and the pre-existing Adobe
-PubSec encryption gate failures.
+Open: JIT runtime font-definition changes, the `image` dictionary operator
+and remaining image/device operators; four-byte CMap ranges above the exact
+`ShowText` code range and the sparse `/W2` CID-0 default-origin edge; embedded
+glyph faces/shaping; codec-image masks/non-device colour spaces/CMYK SMask and
+PS file IO; tiling patterns and soft masks, Type3/annotation VM frames and
+DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz coverage
+(the expanded suite has 5 documented ignored engine/reference gaps) and the
+pre-existing Adobe PubSec encryption gate (now classified as
+`encryption-key-required` when references also fail without a key; CLI
+text/layout/render/xfa honor `--pubsec-key`).
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.

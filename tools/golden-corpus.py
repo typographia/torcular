@@ -46,8 +46,64 @@ def parse_args() -> argparse.Namespace:
         default=SCRIPT_DIR / "golden-known.toml",
         help="TOML list of rasteriser-level golden differences",
     )
+    parser.add_argument(
+        "--pubsec-key",
+        type=Path,
+        help="PEM cert+key for Adobe.PubSec fixtures (default TORCULAR_PUBSEC_KEY)",
+    )
     parser.add_argument("--report", type=Path)
     return parser.parse_args()
+
+
+def pubsec_key_path(cli_key: Path | None = None) -> str | None:
+    """Recipient key PEM, preferring --pubsec-key, then TORCULAR_PUBSEC_KEY."""
+    if cli_key is not None:
+        return str(cli_key)
+    key = os.environ.get("TORCULAR_PUBSEC_KEY", "").strip()
+    if not key:
+        default = (
+            SCRIPT_DIR.parent
+            / "crates/torcular-content/tests/fixtures/pubsec/recipient.pem"
+        )
+        if default.is_file():
+            key = str(default)
+    return key or None
+
+
+def is_pubsec_pdf(path: Path) -> bool:
+    try:
+        return b"/Adobe.PubSec" in path.read_bytes()
+    except OSError:
+        return False
+
+
+def pubsec_key_args(pdf: Path, cli_key: Path | None = None) -> list[str]:
+    key = pubsec_key_path(cli_key)
+    if key and is_pubsec_pdf(pdf):
+        return ["--pubsec-key", key]
+    return []
+
+
+def classify_error(stderr: str) -> str:
+    """Why Torcular could not render a page, for skip accounting."""
+    text = (stderr or "").lower()
+    if "unsupported security handler" in text:
+        if "adobe.pubsec" in text:
+            return "encryption-key-required"
+        return "encryption-unsupported"
+    if "no /recipients entry matches" in text or "pem bundle has" in text:
+        return "encryption-key-invalid"
+    if "password is required" in text:
+        return "encryption-password"
+    if "no catalog" in text or "damaged" in text:
+        return "damaged"
+    return "error"
+
+
+def reference_opens(pdf: Path, oracle: Path) -> bool:
+    """True when the pdfium reference can open the fixture without a key."""
+    result = run([str(oracle), str(pdf), "1"], timeout=60)
+    return result is not None and result.returncode == 0 and bool(result.stdout.strip())
 
 
 def run(command: list[str], timeout: int = 120) -> subprocess.CompletedProcess[str] | None:
@@ -63,23 +119,37 @@ def run(command: list[str], timeout: int = 120) -> subprocess.CompletedProcess[s
         return None
 
 
-def page_size(pdf: Path, torcular: Path) -> tuple[float, float, int] | None:
-    result = run([str(torcular), "layout", "dump", str(pdf), "1"])
-    if result is None or result.returncode != 0:
-        return None
+def page_size_result(
+    pdf: Path, torcular: Path, extra_args: list[str] | None = None
+) -> tuple[tuple[float, float, int] | None, str]:
+    result = run(
+        [str(torcular), "layout", "dump", str(pdf), "1", *(extra_args or [])]
+    )
+    if result is None:
+        return None, ""
+    if result.returncode != 0:
+        return None, result.stderr
     try:
         page = json.loads(result.stdout)
     except json.JSONDecodeError:
-        return None
+        return None, result.stderr
     box = page.get("page_box", {})
     crop = box.get("crop") or box.get("media")
     if not crop:
-        return None
+        return None, ""
     return (
-        (crop["right"] - crop["left"]) / MICRO,
-        (crop["top"] - crop["bottom"]) / MICRO,
-        int(box.get("rotate") or 0),
+        (
+            (crop["right"] - crop["left"]) / MICRO,
+            (crop["top"] - crop["bottom"]) / MICRO,
+            int(box.get("rotate") or 0),
+        ),
+        "",
     )
+
+
+def page_size(pdf: Path, torcular: Path) -> tuple[float, float, int] | None:
+    size, _ = page_size_result(pdf, torcular)
+    return size
 
 
 def compare(render: Path, golden: Path, max_mae: float, max_ratio: float) -> tuple[bool, float, float] | None:
@@ -143,16 +213,43 @@ def main() -> int:
 
     checked = failures = size_mismatch = skipped = golden_only = known = 0
     known_paths = load_known(args.known)
+    skip_kinds: dict[str, int] = {}
+    load_failures: list[str] = []
     worst: list[tuple[float, Path]] = []
     failures_report: list[str] = []
     golden_report: list[str] = []
     known_report: list[str] = []
+
+    def skip(kind: str) -> None:
+        nonlocal skipped
+        skipped += 1
+        skip_kinds[kind] = skip_kinds.get(kind, 0) + 1
+
+    def load_error(pdf: Path, kind: str, detail: str) -> None:
+        if kind in ("encryption-key-required", "encryption-password", "damaged"):
+            if not reference_opens(pdf, args.oracle):
+                skip(kind)
+                return
+            load_failures.append(
+                f"{pdf.name}: {kind} but pdfium reference opened without a key"
+            )
+            failures_report.append(load_failures[-1])
+            return
+        load_failures.append(
+            f"{pdf.name}: {kind}: {detail.strip().splitlines()[0] if detail.strip() else 'no diagnostic'}"
+        )
+        failures_report.append(load_failures[-1])
+
     with tempfile.TemporaryDirectory() as temp:
         output = Path(temp) / "render.png"
         for pdf, golden in pairs:
-            size = page_size(pdf, args.torcular)
+            pubsec_args = pubsec_key_args(pdf, args.pubsec_key)
+            size, size_error = page_size_result(pdf, args.torcular, pubsec_args)
             if size is None or size[0] <= 0 or size[1] <= 0:
-                skipped += 1
+                if size is None and size_error.strip():
+                    load_error(pdf, classify_error(size_error), size_error)
+                else:
+                    skip("invalid-page")
                 continue
             width, height, rotate = size
             with Image.open(golden) as image:
@@ -161,10 +258,23 @@ def main() -> int:
             extent = height if rotate % 180 == 90 else width
             dpi = round(golden_width * 72.0 / extent)
             result = run(
-                [str(args.torcular), "render", str(pdf), "1", "--out", str(output), "--dpi", str(dpi)]
+                [
+                    str(args.torcular),
+                    "render",
+                    str(pdf),
+                    "1",
+                    "--out",
+                    str(output),
+                    "--dpi",
+                    str(dpi),
+                    *pubsec_args,
+                ]
             )
-            if result is None or result.returncode != 0 or not output.exists():
-                skipped += 1
+            if result is None:
+                skip("timeout")
+                continue
+            if result.returncode != 0 or not output.exists():
+                load_error(pdf, classify_error(result.stderr), result.stderr)
                 continue
             outcome = compare(output, golden, args.max_mae, args.max_pixel_ratio)
             if outcome is None:
@@ -201,15 +311,21 @@ def main() -> int:
                         )
 
     total = checked + size_mismatch
-    ratio = (failures + size_mismatch) / total if total else 1.0
+    ratio = (failures + size_mismatch) / total if total else 0.0
     print(f"corpus:     {args.corpus}")
     print(
         f"checked:    {len(pairs)}  "
         f"pass: {checked - failures - golden_only - known}  "
         f"golden-only: {golden_only}  known: {known}  fail: {failures}  "
-        f"size-mismatch: {size_mismatch}  skip: {skipped}"
+        f"size-mismatch: {size_mismatch}  load-fail: {len(load_failures)}  "
+        f"skip: {skipped}"
     )
     print(f"fail ratio: {ratio:.2%} (limit {args.fail_ratio:.2%})")
+    if skip_kinds:
+        detail = ", ".join(
+            f"{kind}: {count}" for kind, count in sorted(skip_kinds.items())
+        )
+        print(f"skip kinds: {detail}")
     worst.sort(reverse=True)
     for mae, pdf in worst[:5]:
         print(f"  worst mae {mae:.5f}: {pdf.name}")
@@ -223,7 +339,7 @@ def main() -> int:
         lines = failures_report + golden_report
         args.report.write_text("\n".join(lines) + "\n")
         print(f"report:     {args.report}")
-    return 1 if ratio > args.fail_ratio else 0
+    return 1 if ratio > args.fail_ratio or load_failures else 0
 
 
 if __name__ == "__main__":
