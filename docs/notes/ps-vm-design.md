@@ -434,7 +434,7 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   stored annotation appearance frames, generated vector annotation
   appearances, tiling pattern tiles and ExtGState alpha/luminosity soft-mask
   groups; embedded glyph faces/shaping, soft-mask group
-  shading/pattern/nested-mask/fill+stroke fallback, generated FreeText/widget
+  shading/pattern/nested-mask fallback, generated FreeText/widget
   appearances, appearance `/Group` transparency and `DisplayList`/`LayoutPage`
   parity are still open.
 - **PostScript graphics/device gaps**: core stack/arithmetic/control,

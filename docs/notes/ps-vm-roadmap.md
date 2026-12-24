@@ -251,7 +251,8 @@ host protocol.
       `/GS` alpha/blend resources, `/BBox` placement, `/Text`'s 20x20 icon
       rect and rotation/no-rotate handling; `B`/`B*`/`b`/`b*` lower to
       `FillStroke=42`/`EofillStroke=43` (Canvas2D replays fill then stroke
-      from one path in the same optional mask layer).  Generated FreeText and
+      from one path in the same optional mask layer, including inside tiling
+      pattern cells and soft-mask groups).  Generated FreeText and
       widget appearances still reject to fallback because they need font/glyph
       generation.
 - [x] `showpage` emits the numeric `ShowPage` host command and stops the
@@ -488,8 +489,8 @@ Open: JIT runtime font-definition changes, the `image` dictionary operator
 and remaining image/device operators; embedded glyph faces/shaping;
 codec-image masks/non-device colour spaces/CMYK SMask; tiling tile-cell
 shading/nested-pattern/inline-image fallback and tile-text clipping-mode limits;
-soft-mask group shading/pattern/nested-mask/fill+stroke fallback and per-mark
-masking of inlined forms; generated FreeText/widget appearances, appearance
+soft-mask group shading/pattern/nested-mask fallback and per-mark masking of
+inlined forms; generated FreeText/widget appearances, appearance
 `/Group` transparency and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
 coverage (the expanded suite has 5 documented ignored engine/reference gaps)
 and the pre-existing Adobe PubSec encryption gate (now classified as
