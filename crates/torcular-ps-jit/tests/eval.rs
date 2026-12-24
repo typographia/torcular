@@ -13,7 +13,7 @@ use torcular_ps_jit::{
     compile_with_mode_and_fonts, context_register_addr, gstate_depth_addr, host_command_addr,
     host_command_count_addr, host_register_addr, page_count_addr, parse, restore_page_content,
     sample_count_addr, sample_period_addr, sample_ring_addr, sample_ring_count_addr,
-    CompileOptions, Compiled, Error, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
+    text_presence_addr, CompileOptions, Compiled, Error, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
     EVAL_ERROR_RECURSION_DEPTH, EVAL_ERROR_TYPE, EVAL_ERROR_UNDEFINED, INPUT_OFFSET,
     JIT_HOST_COMMAND_CAPACITY, OUTPUT_OFFSET, SCRATCH_BYTES,
 };
@@ -1825,17 +1825,15 @@ fn show_rejects_unbakeable_font_tables() {
         compile_with_mode("{1 2 setfont}", 1, 1, MemoryMode::Owned, VmMode::PostScript,),
         Err(Error::Unsupported(_))
     ));
-    assert!(matches!(
-        compile_with_mode_and_fonts(
-            "{1 2 /setfont exec}",
-            1,
-            1,
-            MemoryMode::Owned,
-            VmMode::PostScript,
-            &[],
-        ),
-        Err(Error::Unsupported(_))
-    ));
+    assert!(compile_with_mode_and_fonts(
+        "{1 2 /setfont exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::PostScript,
+        &[],
+    )
+    .is_ok());
 }
 
 #[test]
@@ -2152,10 +2150,7 @@ fn runtime_procedure_support_and_precise_rejections() {
     .is_ok());
     // Operators that cannot be baked remain precise compile-time rejections
     // when reachable from runtime dispatch.
-    for source in [
-        "{/p { (abc) show } def /p load exec}",
-        "{/p { 1 2 setfont } def /p load exec}",
-    ] {
+    for source in ["{/p { (abc) show } def /p load exec}"] {
         assert!(
             matches!(
                 compile_with_mode(source, 1, 1, MemoryMode::Owned, VmMode::Type4),
@@ -2164,6 +2159,15 @@ fn runtime_procedure_support_and_precise_rejections() {
             "expected rejection for {source}"
         );
     }
+    // Dynamic setfont in a runtime procedure now compiles.
+    assert!(compile_with_mode(
+        "{/p { 1 2 setfont } def /p load exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::Type4
+    )
+    .is_ok());
     // Executable dynamic names now compile and resolve at runtime.
     assert!(compile_with_mode("{ xyz }", 1, 1, MemoryMode::Owned, VmMode::PostScript).is_ok());
 }
@@ -2426,17 +2430,15 @@ fn setfont_matches_vm_for_baked_fonts_and_shapes() {
 }
 
 #[test]
-fn setfont_rejects_dynamic_and_unbaked_cases_for_vm_fallback() {
+fn setfont_rejects_unbaked_static_cases_for_vm_fallback() {
     let fonts = vec![(1, FontMetrics::new_with_code_bytes(vec![0.0; 256], 0.0, 1))];
     let sources = [
         "2 setfont",
-        "1 2 /setfont exec",
-        "/p { 1 setfont } def /p load exec",
         "<< /FontId 2 >> setfont",
-        "1 2 add setfont",
-        "<< /FontId 2 index >> setfont",
-        "<< /FontId 1 /CodeBytes 4 index >> setfont",
-        "/d << /FontId 1 >> def /d load setfont",
+        "<< /FontId 2 /CodeBytes 2 >> setfont",
+        "/x setfont",
+        "(abc) setfont",
+        "[1] setfont",
     ];
     for source in sources {
         for mode in [VmMode::Type4, VmMode::PostScript] {
@@ -2455,4 +2457,234 @@ fn setfont_rejects_dynamic_and_unbaked_cases_for_vm_fallback() {
             Err(Error::Unsupported(_))
         ));
     }
+}
+
+fn show_fonts() -> Vec<(u32, FontMetrics)> {
+    let mut one_widths = vec![0.0f32; 256];
+    one_widths[b' ' as usize] = 0.25;
+    one_widths[b'A' as usize] = 0.5;
+    one_widths[b'B' as usize] = 1.0;
+    let one = FontMetrics::new_with_code_bytes(one_widths, 7.0, 1);
+
+    let mut two_widths = vec![0.0f32; 65_536];
+    two_widths[0x0102] = 0.25;
+    two_widths[0x0041] = 0.5;
+    two_widths[0x0042] = 1.0;
+    two_widths[0x0020] = 0.75;
+    let two = FontMetrics::new_with_code_bytes(two_widths, 0.0, 2);
+
+    let mut sjis_widths = vec![0.0f32; 65_536];
+    sjis_widths[0x82a0] = 0.75;
+    sjis_widths[0x0041] = 0.5;
+    sjis_widths[0x0020] = 0.25;
+    let sjis = FontMetrics::new_with_encoding(sjis_widths, 0.0, 3, false);
+
+    let mut gbk_widths = vec![0.0f32; 65_536];
+    gbk_widths[0xb0a1] = 0.25;
+    gbk_widths[0x0042] = 0.5;
+    let gbk = FontMetrics::new_with_encoding(gbk_widths, 0.0, 4, false);
+
+    let mut vertical_widths = vec![0.0f32; 65_536];
+    vertical_widths[1] = -1.0;
+    vertical_widths[0x0020] = 0.5;
+    let vertical = FontMetrics::new_with_encoding(vertical_widths, 0.0, 2, true);
+
+    vec![(1, one), (2, two), (3, sjis), (4, gbk), (5, vertical)]
+}
+
+#[test]
+fn runtime_setfont_matches_vm_for_numeric_dict_and_shapes() {
+    let fonts = show_fonts();
+    let sources = [
+        "1 0 add setfont 10 setfontsize (AB) show",
+        "4 2 sub setfont 10 setfontsize (\\001\\002\\000A) show",
+        "3 0 add setfont 10 setfontsize (\\202\\240A) show",
+        "4 0 add setfont 10 setfontsize (\\260\\241B) show",
+        "5 0 add setfont 10 setfontsize 1 0 1 0 10 20 settextmatrix (\\000\\001) show",
+        "5 0 add setfont 10 setfontsize 2 setcharspacing 3 setwordspacing 80 sethorizontalscale 1 0 1 0 10 20 settextmatrix (\\000\\040\\000\\001) show",
+        "1 0 add 1 copy pop setfont 10 setfontsize (AB) show",
+        "1 0 add 0 index setfont 10 setfontsize (AB) show",
+        "/d << /FontId 1 /CodeBytes 2 >> def /d load setfont 10 setfontsize (\\001\\002) show",
+        "/d << /FontId 2 /CodeBytes 1 >> def /d load setfont 10 setfontsize (AB) show",
+        "/d << /FontId 2 /CodeLength 1 >> def /d load setfont 10 setfontsize (AB) show",
+        "/d << /FontId 2 /CodeBytes 1 /CodeLength 2 >> def /d load setfont 10 setfontsize (AB) show",
+        "2 setfontid 10 setfontsize /d << /FontId 2 /CodeBytes 3 /CodeLength 2 >> def /d load setfont (\\001\\002\\000A) show",
+        "2 setfontid 10 setfontsize /d << /FontId 2 /CodeBytes /x /CodeLength 1 >> def /d load setfont (\\001\\002\\000A) show",
+        "1 setfontid 10 setfontsize /d << /CodeBytes 2 >> def /d load setfont (AB) show",
+        "1 setfontid 10 setfontsize /d << /FontId /x /CodeBytes 2 >> def /d load setfont (AB) show",
+        "[<< /FontId 1 /CodeBytes 2 >>] 0 get setfont 10 setfontsize (\\001\\002) show",
+        "1 dict begin /FontId 1 def /CodeBytes 2 def currentdict end setfont 10 setfontsize (\\001\\002) show",
+        "1 2 /setfont exec 10 setfontsize (\\001\\002) show",
+        "9 0 add setfont 10 setfontsize (AB) show",
+        "0 5 sub setfont 10 setfontsize (AB) show",
+        "/d << /FontId 9 /CodeBytes 2 >> def /d load setfont 10 setfontsize (AB) show",
+        "/d << /FontId 2 /CodeBytes 2 >> def gsave 5 setfontsize /d load setfont 10 setfontsize (\\001\\002) show grestore (\\001\\002) show",
+        "gsave /d << /FontId 2 /CodeBytes 1 >> def /d load setfont 10 setfontsize (AB) show grestore 10 setfontsize (AB) show",
+        "2 setfontid 10 setfontsize gsave /d << /FontId 2 /CodeBytes 1 >> def /d load setfont 15 setfontsize (AB) show grestore (AB) show",
+        "/f 2 def /f load setfont 10 setfontsize (\\001\\002\\000A) show",
+        "/p { 1 setfont } def /p load exec 10 setfontsize (AB) show",
+        "1 2 add setfont 10 setfontsize (\\001\\002\\000A) show",
+        "<< /FontId 2 index >> setfont",
+        "<< /FontId 1 /CodeBytes 4 index >> setfont",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+}
+
+#[test]
+fn runtime_setfont_in_dynamic_procedures_and_loops_matches_vm() {
+    let fonts = show_fonts();
+    let sources = [
+        "{/p {1 setfont 10 setfontsize (AB) show} def /p load exec}",
+        "{/p {<< /FontId 1 /CodeBytes 2 >> setfont 10 setfontsize (\\001\\002) show} def /p load exec}",
+        "{/p {/d << /FontId 2 /CodeLength 1 >> def /d load setfont 10 setfontsize (AB) show} def /p load exec}",
+        "{/p {1 2 /setfont exec 10 setfontsize (\\001\\002) show} def /p load exec}",
+        "{/p {5 setfont 10 setfontsize 1 0 1 0 10 20 settextmatrix (\\000\\001) show} def /p load exec}",
+        "{/p {1 0 add {dup pop 1 setfont} repeat 10 setfontsize (AB) show} def /p load exec}",
+        "{/p {2 setfontid 10 setfontsize gsave /d << /FontId 2 /CodeBytes 1 >> def /d load setfont 15 setfontsize (AB) show grestore (AB) show} def /p load exec}",
+        "{/p {/d << /FontId 9 /CodeBytes 2 >> def /d load setfont 10 setfontsize (AB) show} def /p load exec}",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+}
+
+fn eval_status_with_fonts_for_mode(
+    source: &str,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+    mode: VmMode,
+    fonts: &[(u32, FontMetrics)],
+) -> i32 {
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let compiled =
+        compile_ir_for_mode_with_fonts(&program, inputs, outputs, MemoryMode::Owned, mode, fonts)
+            .expect("compile status source with fonts");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .expect("write inputs");
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    eval.call(
+        &mut store,
+        (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+    )
+    .expect("eval call")
+}
+
+#[test]
+fn runtime_setfont_error_cases_match_vm_semantics() {
+    let fonts = show_fonts();
+    // Type 4 ignores a dynamically supplied non-number/non-dict operand.
+    for source in [
+        "/x (abc) def 1 setfontid 10 setfontsize /x load setfont (AB) show",
+        "/x /name def 1 setfontid 10 setfontsize /x load setfont (AB) show",
+        "/p {pop setfont} def /p load exec",
+        "/x (abc) def /p {/x load setfont} def /p load stopped",
+        "/p {pop setfont} def /p load stopped",
+    ] {
+        assert_page_state_matches_with_fonts(source, VmMode::Type4, &fonts);
+    }
+    for source in [
+        "/x (abc) def /p {/x load setfont} def /p load stopped",
+        "/p {pop setfont} def /p load stopped",
+    ] {
+        assert_page_state_matches_with_fonts(source, VmMode::PostScript, &fonts);
+    }
+    // PostScript mode reports a runtime type error for the same invalid operands.
+    for source in [
+        "/x (abc) def /x load setfont",
+        "/x /name def /x load setfont",
+        "/p {pop setfont} def /p load exec",
+    ] {
+        let tokens = parse_ps_program(source).expect("parse");
+        let program = compile_program(&tokens);
+        let mut vm = Vm::<()>::default();
+        for (id, metrics) in &fonts {
+            vm.define_font(*id, metrics.clone());
+        }
+        vm.push(Value::Number(0.0));
+        vm.push_compiled(program);
+        assert!(vm.run().is_err(), "expected VM error for {source}");
+        let status =
+            eval_status_with_fonts_for_mode(source, 1, 1, &[0.0], VmMode::PostScript, &fonts);
+        assert_eq!(
+            status, EVAL_ERROR_TYPE,
+            "unexpected JIT runtime error status for {source}"
+        );
+    }
+}
+
+#[test]
+fn runtime_setfont_marks_and_grestore_restores_text_presence() {
+    let fonts = show_fonts();
+    let presence_after = |source: &str| -> u32 {
+        let tokens = parse_ps_program(source).expect("parse");
+        let program = compile_program(&tokens);
+        let compiled = compile_ir_for_mode_with_fonts(
+            &program,
+            1,
+            1,
+            MemoryMode::Owned,
+            VmMode::PostScript,
+            &fonts,
+        )
+        .expect("compile presence source");
+        let engine = wasmi::Engine::default();
+        let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+        let mut store = wasmi::Store::new(&engine, ());
+        let linker = host_linker(&engine);
+        let instance = linker
+            .instantiate_and_start(&mut store, &module)
+            .expect("instantiate");
+        let memory = instance.get_memory(&store, "memory").expect("memory");
+        memory
+            .write(&mut store, INPUT_OFFSET as usize, &0.0f32.to_le_bytes())
+            .expect("write input");
+        let eval = instance
+            .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+            .expect("eval export");
+        assert_eq!(
+            eval.call(
+                &mut store,
+                (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1),
+            )
+            .expect("eval call"),
+            0
+        );
+        let mut bytes = [0u8; 4];
+        memory
+            .read(&store, text_presence_addr(0) as usize, &mut bytes)
+            .expect("read presence");
+        u32::from_le_bytes(bytes)
+    };
+    assert_eq!(
+        presence_after("/d << /FontId 2 >> def /d load setfont"),
+        1u32 << HostRegister::TextFont.index()
+    );
+    assert_eq!(
+        presence_after("/d << /FontId 2 >> def gsave /d load setfont grestore"),
+        0
+    );
 }

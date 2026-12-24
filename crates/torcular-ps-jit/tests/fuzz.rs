@@ -384,6 +384,34 @@ fn jit_state_with_fonts(
     (commands, host)
 }
 
+fn runtime_setfont_command(rng: &mut Rng, target: u32, code: u32) -> String {
+    match rng.below(9) {
+        0 => format!("{target} 0 add setfont"),
+        1 => format!("/__fs << /FontId {target} /CodeBytes {code} >> def /__fs load setfont"),
+        2 => format!("/__fs << /FontId {target} /CodeLength {code} >> def /__fs load setfont"),
+        3 => format!("[<< /FontId {target} /CodeBytes {code} >>] 0 get setfont"),
+        4 => format!("{target} /setfont exec"),
+        5 => format!(
+            "1 dict begin /FontId {target} def /CodeBytes {code} def currentdict end setfont"
+        ),
+        6 => format!(
+            "/__fs << /FontId {target} /CodeBytes {code} /CodeLength {} >> def /__fs load setfont",
+            3 - code.min(2)
+        ),
+        7 => format!("/__p {{ {target} 0 add setfont }} def /__p load exec"),
+        _ => format!("/__fs << /FontId /x /CodeBytes {code} >> def /__fs load setfont"),
+    }
+}
+
+fn random_hex_string(rng: &mut Rng) -> String {
+    let length = rng.below(8);
+    let mut bytes = Vec::with_capacity(length);
+    for _ in 0..length {
+        bytes.push((rng.next() & 0xff) as u8);
+    }
+    hex_string(&bytes)
+}
+
 fn hex_string(bytes: &[u8]) -> String {
     let mut out = String::from("<");
     for byte in bytes {
@@ -1079,6 +1107,103 @@ fn vm_and_jit_agree_on_generated_show_programs() {
         } else {
             body
         };
+
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let (vm_commands, vm_host) = vm_state_with_fonts(&source, mode, &fonts);
+            let (jit_commands, jit_host) = jit_state_with_fonts(&source, mode, &fonts);
+            assert_eq!(
+                jit_commands.len(),
+                vm_commands.len(),
+                "case {case} mode {mode:?} shape {shape} command count\nsource: {source}"
+            );
+            for (index, (vm_command, jit_command)) in
+                vm_commands.iter().zip(jit_commands.iter()).enumerate()
+            {
+                assert_eq!(
+                    jit_command.0, vm_command.opcode,
+                    "case {case} mode {mode:?} command {index} opcode\nsource: {source}"
+                );
+                assert_eq!(
+                    jit_command.2.map(f32::to_bits),
+                    vm_command.args.map(f32::to_bits),
+                    "case {case} mode {mode:?} command {index} args\nsource: {source}\nvm: {vm_command:?}\njit: {jit_command:?}"
+                );
+            }
+            for (register, (vm_value, jit_value)) in HostRegister::ALL
+                .iter()
+                .zip(vm_host.iter().zip(jit_host.iter()))
+            {
+                assert_eq!(
+                    jit_value.to_bits(),
+                    vm_value.to_bits(),
+                    "case {case} mode {mode:?} register {register:?}\nsource: {source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_runtime_setfont_programs() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    for case in 0..72 {
+        let shape = 1 + rng.below(4) as u8;
+        let vertical = shape >= 3 && rng.below(4) == 0;
+        let font_id = 1 + rng.below(3) as u32;
+        let count = if shape == 1 { 256 } else { 65_536 };
+        let default_width = if rng.below(3) == 0 { 0.0 } else { 0.5 };
+        let mut widths = vec![default_width; count];
+        for _ in 0..12 {
+            let code = rng.below(count);
+            widths[code] = (rng.below(9) as f32 - 2.0) * 0.25;
+        }
+        let metrics = if shape <= 2 {
+            FontMetrics::new_with_code_bytes(widths, default_width, shape)
+        } else {
+            FontMetrics::new_with_encoding(widths, default_width, shape, vertical)
+        };
+        let fonts = vec![(font_id, metrics)];
+        let chosen_font = if rng.below(6) == 0 {
+            1 + font_id + rng.below(5) as u32
+        } else {
+            font_id
+        };
+
+        let mut parts = vec![
+            format!("{} setfontsize", 1 + rng.below(30)),
+            format!("{} setcharspacing", rng.below(5) as i32 - 1),
+            format!("{} setwordspacing", rng.below(7)),
+            format!("{} sethorizontalscale", 50 + rng.below(120)),
+            format!(
+                "{} {} {} {} {} {} settextmatrix",
+                1 + rng.below(3) as i32 - 2,
+                rng.below(5) as i32 - 2,
+                rng.below(5) as i32 - 2,
+                1 + rng.below(3) as i32 - 2,
+                10 + rng.below(40),
+                20 + rng.below(40),
+            ),
+        ];
+        let code_first = match rng.below(5) {
+            0 => 3,
+            _ => 1 + rng.below(2) as u32,
+        };
+        parts.push(runtime_setfont_command(&mut rng, chosen_font, code_first));
+        parts.push(format!("{} show", random_hex_string(&mut rng)));
+        if rng.below(4) != 0 {
+            let code_second = 1 + rng.below(2) as u32;
+            parts.push(runtime_setfont_command(&mut rng, chosen_font, code_second));
+            parts.push(format!("{} show", random_hex_string(&mut rng)));
+        }
+        if rng.below(3) == 0 {
+            let code_saved = 1 + rng.below(2) as u32;
+            parts.push("gsave".to_string());
+            parts.push(runtime_setfont_command(&mut rng, chosen_font, code_saved));
+            parts.push(format!("{} show", random_hex_string(&mut rng)));
+            parts.push("grestore".to_string());
+            parts.push(format!("{} show", random_hex_string(&mut rng)));
+        }
+        let source = parts.join(" ");
 
         for mode in [VmMode::Type4, VmMode::PostScript] {
             let (vm_commands, vm_host) = vm_state_with_fonts(&source, mode, &fonts);
