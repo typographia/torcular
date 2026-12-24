@@ -20,8 +20,8 @@ the order they are closed.
    and the smallest context that page depends on (`PageContent` minimal form:
    page PS + context registers).  Full VM resume snapshots are used only when
    a page genuinely depends on prior stacks/dicts/saves.
-4. **No compatibility baggage for new page formats.** `PSPC` v10 already
-   rejects v1-v9; bump versions freely when the numeric register/command layout
+4. **No compatibility baggage for new page formats.** `PSPC` v11 already
+   rejects v1-v10; bump versions freely when the numeric register/command layout
    changes.  Keep old decoders only where explicitly required.
 5. **Reuse host infrastructure.** JS page content/snapshot persistence uses
    the existing unified `CacheProvider` (`viewer.cache` /
@@ -52,7 +52,7 @@ graphics/PDF operators.
 - [x] Add control registers for host interaction (`host_command_count`
       read-only, `device_flags` read/write) alongside `StepLimit`,
       `DebugEnabled`, `SamplePeriod`.
-- [x] Serialize the numeric banks in `PSVC` v11 / `PSPS` v8 / `PSPC` v10 with
+- [x] Serialize the numeric banks in `PSVC` v12 / `PSPS` v9 / `PSPC` v11 with
       explicit version bumps; `ContextRegisters`/`HostRegisters` keep the
       presence-mask encoding.  Old versions are rejected.
 - [x] Expose the numeric banks through `TorcularPsVm` (`readHost`/`writeHost`/
@@ -155,7 +155,7 @@ host protocol.
       vertical origins and vertical writing via `new_with_encoding`; PDF CID
       fonts produce dense or sparse width tables and `Identity-V` uses
       vertical widths.  VM `show` and PDF `Tj`/`TJ` lowering share
-      `FontMetrics::split_codes`; `PSVC` v11/`PSPS` v8/`PSPC` v10 serialize
+      `FontMetrics::split_codes`; `PSVC` v12/`PSPS` v9/`PSPC` v11 serialize
       the metadata.
 - [x] Text/CMap edge cases: 4-byte embedded CMaps (arbitrary 1..4-byte
       codespaces) and sparse `/W2` CID-0 default origins are covered by VM/PDF
@@ -184,22 +184,30 @@ host protocol.
       and paint with the current fill colour/alpha in Canvas2D, raw grayscale
       `/SMask` combines into RGBA, and non-terminal filter chains are stripped
       around DCT/JPX/CCITT/JBIG2 passthrough.  The VM image registry now
-      serializes in `PSVC` v11 and `PSPS` v8 (and `PSPC` v10); JS
+      serializes in `PSVC` v12 and `PSPS` v9 (and `PSPC` v11); JS
       `imageInfo` exposes `imageMask`/`mask`/`filterName` and `defineImageMask`.
       Terminal codecs with non-device colour spaces, codec-image `/SMask`/
       `/Matte`/`/Mask` arrays and CMYK-base `/SMask` still reject clearly.
+- [x] Sandboxed PostScript file IO: `FileTable` virtual files plus
+      `%stdin`/`%stdout`/`%stderr`, host APIs `define_file`/`file_contents`/
+      `stdout_bytes`/`stderr_bytes`, and operators `file`, `closefile`, `read`,
+      `readline`, `readstring`, `readhexstring`, `write`, `writestring`,
+      `writehexstring`, `flushfile`, `fileposition`, `setfileposition`,
+      `status`, `currentfile`, `deletefile` and `renamefile`; state serialized
+      in `PSVC` v12/`PSPS` v9/`PSPC` v11 with save/restore rollback and safe
+      Type 4 no-ops.
 - [x] PS `image` dictionary (`/Width` `/Height` `/BitsPerComponent`
       `/DataSource` `/ImageMatrix` `/Filter` `/ColorSpace`): shares the
       non-rasterizer image decode path, including `/ImageMask`, 1/2/4/8/16-bit
       samples, `/Decode`, device/Indexed/Lab/Separation/DeviceN conversion,
       grayscale `/SMask`, `/Mask` colour-key/stencil arrays and representable
       `/Matte` unpremultiplication; codec payloads with masks/non-device spaces
-      reject clearly to fallback, and PS file IO remains unimplemented.
+      reject clearly to fallback.
 - [x] Shading slice: VM `VmShading` registry
       (`define_shading`/`shading_spec`/`shadings`), axial/radial gradient kinds
       plus `VmShadingKind::Raster` for sampled (type 1) and mesh (types 4-7)
       shadings (bounded `Arc<[u8]>` RGBA samples, bounds, row order), serialized
-      in `PSVC` v11 / `PSPS` v8 / `PSPC` v10 and exposed to JS as
+      in `PSVC` v12 / `PSPS` v9 / `PSPC` v11 and exposed to JS as
       `shadingInfo(id)`.  PDF `/Shading` and `/PatternType 2` shading patterns
       lower through `/sh` and `/Pattern` `scn`/`SCN` (fill and stroke);
       pattern matrices anchor to the content-stream start CTM.  Append-only
@@ -332,7 +340,7 @@ fast, with dual original/translated VMs.
       (pipeline 6.9 ms), warm 5.8 ms (pipeline 2.8 ms), worker canvas2d cold
       9.4 ms; final recorded run 8.6/6.7 ms PS and 10.4 ms worker.  No JS or
       console errors; prefetch-driven cached jump verified.
-- [x] Cross-version policy: `PSPC` v10 (and `PSVC` v11/`PSPS` v8) reject old
+- [x] Cross-version policy: `PSPC` v11 (and `PSVC` v12/`PSPS` v9) reject old
       versions; the migration policy is documented in `ps-vm-design.md`
       ("Format version and migration policy").
 - [x] Acceptance: page jump benchmark shows fast-start from cached minimal
@@ -353,7 +361,7 @@ fast, with dual original/translated VMs.
       reclaims per-page allocations.  Array/string/dict undo remains intact.
 - [x] Numeric register serialization for page-device state
       (`ContextRegisters`/`HostRegisters`/`device_flags`/host commands in
-      `PSVC` v11, `PSPS` v8, `PSPC` v10).  The legacy `CheckpointHostCodec` slot
+      `PSVC` v12, `PSPS` v9, `PSPC` v11).  The legacy `CheckpointHostCodec` slot
       remains available for optional opaque host payloads.
 - [x] VM context/host watchpoints (`set_context_watchpoint`/
       `set_host_watchpoint`, `RunOutcome::Breakpoint`/`StepOutcome::Breakpoint`)
@@ -396,7 +404,7 @@ queue, baked-font `show` with code shapes 1..4 (plus text-register presence),
 instrumented sampling PC ring, and PostScript-mode host-state command parity
 via `CompileOptions` (38 protocol opcodes, `SetDash`, 336-byte gsave stride,
 48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
-`HostRegisters` (56) + `device_flags`; `PSVC` v11; `PSPS` v8; `PSPC` v10
+`HostRegisters` (56) + `device_flags`; `PSVC` v12; `PSPS` v9; `PSPC` v11
 minimal/full page content, fonts/images/shadings (fixed 1/2-byte, mixed
 Shift-JIS/GBK codes, embedded CMap codespaces, vertical origins/horizontal
 metrics), `PageContent::from_page_source` and
@@ -429,9 +437,9 @@ violations.
 
 Open: JIT runtime font-definition changes, the `image` dictionary operator
 and remaining image/device operators; embedded glyph faces/shaping;
-codec-image masks/non-device colour spaces/CMYK SMask and PS file IO; tiling
-patterns and soft masks, Type3/annotation VM frames and DisplayList/LayoutPage
-parity; broader Ghostscript differential/fuzz coverage (the expanded suite has
+codec-image masks/non-device colour spaces/CMYK SMask; tiling patterns and
+soft masks, Type3/annotation VM frames and DisplayList/LayoutPage parity;
+broader Ghostscript differential/fuzz coverage (the expanded suite has
 5 documented ignored engine/reference gaps) and the pre-existing Adobe PubSec
 encryption gate (now classified as `encryption-key-required` when references
 also fail without a key; CLI text/layout/render/xfa honor `--pubsec-key`).

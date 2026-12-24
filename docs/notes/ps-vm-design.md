@@ -210,12 +210,13 @@ The contract is documented in `ps-vm-debug-registers.md`.
 
 Two checkpoint codecs coexist:
 
-- **PSVC v11** (`VmCheckpoint`, self-contained host-independent debug/JS
+- **PSVC v12** (`VmCheckpoint`, self-contained host-independent debug/JS
   restore): context, host-register and device-flag banks, host-command queue,
-  program IR, font metrics and full VM state; decode accepts only v11.
-- **PSPC v10** (`PageContent`, reader-facing content/snapshot unit): embeds the
+  program IR, font metrics and full VM state; decode accepts only v12.
+- **PSPC v11** (`PageContent`, reader-facing content/snapshot unit): embeds the
   shared `PsProgram` IR, the context/host register banks, device flags, the
-  host font-metrics, image and shading tables and the target payload.
+  host font-metrics, image, shading and sandboxed-file tables and the target
+  payload.
   `PageTarget::Vm` carries either a compact `PSPS` snapshot (`from_vm`, for
   pages that depend on prior VM stacks/dicts/saves) or no snapshot
   (`from_vm_minimal` / `from_page_program`, the minimal "context + page PS"
@@ -227,20 +228,20 @@ Two checkpoint codecs coexist:
   `PageContent::decode` + `restore_vm` restores it
   without separately retaining the program IR, and `ps_jit::compile_page_content`
   / `restore_page_content` do the same for the JIT target (restoring embedded
-  wasm bytes or recompiling from the embedded IR).  PSPC v10 intentionally
-  rejects v1-v9 bytes (no compatibility path).  For fastest page jumps prefer
+  wasm bytes or recompiling from the embedded IR).  PSPC v11 intentionally
+  rejects v1-v10 bytes (no compatibility path).  For fastest page jumps prefer
   minimal content (context + page PS) when the page program is self-contained;
   use the snapshot form only when the page depends on prior VM state.  The JS
   reader stores serialized `PSPC`/`PSPS` bytes through the existing unified JS
   `CacheProvider` (`viewer.cache` / `viewer.pageContentCache`, prefixes
   `ps-content|` and `ps-snapshot|`); there is no separate wasm cache wrapper.
-- **PSPS v8** (`PageSnapshot`, page-level jump cache): header is magic `PSPS`,
+- **PSPS v9** (`PageSnapshot`, page-level jump cache): header is magic `PSPS`,
   version, mode, 32-byte SHA-256 program digest and compact varints, followed
   by interned strings, identity-deduplicated object graph (shared
   arrays/dicts/aliases and cycles preserved), operands/frames/saves/dicts,
   context/host register banks, device flags, font metrics, numeric gsave
   stack, host-command queue and host/gstate codec payloads.  Decode accepts
-  only v8.  It does not embed the
+  only v9.  It does not embed the
   program IR or debug/trace state: the host retains `Arc<PsProgram>` and
   checks the digest on `Vm::restore_page_snapshot`.  A snapshot of a program
   with >8 KiB of IR stays under 512 bytes in the unit test.  The
@@ -341,10 +342,10 @@ carry no migration code:
 
 - `PSIR` v3 is the shared program IR (spans included); both VM and JIT decode
   only the current version.
-- `PSVC` v11 is the self-contained `VmCheckpoint`; it rejects v1-v10.
-- `PSPS` v8 is the compact page snapshot; it rejects v1-v7.
-- `PSPC` v10 is page content (IR + context/host banks + target payload); it
-  rejects v1-v9.
+- `PSVC` v12 is the self-contained `VmCheckpoint`; it rejects v1-v11.
+- `PSPS` v9 is the compact page snapshot; it rejects v1-v8.
+- `PSPC` v11 is page content (IR + context/host banks + target payload); it
+  rejects v1-v10.
 - `PSRT` v1 is the trace record/replay bundle.
 
 A change to instruction encoding, register/command layout, or the object
@@ -399,10 +400,10 @@ device configuration used to produce it.  Invalidate and rebuild on any of:
   clean page boundary (only `showpage` boundaries are cacheable).
 
 Checkpoints are immutable deep snapshots.  `VmCheckpoint<G>` has a binary
-`PSVC` v11 `encode`/`decode` round-trip (program IR + stacks + dicts + save/undo
+`PSVC` v12 `encode`/`decode` round-trip (program IR + stacks + dicts + save/undo
 chain + page/control state + context/host register banks + device flags +
 numeric gsave stack + host-command queue + sample period + breakpoints + host
-`G`/gsave state; decode accepts only v11; transient debug counters reset on
+`G`/gsave state; decode accepts only v12; transient debug counters reset on
 load).  Host state is serialized through the [`CheckpointHostCodec`] trait
 (`()` encodes an empty payload; a real graphics host implements its own
 codec).  `CheckpointCache<G>` bounds in-memory
@@ -430,14 +431,14 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   shadings, shading patterns, 1/2/4/8/16-bit raw/inline images, image masks
   and raw grayscale SMask alpha, 4-byte embedded-CMap codespaces (including
   `ShowTextWide`) and per-glyph vertical origins; embedded glyph faces/shaping,
-  tiling patterns, soft masks, PS file IO, Type3/annotation VM frames and
+  tiling patterns, soft masks, Type3/annotation VM frames and
   `DisplayList`/`LayoutPage` parity are still open.
 - **PostScript graphics/device gaps**: core stack/arithmetic/control,
   dictionary/array/string access, `forall`/`for`/`loop`/`exit`/`stopped`,
   `save/restore` (dict + array/string undo), graphics/path/colour/text/image
   operators, `gsave`/`grestore` host snapshots and `showpage` page boundaries
-  are in the VM; non-device/codec image masks, CMYK `/SMask`, PS file IO,
-  tiling patterns, soft masks and real page-device output remain open.
+  are in the VM; non-device/codec image masks, CMYK `/SMask`, tiling patterns,
+  soft masks and real page-device output remain open.
 - **Save/restore memory**: undo covers array/string/dictionary mutations after
   `save`; save-object GC and `reset_for_page` reclamation are implemented.
   Checkpoint decode resets transient debug counters; host state serialization
@@ -468,7 +469,7 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   instructions.  Page content for the JIT target is serializable via
   `PageContent`/`JitPageState` (with optional precompiled wasm bytes).
 - **IR/checkpoint transport**: IR binary encode/decode (PSIR v3, with source
-  spans), generic-host checkpoint encode/decode (PSVC v11, `CheckpointHostCodec`)
+  spans), generic-host checkpoint encode/decode (PSVC v12, `CheckpointHostCodec`)
   and `CheckpointCache` budgets are implemented; cross-version migration and a
   production graphics-host codec remain open.
 - **Viewer integration for dual VMs**: the VM/IR supports two independent
