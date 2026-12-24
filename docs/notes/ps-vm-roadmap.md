@@ -486,7 +486,8 @@ text decoding (WinAnsi/UTF-16BE/Shift-JIS/GBK) and vertical-origin support,
 imageDecoder hook plus mask-stencil tinting, axial/radial gradient and raster
 shading fills/strokes plus `sh` current-clip painting, replicated tiling
 pattern fills/strokes, alpha/luminosity soft-mask layers with `/BC`/transfer
-tables, blend-mode mapping and text render modes 0-7;
+tables, blend-mode mapping and text render modes 0-7 (clip modes persist as
+conservative glyph boxes across following marks in page, tile and mask layers);
 viewer `?ps=1` page-jump render path with `createPsPagePipeline` prefetch/
 priority scheduling, per-page worker-raster fallback for unsupported pages,
 and `psMetrics()` latency/fallback harness; `tools/bench-ps-page-jump.mjs`
@@ -500,9 +501,9 @@ violations.
 Open: JIT runtime font-definition changes, the `image` dictionary operator
 and remaining image/device operators; embedded glyph faces/shaping;
 codec-image masks/non-device colour spaces/CMYK SMask; tiling tile-cell
-nested-pattern/soft-mask fallback and tile-text clipping-mode limits;
-soft-mask group pattern/nested-mask fallback and per-mark masking of inlined
-forms; generated Type3-font appearances, appearance
+nested-pattern/soft-mask fallback; soft-mask group pattern/nested-mask fallback
+and per-mark masking of inlined forms; conservative glyph-box approximation for
+text clipping modes 4-7 (shared with the page renderer); generated Type3-font appearances, appearance
 `/Group` transparency and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
 coverage (the expanded suite has 5 documented ignored engine/reference gaps)
 and the pre-existing Adobe PubSec encryption gate (now classified as
