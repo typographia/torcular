@@ -388,9 +388,9 @@ fn equality_saturated_ir_matches_vm_and_jit() {
 
 #[test]
 fn vm_handles_constructs_the_jit_rejects() {
-    // Executable (dynamic) names and runtime `exec` over non-procedures stay
-    // interpreter-only.  Literal names and strings are now tagged JIT values.
-    for source in ["{ xyz }", "{ 1 exec }"] {
+    // Literal `exec` over a known non-procedure still falls back; executable
+    // dynamic names now compile and resolve at runtime.
+    for source in ["{ 1 exec }"] {
         let tokens = parse_ps_program(source).expect("parse");
         let program = compile_program(&tokens);
         let mut vm = Vm::new_type4();
@@ -416,6 +416,9 @@ fn vm_handles_constructs_the_jit_rejects() {
             "expected JIT support for {source}"
         );
     }
+    let tokens = parse_ps_program("{ xyz }").expect("parse");
+    let program = compile_program(&tokens);
+    assert!(compile_ir(&program, 1, 1).is_ok());
 }
 
 #[test]
@@ -812,4 +815,66 @@ fn fuzz_runtime_procedure_error_statuses() {
         VmMode::PostScript,
     );
     assert_eq!(status, EVAL_ERROR_RECURSION_DEPTH);
+}
+
+#[test]
+fn vm_and_jit_agree_on_dynamic_names_and_forall_mutation() {
+    let mut rng = Rng(0xdead_1ee7_2024_600d);
+    let bodies = ["1 add", "2 mul", "3 sub", "neg abs"];
+    let base_values = [0.0f32, 1.0, -2.0, 3.5, -0.5, 2.25, -4.0, 0.75];
+    for case in 0..48 {
+        let body = bodies[rng.below(bodies.len())];
+        let value = rng.below(9) as i32 - 4;
+        let source = match rng.below(7) {
+            0 => format!("/foo {{ {body} }} def foo"),
+            1 => format!("/foo {value} def foo"),
+            2 => format!("/n /foo def /foo {{ {body} }} def /n load exec"),
+            3 => format!("/n /foo def /foo {value} def /n load exec"),
+            4 => format!("/n /foo def /foo {value} def /n load load"),
+            5 => format!("/n /add def {} {} /n load exec", value, value),
+            _ => format!("/p {{ foo }} def /foo {value} def /p load exec"),
+        };
+        let tokens = parse_ps_program(&source)
+            .unwrap_or_else(|error| panic!("case {case} parse {error:?}\nsource: {source}"));
+        let program = compile_program(&tokens);
+        let input = base_values[rng.below(base_values.len())];
+        let expected = vm_eval(&source, &[input], 1);
+        let actual = jit_eval(&program, &source, 1, 1, &[input]);
+        for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+            assert!(
+                close(*left, *right),
+                "name case {case} output {index}: vm={left:?} jit={right:?}\nsource: {source}"
+            );
+        }
+    }
+
+    for case in 0..48 {
+        let first = rng.below(9) as i32 - 4;
+        let second = rng.below(9) as i32 - 4;
+        let third = rng.below(9) as i32 - 4;
+        let target = 1 + rng.below(2);
+        let replacement = rng.below(50) as i32 + 20;
+        let source = match rng.below(3) {
+            0 => format!(
+                "/a [{first} {second} {third}] def /p {{ dup {first} eq {{ /a load {target} {replacement} put }} if }} def /a load /p load forall"
+            ),
+            1 => format!(
+                "/s (abc) def /p {{ dup 65 eq {{ /s load 2 {replacement} put }} if }} def /s load /p load forall"
+            ),
+            _ => format!(
+                "/d << /a {first} /b {second} /c {third} >> def /p {{ dup {first} eq {{ /d load /c {replacement} put }} if exch pop }} def /d load /p load forall"
+            ),
+        };
+        let tokens = parse_ps_program(&source)
+            .unwrap_or_else(|error| panic!("case {case} parse {error:?}\nsource: {source}"));
+        let program = compile_program(&tokens);
+        let expected = vm_eval(&source, &[0.0], 3);
+        let actual = jit_eval(&program, &source, 1, 3, &[0.0]);
+        for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+            assert!(
+                close(*left, *right),
+                "forall case {case} output {index}: vm={left:?} jit={right:?}\nsource: {source}"
+            );
+        }
+    }
 }

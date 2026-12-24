@@ -12,8 +12,8 @@ use torcular_ps_jit::{
     host_command_count_addr, host_register_addr, page_count_addr, parse, restore_page_content,
     sample_count_addr, sample_period_addr, sample_ring_addr, sample_ring_count_addr,
     CompileOptions, Compiled, Error, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
-    EVAL_ERROR_RECURSION_DEPTH, EVAL_ERROR_TYPE, INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY,
-    OUTPUT_OFFSET, SCRATCH_BYTES,
+    EVAL_ERROR_RECURSION_DEPTH, EVAL_ERROR_TYPE, EVAL_ERROR_UNDEFINED, INPUT_OFFSET,
+    JIT_HOST_COMMAND_CAPACITY, OUTPUT_OFFSET, SCRATCH_BYTES,
 };
 
 fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
@@ -221,7 +221,10 @@ fn jit_consumes_the_shared_binary_ir() {
 
 #[test]
 fn unsupported_programs_are_rejected() {
-    assert!(matches!(compile("{foo}", 1, 1), Err(Error::Unsupported(_))));
+    assert!(matches!(
+        compile("{(abc) show}", 1, 1),
+        Err(Error::Unsupported(_))
+    ));
     assert!(compile("{1 2 3 3 1 roll}", 0, 3).is_err());
     let mut deep = String::from("{");
     for _ in 0..9000 {
@@ -1796,6 +1799,24 @@ fn runtime_procedure_values_match_vm_in_both_modes() {
             &[0.0],
         ),
         (
+            "{/a [1 2 3] def /p { dup 1 eq { /a load 2 99 put } if 10 mul } def /a load /p load forall}",
+            1,
+            3,
+            &[0.0],
+        ),
+        (
+            "{/s (abc) def /p { dup 65 eq { /s load 2 90 put } if } def /s load /p load forall}",
+            1,
+            3,
+            &[0.0],
+        ),
+        (
+            "{/d << /a 1 /b 2 /c 3 >> def /p { dup 1 eq { /d load /c 99 put } if exch pop } def /d load /p load forall}",
+            1,
+            3,
+            &[0.0],
+        ),
+        (
             "{/p {1 add} def /q {2 mul} def /p load /q load exch pop exec}",
             1,
             1,
@@ -1875,11 +1896,8 @@ fn runtime_procedure_support_and_precise_rejections() {
             "expected rejection for {source}"
         );
     }
-    // The VM fallback handles dynamic executable names; the JIT rejects them.
-    assert!(matches!(
-        compile_with_mode("{ xyz }", 1, 1, MemoryMode::Owned, VmMode::PostScript),
-        Err(Error::Unsupported(_))
-    ));
+    // Executable dynamic names now compile and resolve at runtime.
+    assert!(compile_with_mode("{ xyz }", 1, 1, MemoryMode::Owned, VmMode::PostScript).is_ok());
 }
 
 fn eval_status_for_mode(
@@ -1986,4 +2004,58 @@ fn runtime_procedure_failures_return_error_codes() {
     let (status, _) =
         eval_status_for_mode("{/p {exit} def /p load exec}", 1, 1, &[0.0], VmMode::Type4);
     assert_eq!(status, 0);
+
+    let (status, _) = eval_status_for_mode("{ xyz }", 1, 1, &[0.0], VmMode::PostScript);
+    assert_eq!(status, EVAL_ERROR_UNDEFINED);
+    let (status, _) = eval_status_for_mode("{ xyz }", 1, 1, &[0.0], VmMode::Type4);
+    assert_eq!(status, 0);
+    let (status, _) = eval_status_for_mode(
+        "{/n /xyz def /n load exec}",
+        1,
+        1,
+        &[0.0],
+        VmMode::PostScript,
+    );
+    assert_eq!(status, EVAL_ERROR_UNDEFINED);
+    let (status, _) = eval_status_for_mode("{ /xyz load }", 1, 1, &[0.0], VmMode::PostScript);
+    assert_eq!(status, EVAL_ERROR_UNDEFINED);
+}
+
+#[test]
+fn dynamic_names_and_operator_aliases_match_vm_in_both_modes() {
+    let cases: &[(&str, usize, usize, &[f32])] = &[
+        ("{/foo {1 2 add} def foo}", 1, 1, &[0.0]),
+        ("{/foo 5 def foo}", 1, 1, &[0.0]),
+        ("{/n /foo def /foo 7 def /n load exec}", 1, 1, &[0.0]),
+        (
+            "{/n /bar def /bar {3 mul} def /n load exec}",
+            1,
+            1,
+            &[4.0, -2.0],
+        ),
+        ("{/n /foo def /foo 6 def /n load load}", 1, 1, &[0.0]),
+        ("{/p {foo} def /foo 4 def /p load exec}", 1, 1, &[0.0]),
+        ("{/foo /bar def /bar 9 def foo exec}", 1, 1, &[0.0]),
+        ("{2 3 /add exec}", 1, 1, &[0.0]),
+        ("{/n /add def 2 3 /n load exec}", 1, 1, &[0.0]),
+        ("{5 /dup exec}", 1, 2, &[0.0]),
+    ];
+    for &(source, inputs, outputs, data) in cases {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let expected = vm_outputs_for_mode(source, inputs, outputs, data, mode);
+            let actual = eval_for_mode(source, inputs, outputs, data, mode);
+            assert_eq!(
+                actual.len(),
+                expected.len(),
+                "source {source} mode {mode:?}"
+            );
+            for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+                assert_eq!(
+                    left.to_bits(),
+                    right.to_bits(),
+                    "source {source} mode {mode:?} output {index}: vm={left:?} jit={right:?}"
+                );
+            }
+        }
+    }
 }

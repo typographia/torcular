@@ -20,8 +20,8 @@ the order they are closed.
    and the smallest context that page depends on (`PageContent` minimal form:
    page PS + context registers).  Full VM resume snapshots are used only when
    a page genuinely depends on prior stacks/dicts/saves.
-4. **No compatibility baggage for new page formats.** `PSPC` v6 already
-   rejects v1-v4; bump versions freely when the numeric register/command layout
+4. **No compatibility baggage for new page formats.** `PSPC` v7 already
+   rejects v1-v6; bump versions freely when the numeric register/command layout
    changes.  Keep old decoders only where explicitly required.
 5. **Reuse host infrastructure.** JS page content/snapshot persistence uses
    the existing unified `CacheProvider` (`viewer.cache` /
@@ -49,7 +49,7 @@ graphics/PDF operators.
 - [x] Add control registers for host interaction (`host_command_count`
       read-only, `device_flags` read/write) alongside `StepLimit`,
       `DebugEnabled`, `SamplePeriod`.
-- [x] Serialize the numeric banks in `PSVC` v6 / `PSPS` v3 / `PSPC` v6 with
+- [x] Serialize the numeric banks in `PSVC` v7 / `PSPS` v4 / `PSPC` v7 with
       explicit version bumps; `ContextRegisters`/`HostRegisters` keep the
       presence-mask encoding.  Old versions are rejected.
 - [x] Expose the numeric banks through `TorcularPsVm` (`readHost`/`writeHost`/
@@ -78,7 +78,8 @@ results.
       `stopped` dispatch through compiled per-procedure helpers (depth cap 64;
       recursion/queue/type failures return `EVAL_ERROR_*` codes).  Dynamic
       helpers may emit the full host-command graphics subset; executable
-      dynamic names still reject to the VM fallback.
+      dynamic names/runtime `Name` lookup now resolve through the dictionary
+      stack; `forall` snapshots arrays/strings/dicts at loop start.
 - [x] `mark`/`counttomark`/`cleartomark` (sentinel representation) and `bind`
       edge cases (number/mark/empty discard, literal procedure left for
       `exec`).
@@ -89,10 +90,12 @@ results.
       undo-backed `save`/`restore`, per-sample reset; `SCRATCH_BYTES = 768 KiB`
       imported-memory layout).  Runtime procedure values in stacks/arrays/
       dicts and dynamic `exec`/`if`/`ifelse` dispatch now work through
-      `TAG_PROC` and `CallProc`; executable dynamic names remain rejected.
-      Procedure helpers may emit the full host-command graphics subset and
-      runtime `repeat`/`loop`/`for`/`forall`/`stopped` (with `EVAL_ERROR_*`
-      statuses for runtime failures).
+      `TAG_PROC` and `CallProc`; executable dynamic names and runtime `Name`
+      lookup work through the dictionary stack, and dynamic `forall` snapshots
+      its collection at loop start.  Procedure helpers may emit the full
+      host-command graphics subset and runtime
+      `repeat`/`loop`/`for`/`forall`/`stopped` (with `EVAL_ERROR_*` statuses
+      for runtime failures).
 - [x] `gsave`/`grestore`/`showpage` and numeric context/host registers in the
       JIT.  State lives in the scratch region (`ContextRegisters`,
       `HostRegisters`, device flags, gsave depth, page counter); the host
@@ -104,8 +107,8 @@ results.
       programs in the shared core subset; Ghostscript differential suite
       extended for new operators.  Tagged data structures and dynamic
       procedure values/control frames now have VM-vs-JIT differential/fuzz
-      coverage; the open JIT gaps are executable dynamic names and
-      VM-matching `forall` mutation snapshots.
+      coverage; remaining JIT gaps are variable-length font encodings and
+      recursive deep snapshots for nested containers during `forall`.
 
 ## Phase 2 — PostScript graphics/device operators
 
@@ -134,12 +137,15 @@ host protocol.
       modes 0-7 (fill/stroke/invisible/clip variants).
 - [x] `setdash` in the VM (array + phase -> dash count/slots/phase).
 - [x] VM text slice: host font metrics (`Vm::define_font`/JS `defineFont`),
-      `setfontid`/`setfontsize`/`setfont`, `show` with per-byte `ShowText`
-      host commands, text-matrix advances, and font serialization in
-      `PSVC`/`PSPS`/`PSPC`.
-- [ ] Remaining text/font work: CID/two-byte encodings, embedded font
-      programs/shaping.  PDF text lowering resolves page/form font resources;
-      the JIT still rejects `show`/fonts and executable dynamic names.
+      `setfontid`/`setfontsize`/`setfont`, `show` with `ShowText` host
+      commands, text-matrix advances, and font serialization in
+      `PSVC`/`PSPS`/`PSPC`.  Fixed one- and two-byte big-endian `show` codes
+      are supported; PDF CID fonts produce 65536-entry width tables and
+      `FontMetrics.code_bytes`; PSVC v7/PSPS v4/PSPC v7 serialization.
+- [ ] Remaining text/font work: variable-length composite encodings (Shift-JIS/
+      GBK/mixed CMaps), vertical writing, embedded font programs/shaping.  PDF
+      text lowering resolves page/form font resources; the JIT still rejects
+      `show`/fonts.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
       PDF `Do` image XObject lowering through an image resolver, page content
@@ -267,7 +273,7 @@ fast, with dual original/translated VMs.
       (pipeline 6.9 ms), warm 5.8 ms (pipeline 2.8 ms), worker canvas2d cold
       9.4 ms; final recorded run 8.6/6.7 ms PS and 10.4 ms worker.  No JS or
       console errors; prefetch-driven cached jump verified.
-- [x] Cross-version policy: `PSPC` v6+ (and `PSVC` v6/`PSPS` v3) reject old
+- [x] Cross-version policy: `PSPC` v7 (and `PSVC` v7/`PSPS` v4) reject old
       versions; the migration policy is documented in `ps-vm-design.md`
       ("Format version and migration policy").
 - [x] Acceptance: page jump benchmark shows fast-start from cached minimal
@@ -288,7 +294,7 @@ fast, with dual original/translated VMs.
       reclaims per-page allocations.  Array/string/dict undo remains intact.
 - [x] Numeric register serialization for page-device state
       (`ContextRegisters`/`HostRegisters`/`device_flags`/host commands in
-      `PSVC` v6, `PSPS` v3, `PSPC` v6).  The legacy `CheckpointHostCodec` slot
+      `PSVC` v7, `PSPS` v4, `PSPC` v7).  The legacy `CheckpointHostCodec` slot
       remains available for optional opaque host payloads.
 - [x] VM context/host watchpoints (`set_context_watchpoint`/
       `set_host_watchpoint`, `RunOutcome::Breakpoint`/`StepOutcome::Breakpoint`)
@@ -330,8 +336,9 @@ numeric JIT graphics state, `gsave`/`grestore`, `showpage`, host-command
 queue, instrumented sampling PC ring, and PostScript-mode host-state command
 parity via `CompileOptions` (34 protocol opcodes, `SetDash`, 336-byte gsave
 stride, 48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
-`HostRegisters` (56) + `device_flags`; `PSVC` v6; `PSPS` v3; `PSPC` v6
-minimal/full page content, fonts/images, `PageContent::from_page_source` and
+`HostRegisters` (56) + `device_flags`; `PSVC` v7; `PSPS` v4; `PSPC` v7
+minimal/full page content, fonts/images (fixed 1/2-byte font codes),
+`PageContent::from_page_source` and
 `pdf_page_content`/`pdf_page_content_with_rasterizer`; PDF resource lowering
 for colour spaces (device/Cal/ICC/Indexed/Lab/Separation/DeviceN), ExtGState
 (line/dash/overprint/alpha/blend), text render modes, Form XObjects, inline
@@ -351,13 +358,14 @@ source-line breakpoints; unified JS `CacheProvider` reuse; VM-vs-JIT fuzz gate
 Type4 command-stream/register differential tests; Ghostscript core
 differential suite; perf-lint strict gate at 0 violations.
 
-Open: JIT executable dynamic names and VM-matching `forall` mutation
-snapshots; CID/two-byte text, embedded glyph faces/shaping; image
-masks/colour-space filter pipelines/file IO; Indexed/Lab/Separation/DeviceN
-images without a rasterizer, non-8-bit inline images without a rasterizer,
-patterns/shadings, soft masks, Type3/annotation VM frames and
-DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz coverage
-and the pre-existing Adobe PubSec encryption gate failures.
+Open: JIT variable-length font encodings and nested-container `forall`
+snapshots; variable-length/vertical text encodings, embedded glyph
+faces/shaping; image masks/colour-space filter pipelines/file IO;
+Indexed/Lab/Separation/DeviceN images without a rasterizer, non-8-bit inline
+images without a rasterizer, patterns/shadings, soft masks, Type3/annotation
+VM frames and DisplayList/LayoutPage parity; broader Ghostscript
+differential/fuzz coverage and the pre-existing Adobe PubSec encryption gate
+failures.
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.

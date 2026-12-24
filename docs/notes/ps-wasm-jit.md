@@ -29,8 +29,8 @@ This is deliberate:
   must not become an unreviewed execution path for PDF content.  The
   tagged-heap extension below widens the accepted VM core subset (names,
   strings, dictionaries, arrays, `save`/`restore`) and supports bounded
-  runtime procedure values / dynamic `exec`, while executable dynamic names
-  and unsupported procedure bodies still fall back to the interpreter.
+  runtime procedure values / dynamic `exec` and executable dynamic names,
+  while unsupported procedure bodies still fall back to the interpreter.
 
 `docs/notes/display-ir-plan.md` already reserved this as GIR-6; this branch
 opens the module and the wasm ABI, not the final renderer integration.
@@ -183,9 +183,15 @@ Procedure literals push a `TAG_PROC` word (type 7, payload = procedure id).
 The module compiles each referenced procedure into an internal wasm helper
 `fn(scratch, sp, _, _) -> sp` operating on the shared operand stack, and a
 `CallProc(scratch, sp, proc_id) -> sp` helper dispatches to those functions.
-Runtime `exec` pops the value, checks the `TAG_PROC` tag and calls `CallProc`;
-non-procedure values keep the Type 4 no-op behavior, while PostScript mode sets
-the runtime type error and `eval` returns `EVAL_ERROR_TYPE` (3).  Runtime
+Runtime `exec` pops the value: `TAG_PROC` values call `CallProc`, `TAG_NAME`
+values resolve as executable names, and other values keep the Type 4 no-op
+behavior while PostScript mode returns `EVAL_ERROR_TYPE` (3).  Executable
+names (a bare `foo` token, or a runtime name value passed to `exec`) search the
+dictionary stack first (pushing non-procedure bindings or executing procedure
+bindings), then fall back to a compiled operator helper when the name matches
+an operator in the program name table.  Unbound names are ignored in Type 4
+and return `EVAL_ERROR_UNDEFINED` (4) in PostScript mode.  `load` resolves the
+dictionary stack only (no operator fallback), matching the VM.  Runtime
 `if`/`ifelse` pop their procedure operands and condition and dispatch the
 selected procedure.  All of this is deterministic and bounded: recursion depth is
 capped at `MAX_PROC_CALL_DEPTH = 64`; exceeding the cap sets the runtime
@@ -212,10 +218,14 @@ Runtime `repeat`, `loop`, `for`, `forall` and `stopped` are supported through
   loop is a Type 4 no-op and a PostScript `EVAL_ERROR_TYPE`.
 - `for` runs with the same numeric current/step/limit conditions as the static
   path, pushing the current value before each body call.
-- `forall` supports arrays, strings and dictionaries.  Arrays/strings iterate
-  in index order (array elements keep their tagged word/string bytes become
-  numbers); dictionaries iterate in lexicographic key order via the JIT name
-  rank table, matching the VM's `BTreeMap` order.
+- `forall` snapshots the collection at loop start, matching the VM, so
+  mutation during iteration does not change the items or iteration order.
+  Arrays/strings iterate in index order (array elements keep their tagged
+  word/string bytes become numbers); dictionaries are snapshotted in
+  lexicographic key order via the JIT name rank table, matching the VM's
+  `BTreeMap` order.  The snapshot copies top-level element words/bytes/pairs;
+  nested mutable container values are still shared handles rather than
+  recursively deep-copied like the VM's `Value::snapshot`.
 - `stopped` calls the body and pushes false normally; helper runtime errors
   (recursion/command-queue/type errors) are caught, the error flag is cleared,
   and true is pushed.  `showpage` stop signals and `exit` signals propagate
@@ -229,9 +239,10 @@ than silently dropping commands.  If a program contains a runtime dispatch
 site and any referenced procedure lacks a helper, compilation returns
 `Error::Unsupported` (the caller keeps the interpreter) rather than silently
 skipping a call.  Static inlining of literal procedures keeps the existing
-path/state-command behavior unchanged.  Executable dynamic names (a bare
-`foo` token) remain rejected; `exec` of a runtime `Name` is not a dynamic name
-lookup.
+path/state-command behavior unchanged.  Operator fallback only covers operator
+names that have a compilable helper in the program's name table; an
+unavailable operator alias is treated as an unbound name (`EVAL_ERROR_UNDEFINED`
+in PostScript, ignored in Type 4) rather than executing arbitrary operators.
 
 Output selection walks the operand stack and copies the last `outputs`
 numeric words, skipping tagged values like the VM's numeric filter (the mark
@@ -240,10 +251,10 @@ numeric).
 
 Rejected (caller keeps the interpreter):
 
-- unknown operators, `show`, `setfont`, fonts; executable dynamic names (a
-  bare `foo` token) and runtime `Name` lookup via `exec`; dynamic procedure
-  bodies using unsupported operators (rejected at compile time when reachable
-  from a runtime dispatch site).
+- unknown operators, `show`, `setfont`, fonts; dynamic procedure bodies using
+  unsupported operators (rejected at compile time when reachable from a
+  runtime dispatch site); runtime operator aliases without a compiled helper
+  (undefined-name behavior instead of executing the operator).
 - stack-heavy `repeat` bodies, and programs that exceed the fixed 512 KiB
   tagged heap / 64 dictionary stack / 32 save-frame limits (numeric Type 4
   programs never touch that heap).
@@ -270,8 +281,8 @@ Rust `f32` methods or `Math.*` instead.  `sqrt`, `abs`, `floor`, `ceil`,
 The module exports `eval(scratch, in_ptr, out_ptr, count) -> i32`.
 `0` means success; positive values are deterministic runtime failures
 (`1 = EVAL_ERROR_COMMAND_QUEUE`, `2 = EVAL_ERROR_RECURSION_DEPTH`,
-`3 = EVAL_ERROR_TYPE`, public constants).  A stale/patched stub still returns
-a negative sentinel.
+`3 = EVAL_ERROR_TYPE`, `4 = EVAL_ERROR_UNDEFINED`, public constants).  A
+stale/patched stub still returns a negative sentinel.
 `scratch` addresses the caller-supplied scratch region.  Numeric and
 host-state programs need `STACK_BYTES` (32 KiB); programs that touch the
 tagged heap need `SCRATCH_BYTES` (768 KiB: 32 KiB stack/state plus the

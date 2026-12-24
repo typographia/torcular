@@ -77,7 +77,7 @@ the `dash_*` host registers).  Register image samples with
 (JS `defineImage`/`imageData`/`clearImages`); `showimageid` emits `ShowImage`
 with the current CTM.  `defineImageFiltered` registers DCT/JPX/CCITT/JBIG2
 payloads (`ImageFilter` 1-4) and `imageFilter(id)` reports the codec; image
-tables travel in `PageContent` (`PSPC` v6).
+tables travel in `PageContent` (`PSPC` v7).
 The queue is part of `PSVC` checkpoints and `PSPS` page snapshots; minimal
 `PageContent` starts with an empty queue (host-level commands are re-emitted
 when the page runs).
@@ -86,7 +86,8 @@ when the page runs).
 
 Text needs glyph advances, which are host/font data rather than VM state.
 Register a numeric font id with `Vm::define_font(id, FontMetrics { widths,
-default_width })` (JS `defineFont(id, Float32Array, defaultWidth)`); advances
+default_width })` (JS `defineFont(id, Float32Array, defaultWidth[, codeBytes])`;
+`codeBytes` is 1 by default or 2 for fixed two-byte/CID codes); advances
 are text-space units at font size 1, indexed by one-byte code.  `setfontid`
 and `setfontsize` set `text_font`/`text_size`; `setfont` also accepts a number
 or a dictionary with a numeric `/FontId`.  `show` walks the string bytes and
@@ -164,23 +165,24 @@ original.trace();                     // [{step, proc, pc, opcode, stackDepth}]
 original.samples();
 original.lastError();                 // null | {error, proc, pc, step, stackDepth, executionDepth, source}
 original.currentSpan();               // null | {start, end, line, column}
-original.checkpoint();                // PSVC v6 bytes
+original.checkpoint();                // PSVC v7 bytes
 original.restoreCheckpoint(bytes);
 original.readContext('fill_alpha');
 original.writeContext('fill_alpha', 0.5);
 original.readHost('text_size');       // numeric host/device register
 original.writeHost('text_size', 12);
 original.clearHost();
-original.defineFont(1, new Float32Array(256), 0); // widths per byte code
+original.defineFont(1, new Float32Array(256), 0); // 1-byte widths
+original.defineFont(2, new Float32Array(65536), 0, 2); // fixed 2-byte CID codes
 original.hostCommandCount();
 original.takeHostCommands();          // [{opcode, name, args:[...]}]
 original.runRenderCommands(1000000);// {outcome, steps, commands:[{opcode,name,args,state}]}
 original.sourceMap();                 // [{proc, pc, start, end, line, column}]
 original.imageInfo(imageId);          // {width, height, components, filter, data}
-original.pageSnapshot();              // compact PSPS v3 bytes (IR excluded)
+original.pageSnapshot();              // compact PSPS v4 bytes (IR excluded)
 original.restorePageSnapshot(bytes);  // digest checked against loaded program
-original.pageContent();               // self-contained PSPC v6 (IR + context + snapshot)
-original.pageProgramContent();        // minimal PSPC v6 (page PS + context only)
+original.pageContent();               // self-contained PSPC v7 (IR + context + snapshot)
+original.pageProgramContent();        // minimal PSPC v7 (page PS + context only)
 original.restorePageContent(bytes);   // replaces loaded program + VM state
 
 // Reader page-jump cache reuses the viewer's unified CacheProvider
