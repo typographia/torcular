@@ -237,10 +237,10 @@ host protocol.
       luminosity, `/G` transparency-group form (`/BBox`, `/Matrix`, own scoped
       resources or page-scope fallback), `/BC` backdrop and `/TR`/`/TR2`
       transfer table; `/SMask /None` clears the active mask.  Group content is
-      captured into a `VmSoftMask` command list (paths, text, images and
-      shadings; nested masks and tiling patterns inside a mask group reject to
-      fallback), serialized in a page content table (`PSVC` v15 / `PSPS` v12 /
-      `PSPC` v14).  Append-only host commands 40/41 select/clear the mask and
+      captured into a `VmSoftMask` command list (paths, text, images,
+      shadings and tiling patterns; nested soft masks inside a mask group
+      reject to fallback), serialized in a page content table (`PSVC` v15 /
+      `PSPS` v12 / `PSPC` v14).  Append-only host commands 40/41 select/clear the mask and
       JS `softMaskInfo(id)` exposes the table; Canvas2D renders alpha or
       luminosity masks (Rec.601 luma over `/BC`, transfer applied) into a
       cached page surface, masks each mark's own layer with `destination-in`
@@ -501,7 +501,7 @@ violations.
 Open: JIT runtime font-definition changes, the `image` dictionary operator
 and remaining image/device operators; embedded glyph faces/shaping;
 codec-image masks/non-device colour spaces/CMYK SMask; tiling tile-cell
-nested-pattern/soft-mask fallback; soft-mask group pattern/nested-mask fallback
+nested-pattern/soft-mask fallback; soft-mask group nested-mask fallback
 and per-mark masking of inlined forms; conservative glyph-box approximation for
 text clipping modes 4-7 (shared with the page renderer); appearance `/Group`
 transparency and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz

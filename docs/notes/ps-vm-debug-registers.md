@@ -83,8 +83,8 @@ pattern and soft-mask tables are serialized with `PSVC` v15/`PSPS` v12/`PSPC` v1
 `softMaskInfo(id)` exposes `{bbox, luminosity, backdrop, transfer, commands}`
 where `commands` use the same `{opcode, args, state}` layout as tiling pattern
 commands; mask commands are captured with the form `/Matrix` composed into the
-CTM at `/SMask` selection.  Mask groups reject tiling patterns and nested soft
-masks; Canvas2D applies alpha or Rec.601 luminosity (over `/BC`,
+CTM at `/SMask` selection.  Mask groups replay tiling patterns (opcodes
+38/39) and reject nested soft masks; Canvas2D applies alpha or Rec.601 luminosity (over `/BC`,
 then `/TR`) per mark in a temporary layer and composites the result normally.
 `ShowText` args are `[font_id, text a..f, code]` (codes with an exact f32
 value); `ShowTextWide` carries `[font_id, code_hi16, code_lo16, 0,0,0,0,0]`
