@@ -197,7 +197,7 @@ join/cap/dash, text state and matrix, path/clip state, blend/overprint,
 page rotation/DPI/box, output intent), a `device_flags` control register, and
 a bounded queue of numeric `HostCommand { opcode, args[8] }` commands
 (`HostCommandOpcode` path/text/image/page plus axial/radial shading commands,
-save/restore and fill/stroke colour/line/dash state commands, 37 append-only
+save/restore and fill/stroke colour/line/dash state commands, 38 append-only
 opcodes, limit 65,536).  Hosts read/write registers and drain commands without any host trait
 or struct in the hot path; the legacy `host: G` slot remains for optional
 opaque host payloads.  `TorcularPsVm.runRenderCommands` pairs each drained
@@ -428,10 +428,10 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
 - **PDF VM gaps**: `compile_pdf_content`/`pdf_page_content` lower a PDF page
   slice to the VM, including axial/radial shadings, sampled/mesh raster
   shadings, shading patterns, 1/2/4/8/16-bit raw/inline images, image masks
-  and raw grayscale SMask alpha; arbitrary embedded CMap codespace ranges,
-  per-glyph vertical origins, embedded glyph faces/shaping, tiling patterns,
-  soft masks, PS file IO, Type3/annotation VM frames and `DisplayList`/
-  `LayoutPage` parity are still open.
+  and raw grayscale SMask alpha, 4-byte embedded-CMap codespaces (including
+  `ShowTextWide`) and per-glyph vertical origins; embedded glyph faces/shaping,
+  tiling patterns, soft masks, PS file IO, Type3/annotation VM frames and
+  `DisplayList`/`LayoutPage` parity are still open.
 - **PostScript graphics/device gaps**: core stack/arithmetic/control,
   dictionary/array/string access, `forall`/`for`/`loop`/`exit`/`stopped`,
   `save/restore` (dict + array/string undo), graphics/path/colour/text/image

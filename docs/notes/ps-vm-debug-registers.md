@@ -65,8 +65,13 @@ them with `host_command_count()`/`host_commands()`/`take_host_commands()` /
 `SetStrokeColorSpace=23`, `SetFillColor=24`, `SetStrokeColor=25`,
 `SetLineWidth=26`, `SetLineCap=27`, `SetLineJoin=28`, `SetMiterLimit=29`,
 `SetDash=30`, `SetFlat=31`, `SetStrokeAdjust=32`, `SetOverprint=33`,
-`ShowShading=34`, `SetFillShading=35`, `SetStrokeShading=36`.
-`ShowText` args are `[font_id, text a..f, code]`; `ShowImage` args are
+`ShowShading=34`, `SetFillShading=35`, `SetStrokeShading=36`,
+`ShowTextWide=37`.
+`ShowText` args are `[font_id, text a..f, code]` (codes with an exact f32
+value); `ShowTextWide` carries `[font_id, code_hi16, code_lo16, 0,0,0,0,0]`
+and reads the text matrix from the command state snapshot (`state.text[7..13]`
+are `text_matrix_a..f` after the seven existing text fields), so arbitrary
+4-byte CMap codes travel exactly.  `ShowImage` args are
 `[image_id, ctm a..f, 0]`.  Shading commands carry
 `[shading_id, matrix a..f, flag]`: `ShowShading` paints the current clip with
 the current CTM, `SetFillShading`/`SetStrokeShading` select a shading pattern
@@ -109,7 +114,8 @@ one/two-byte, plus a vertical flag.  Advances are text-space units at font size
 1, indexed by source code; `show` and PDF `Tj`/`TJ` share the same code
 splitter.  `setfontid` and `setfontsize` set `text_font`/`text_size`; `setfont`
 also accepts a number or a dictionary with a numeric `/FontId`.  `show` walks
-the string as source codes and emits one `ShowText` host command per code:
+the string as source codes and emits one `ShowText` host command per code
+(codes outside the exact f32 range use `ShowTextWide` with a 16+16-bit split):
 
 ```text
 args = [font_id, text_matrix_a, b, c, d, e, f, code]
@@ -119,12 +125,14 @@ The VM advances the text matrix by
 `(width*size + char_spacing + word_spacing) * horizontal_scale/100` for
 horizontal text, or along the text matrix's vertical axis (`c`/`d`) with no
 horizontal scaling for vertical text.  Word spacing applies to one-byte code
-`0x20`.  `FontMetrics` also carries embedded-CMap codespace ranges (codes must
-fit the exact `ShowText` `f32` range `<= 2^24`, otherwise the legacy shape
-splitter remains active), sparse width overrides for larger codes, and
-per-glyph vertical origins `(v1x, v1y)` with the `/DW2` default.  For vertical
-text the VM shifts only the emitted `ShowText` paint matrix by the origin
-vector while the text matrix advances by the vertical width.  The font table
+`0x20`.  `FontMetrics` also carries arbitrary 1..4-byte embedded-CMap codespace
+ranges (all u32 codes are supported through `ShowTextWide`), sparse width
+overrides for larger codes, and per-glyph vertical origins `(v1x, v1y)` with
+the `/DW2` default.  Explicit `/W2` CID-0 origins apply to unmapped codes;
+mapped codes without `/W2` keep their horizontal width/2 plus the `/DW2`
+default y.  For vertical
+text the VM shifts only the emitted `ShowText`/`ShowTextWide` paint matrix by
+the origin vector while the text matrix advances by the vertical width.  The font table
 is serialized in `PSVC` v11/`PSPS` v8/`PSPC` v10; the code-shape byte still
 carries the vertical flag, with the codespace/origin metadata after the width
 table.  JS `TorcularPsVm.fontInfo(id)` returns `{id, codeBytes, vertical}` for

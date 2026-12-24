@@ -41,11 +41,12 @@ graphics/PDF operators.
       clip, blend/soft mask, overprint, flatness, page rotation/DPI, etc.).
 - [x] Define numeric host-command protocol for rendering operators: fixed
       numeric opcode + eight numeric argument slots drained by the host; no
-      Rust trait callbacks in the hot path.  37 opcodes: path/text/image/page
+      Rust trait callbacks in the hot path.  38 opcodes: path/text/image/page
       commands `moveto` .. `eoclip` (0-19), `save_state`/`restore_state` and
       fill/stroke colour, line, dash, flat, stroke-adjust and overprint state
-      commands (20-33), plus appended shading commands
-      `show_shading`/`set_fill_shading`/`set_stroke_shading` (34-36); bounded
+      commands (20-33), appended shading commands
+      `show_shading`/`set_fill_shading`/`set_stroke_shading` (34-36), and
+      `ShowTextWide=37` for 4-byte CMap codes; bounded
       queue (`HOST_COMMAND_LIMIT = 65_536`),
       drained via `take_host_commands`/`drain_host_commands`.
 - [x] Add control registers for host interaction (`host_command_count`
@@ -146,22 +147,26 @@ host protocol.
       commands, text-matrix advances, and font serialization in
       `PSVC`/`PSPS`/`PSPC`.  `FontMetrics` supports four legacy source-code
       shapes (`1` fixed one-byte, `2` fixed two-byte big-endian, `3` Shift-JIS
-      mixed one/two-byte, `4` GBK mixed one/two-byte), embedded-CMap codespace
-      ranges (codes within the exact `ShowText` range), sparse width/origin
-      metadata, per-glyph vertical origins and vertical writing via
-      `new_with_encoding`; PDF CID fonts produce dense or sparse width tables
-      and `Identity-V` uses vertical widths.  VM `show` and PDF `Tj`/`TJ`
-      lowering share `FontMetrics::split_codes`; `PSVC` v11/`PSPS` v8/`PSPC`
-      v10 serialize the metadata.
-- [ ] Remaining text/font work: four-byte CMap ranges above the exact
-      `ShowText` code range, the sparse `/W2` CID-0 default-origin edge case,
-      and embedded font programs/shaping.  PDF text lowering resolves page/form
-      font resources.  The JIT executes `show` when font metrics are baked at
-      compile time with legacy code shapes 1..4, static and runtime
-      numeric/dictionary `setfont` for baked fonts, and `showimageid`; runtime
-      font-definition changes, codespace/sparse/origin fonts, unbaked `show`,
-      the `image` dictionary operator and over-budget width tables still fall
-      back to the VM.
+      mixed one/two-byte, `4` GBK mixed one/two-byte), arbitrary 1..4-byte
+      embedded-CMap codespace ranges (4-byte codes above the exact f32 range
+      emit `ShowTextWide` with a 16+16-bit code split and the state text
+      matrix), sparse width/origin metadata (`/W2` CID-0 explicit origin
+      handled for unmapped codes without changing mapped fallback), per-glyph
+      vertical origins and vertical writing via `new_with_encoding`; PDF CID
+      fonts produce dense or sparse width tables and `Identity-V` uses
+      vertical widths.  VM `show` and PDF `Tj`/`TJ` lowering share
+      `FontMetrics::split_codes`; `PSVC` v11/`PSPS` v8/`PSPC` v10 serialize
+      the metadata.
+- [x] Text/CMap edge cases: 4-byte embedded CMaps (arbitrary 1..4-byte
+      codespaces) and sparse `/W2` CID-0 default origins are covered by VM/PDF
+      and JS renderer tests.
+- [ ] Remaining text/font work: embedded font programs/shaping.  PDF text
+      lowering resolves page/form font resources.  The JIT executes `show`
+      when font metrics are baked at compile time with legacy code shapes
+      1..4, static and runtime numeric/dictionary `setfont` for baked fonts,
+      and `showimageid`; runtime font-definition changes, codespace/sparse/
+      origin fonts, unbaked `show`, the `image` dictionary operator and
+      over-budget width tables still fall back to the VM.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
       PDF `Do` image XObject lowering through an image resolver, page content
@@ -389,7 +394,7 @@ recursion and full host-command graphics helpers through
 numeric JIT graphics state, `gsave`/`grestore`, `showpage`, host-command
 queue, baked-font `show` with code shapes 1..4 (plus text-register presence),
 instrumented sampling PC ring, and PostScript-mode host-state command parity
-via `CompileOptions` (37 protocol opcodes, `SetDash`, 336-byte gsave stride,
+via `CompileOptions` (38 protocol opcodes, `SetDash`, 336-byte gsave stride,
 48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
 `HostRegisters` (56) + `device_flags`; `PSVC` v11; `PSPS` v8; `PSPC` v10
 minimal/full page content, fonts/images/shadings (fixed 1/2-byte, mixed
@@ -423,15 +428,13 @@ tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
 Open: JIT runtime font-definition changes, the `image` dictionary operator
-and remaining image/device operators; four-byte CMap ranges above the exact
-`ShowText` code range and the sparse `/W2` CID-0 default-origin edge; embedded
-glyph faces/shaping; codec-image masks/non-device colour spaces/CMYK SMask and
-PS file IO; tiling patterns and soft masks, Type3/annotation VM frames and
-DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz coverage
-(the expanded suite has 5 documented ignored engine/reference gaps) and the
-pre-existing Adobe PubSec encryption gate (now classified as
-`encryption-key-required` when references also fail without a key; CLI
-text/layout/render/xfa honor `--pubsec-key`).
+and remaining image/device operators; embedded glyph faces/shaping;
+codec-image masks/non-device colour spaces/CMYK SMask and PS file IO; tiling
+patterns and soft masks, Type3/annotation VM frames and DisplayList/LayoutPage
+parity; broader Ghostscript differential/fuzz coverage (the expanded suite has
+5 documented ignored engine/reference gaps) and the pre-existing Adobe PubSec
+encryption gate (now classified as `encryption-key-required` when references
+also fail without a key; CLI text/layout/render/xfa honor `--pubsec-key`).
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.
