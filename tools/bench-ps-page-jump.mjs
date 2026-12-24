@@ -31,6 +31,7 @@ function parseArgs(argv) {
     json: false,
     skipWorker: false,
     timeoutMs: 45000,
+    psConcurrency: 0,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -40,8 +41,9 @@ function parseArgs(argv) {
     else if (arg === '--skip-worker') options.skipWorker = true;
     else if (arg === '--json') options.json = true;
     else if (arg === '--timeout') options.timeoutMs = Number(argv[++index]);
+    else if (arg === '--ps-concurrency') options.psConcurrency = Number(argv[++index]);
     else if (arg === '--help' || arg === '-h') {
-      console.log('usage: node tools/bench-ps-page-jump.mjs [--pdf FILE] [--target N] [--json] [--skip-worker] [--chrome PATH]');
+      console.log('usage: node tools/bench-ps-page-jump.mjs [--pdf FILE] [--target N] [--json] [--skip-worker] [--chrome PATH] [--ps-concurrency N]');
       process.exit(0);
     } else {
       throw new Error(`unknown argument ${arg}`);
@@ -381,6 +383,15 @@ async function waitQuiet(cdp, options, ps = true) {
   }
 }
 
+async function heapUsage(cdp) {
+  try {
+    const usage = await cdp.send('Runtime.getHeapUsage');
+    return { usedSize: usage.usedSize, totalSize: usage.totalSize };
+  } catch {
+    return null;
+  }
+}
+
 async function inspectCanvas(cdp, page) {
   return cdp.evaluate(`(() => {
     const pageEl = document.querySelector('.page[data-page="${page}"]');
@@ -438,7 +449,10 @@ async function measurePsJump(cdp, options, target, { cold }) {
       }
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    throw new Error('timeout waiting for PS jump to page ${target}');
+    throw new Error(
+      'timeout waiting for PS jump to page ${target}: ' +
+        JSON.stringify(viewer.psMetrics?.() ?? null),
+    );
   })()`);
   const canvas = await waitFor(
     `page ${target} rendered marker`,
@@ -461,6 +475,7 @@ async function measurePsJump(cdp, options, target, { cold }) {
     cached: result.lastJump.cached,
     wallMs: Number(result.elapsedMs.toFixed(3)),
     timings: result.lastJump.timings,
+    stats: result.lastJump.stats || null,
     canvas,
   };
 }
@@ -468,37 +483,43 @@ async function measurePsJump(cdp, options, target, { cold }) {
 async function measurePrefetch(cdp, options, pages) {
   if (pages < 3) return null;
   await waitQuiet(cdp, options, true);
-  await cdp.evaluate(`(async () => {
+  const target = Math.min(3, pages);
+  const prefetched = await cdp.evaluate(`(async () => {
     const viewer = window.torcularViewer;
     viewer.releaseAllPages();
     await viewer.cache.clear('ps-content|');
     await viewer.cache.clear('ps-snapshot|');
     window.torcularDebug.write('prefetch.pages', 2);
-    window.__psPrefetchBench = { prefetched: viewer.psMetrics().counters.prefetched };
+    if (${options.psConcurrency} > 0) {
+      try { window.torcularDebug.write('ps.prefetch_concurrency', ${options.psConcurrency}); } catch {}
+    }
+    const before = viewer.psMetrics().counters.prefetched;
+    const start = performance.now();
     viewer.goToPage(1);
-    return true;
+    const deadline = start + ${options.timeoutMs};
+    while (performance.now() < deadline) {
+      const metrics = viewer.psMetrics();
+      const delta = metrics.counters.prefetched - before;
+      if (delta >= 2) {
+        return {
+          delta,
+          elapsedMs: performance.now() - start,
+          counters: metrics.counters,
+          lastPrefetch: metrics.lastPrefetch,
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    throw new Error('timeout waiting for PS prefetch');
   })()`);
-  const target = Math.min(3, pages);
-  const prefetched = await waitFor(
-    'PS prefetch of neighbouring pages',
-    async () => {
-      const state = await cdp.evaluate(`(() => {
-        const metrics = window.torcularViewer.psMetrics();
-        const delta = metrics.counters.prefetched - window.__psPrefetchBench.prefetched;
-        return delta >= 2
-          ? { delta, counters: metrics.counters, lastPrefetch: metrics.lastPrefetch }
-          : null;
-      })()`);
-      return state || null;
-    },
-    options.timeoutMs,
-  );
   await cdp.evaluate(`(() => { window.torcularDebug.write('prefetch.pages', 0); return true; })()`);
   await waitQuiet(cdp, options, true);
   const jump = await measurePsJump(cdp, options, target, { cold: false });
   return {
     target,
     prefetchedDelta: prefetched.delta,
+    prefetchElapsedMs: Number(prefetched.elapsedMs.toFixed(3)),
+    concurrency: options.psConcurrency || null,
     lastPrefetch: prefetched.lastPrefetch,
     cachedJump: jump.cached,
   };
@@ -587,14 +608,24 @@ async function main() {
       return true;
     })()`);
     await waitQuiet(cdp, options, true);
+    const heapAfterOpen = await heapUsage(cdp);
     const cold = await measurePsJump(cdp, options, target, { cold: true });
+    const heapAfterCold = await heapUsage(cdp);
     const warm = await measurePsJump(cdp, options, target, { cold: false });
+    const heapAfterWarm = await heapUsage(cdp);
     const prefetch = await measurePrefetch(cdp, options, pages);
+    const heapAfterPrefetch = await heapUsage(cdp);
     const psErrors = [...session.errors];
     if (psErrors.length) {
       throw new Error(`PS viewer reported JS/console errors:\n${psErrors.join('\n')}`);
     }
-    report.ps = { pages, cold, warm, errors: psErrors };
+    report.ps = {
+      pages,
+      cold,
+      warm,
+      heap: { afterOpen: heapAfterOpen, afterCold: heapAfterCold, afterWarm: heapAfterWarm, afterPrefetch: heapAfterPrefetch },
+      errors: psErrors,
+    };
     report.prefetch = prefetch;
 
     if (!options.skipWorker) {
@@ -631,12 +662,13 @@ async function main() {
         console.log(
           `  ${label.padEnd(4)} wall ${fmt(entry.wallMs)} | total ${fmt(t.totalMs)} | ` +
             `cache ${fmt(t.cacheMs)} | fetch ${fmt(t.fetchMs)} | restore ${fmt(t.restoreMs)} | render ${fmt(t.renderMs)} | ` +
-            `cached=${entry.cached} canvas=${entry.canvas.width}x${entry.canvas.height} nonWhite=${entry.canvas.nonWhite}`,
+            `cached=${entry.cached} commands=${entry.stats?.commands ?? '?'} batches=${entry.stats?.batches ?? '?'} ` +
+            `canvas=${entry.canvas.width}x${entry.canvas.height} nonWhite=${entry.canvas.nonWhite}`,
         );
       }
       if (report.prefetch) {
         console.log(
-          `  prefetch: ${report.prefetch.prefetchedDelta} task completion(s); page ${report.prefetch.target} cachedJump=${report.prefetch.cachedJump}`,
+          `  prefetch: ${report.prefetch.prefetchedDelta} task completion(s) in ${fmt(report.prefetch.prefetchElapsedMs)}; page ${report.prefetch.target} cachedJump=${report.prefetch.cachedJump}`,
         );
       }
       if (report.worker) {

@@ -45,10 +45,10 @@ The VM and `torcular-ps-jit` both consume `PsProgram`; the JIT no longer owns
 a second parser/token tree.  The JIT remains a core-subset compiler: it accepts
 numeric/control/graphics-state/path programs plus a tagged-heap subset
 (literal names, strings, arrays, dictionaries and `save`/`restore`), and
-supports bounded tagged runtime procedure values and dynamic
-`exec`/`if`/`ifelse` dispatch, but rejects executable dynamic names,
-procedure helpers touching host commands/remaining control frames, and
-unsupported operators, while the VM must be able to execute every IR
+supports bounded tagged runtime procedure values, dynamic
+`exec`/`if`/`ifelse`/`repeat` dispatch and host-command graphics helpers, but
+rejects executable dynamic names, helpers using `loop`/`for`/`stopped`/
+`forall`, and unsupported operators, while the VM must be able to execute every IR
 instruction and keeps interpreter fallback semantics for the renderer.
 `CompileOptions` selects the Type 4 (state commands suppressed) or PostScript
 (page-state command protocol) emit mode.

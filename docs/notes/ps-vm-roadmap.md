@@ -75,9 +75,11 @@ results.
 - [x] `loop`/`exit`/`stopped`/`forall`/`for` with literal procedures.
       Literal procedures now also materialize as tagged `TAG_PROC` values;
       supported runtime `exec`/`if`/`ifelse` and recursion dispatch through
-      compiled per-procedure helpers (depth cap 64).  Executable dynamic names
-      and procedures using host commands/remaining control frames still reject
-      to the VM fallback.
+      compiled per-procedure helpers (depth cap 64; recursion/queue failures
+      return `EVAL_ERROR_RECURSION_DEPTH`/`EVAL_ERROR_COMMAND_QUEUE`).  Dynamic
+      helpers may emit the full host-command graphics subset and runtime
+      `repeat`; executable dynamic names and helpers using `loop`/`for`/
+      `stopped`/`forall` still reject to the VM fallback.
 - [x] `mark`/`counttomark`/`cleartomark` (sentinel representation) and `bind`
       edge cases (number/mark/empty discard, literal procedure left for
       `exec`).
@@ -89,8 +91,9 @@ results.
       imported-memory layout).  Runtime procedure values in stacks/arrays/
       dicts and dynamic `exec`/`if`/`ifelse` dispatch now work through
       `TAG_PROC` and `CallProc`; executable dynamic names remain rejected.
-      Procedure helpers touching host commands, `loop`/`for`/`stopped`/
-      `forall`, runtime `repeat` or `showpage` reject at compile time.
+      Procedure helpers may emit the full host-command graphics subset and
+      runtime `repeat`; helpers using `loop`/`for`/`stopped`/`forall` reject at
+      compile time.
 - [x] `gsave`/`grestore`/`showpage` and numeric context/host registers in the
       JIT.  State lives in the scratch region (`ContextRegisters`,
       `HostRegisters`, device flags, gsave depth, page counter); the host
@@ -102,8 +105,8 @@ results.
       programs in the shared core subset; Ghostscript differential suite
       extended for new operators.  Tagged data structures and dynamic
       procedure values now have VM-vs-JIT differential/fuzz coverage; the open
-      JIT gaps are executable dynamic names, procedure helpers using host
-      commands/remaining control frames, and recursion depth reporting.
+      JIT gaps are executable dynamic names, procedure helpers using
+      `loop`/`for`/`stopped`/`forall`, and PostScript runtime type errors.
 
 ## Phase 2 — PostScript graphics/device operators
 
@@ -131,16 +134,17 @@ host protocol.
 - [ ] Remaining text/font work: CID/two-byte encodings, embedded font
       programs/shaping, text rendering modes.  PDF text lowering resolves
       page/form font resources; the JIT still rejects `show`/fonts and
-      procedure helpers that touch host commands/control frames.
+      procedure helpers using `loop`/`for`/`stopped`/`forall`.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
       PDF `Do` image XObject lowering through an image resolver, page content
       image serialization, and image codec metadata for DCT/JPX/CCITT/JBIG2
       payloads (`defineImageFiltered`/`imageFilter`).  `pdf_page_content_with_rasterizer`
-      predecodes XObject terminal codecs and masks through a host
-      `ImageRasterizer` into raw RGBA `ImageSpec`s; the web `pageContent`
-      bridge uses `CpuImageRasterizer`, so Canvas2D renders DCT/JPX/CCITT/
-      JBIG2 and SMask-backed XObject images without a JS decoder.
+      predecodes XObject **and inline** terminal codecs/masks through a host
+      `ImageRasterizer` into raw RGBA `ImageSpec`s (form-scoped raw resources
+      included); the web `pageContent` bridge uses `CpuImageRasterizer`, so
+      Canvas2D renders DCT/JPX/CCITT/JBIG2 and SMask-backed images without a
+      JS decoder.
 - [x] PS `image` dictionary (`/Width` `/Height` `/BitsPerComponent`
       `/DataSource` `/ImageMatrix` `/Filter` `/ColorSpace`) lowers to the
       numeric image registry with codec metadata for Raw/Flate/DCT/JPX/CCITT/
@@ -156,7 +160,7 @@ host protocol.
       Canvas2D consumer (user-space paths painted with the paint-time CTM,
       CMYK/RGB/gray, stroke/dash, clip/even-odd clip, text, raw/DCT/JPX and
       predecoded RGBA images, crop box/rotation).  Embedded glyph faces and
-      inline terminal-codec decoding remain host gaps.
+      inline terminal codecs without a host rasterizer remain host gaps.
 - [x] JIT parity for the implemented numeric state/path operators: the JIT
       writes the same context/host banks and appends the same host commands to
       a bounded linear-memory queue; `jit_path_and_state_stream_matches_the_vm`
@@ -201,9 +205,12 @@ the legacy `interp` path.
       `showimageid`: raw/Flate/ASCII85 and DCT/JPX/CCITT/JBIG2 payloads,
       device/Indexed/Lab/Separation/DeviceN inline colour conversion (8-bit),
       resource-named colour spaces, merged with XObject image tables.
-      Alpha/blend/soft-mask fields are parsed but not emitted; image masks,
-      non-8-bit inline samples, patterns, shadings, Lab custom whitepoints,
-      ICC/Cal profile conversion and CID/Type3 remain rejected/approximated.
+      With a host rasterizer, inline images also predecode terminal codecs,
+      image masks/SMask, low bit depths and non-device spaces to raw RGBA,
+      using raw resource scopes; without a rasterizer the converter retains
+      its 8-bit fallback.  Alpha/blend/soft-mask fields are parsed but not
+      emitted; patterns, shadings, Lab custom whitepoints, ICC/Cal profile
+      conversion and CID/Type3 remain rejected/approximated.
 - [ ] Full PDF content lowering to VM tokens/dictionaries (Ghostscript-style
       PDF interpreter model), including colour spaces, ExtGState, fonts,
       images and resource dictionaries on `dicts`.
@@ -310,7 +317,8 @@ runtime repeat/roll, dynamic branch shapes, loop/exit/stopped/for/forall,
 mark/counttomark/cleartomark and parity fixes; JIT tagged heap for literal
 names/strings/arrays/dicts/`save`/`restore` (scratch-relative, `SCRATCH_BYTES`
 = 768 KiB, shared/cyclic objects, per-sample reset), tagged runtime procedure
-values + dynamic `exec`/`if`/`ifelse`/recursion through `TAG_PROC`/`CallProc`;
+values + dynamic `exec`/`if`/`ifelse`/`repeat`/recursion and full
+host-command graphics helpers through `TAG_PROC`/`CallProc`;
 numeric JIT graphics state, `gsave`/`grestore`, `showpage`, host-command
 queue, instrumented sampling PC ring, and PostScript-mode host-state command
 parity via `CompileOptions` (34 protocol opcodes, `SetDash`, 336-byte gsave
@@ -319,8 +327,9 @@ stride, 48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
 minimal/full page content, fonts/images, `PageContent::from_page_source` and
 `pdf_page_content`/`pdf_page_content_with_rasterizer`; PDF resource lowering
 for colour spaces (device/Cal/ICC/Indexed/Lab/Separation/DeviceN), ExtGState,
-Form XObjects, inline images and predecoded XObject terminal-codec images;
-lazy/ranged documents now resolve the page closure before lowering PSPC;
+Form XObjects, inline images (converter plus rasterizer-predecoded XObject/
+inline terminal images and masks); lazy/ranged documents resolve the page
+closure before lowering PSPC;
 JS `TorcularPsVm` bridge with host register/command access,
 `runRenderCommands` state snapshots, `sourceMap`, `imageInfo`, context/host
 watchpoints and save GC; Canvas2D `ps-renderer.js` with save/restore clip
@@ -333,14 +342,14 @@ source-line breakpoints; unified JS `CacheProvider` reuse; VM-vs-JIT fuzz gate
 Type4 command-stream/register differential tests; Ghostscript core
 differential suite; perf-lint strict gate at 0 violations.
 
-Open: JIT executable dynamic names, procedure helpers using host commands/
-remaining control frames, and recursion-depth reporting; CID/two-byte text,
+Open: JIT executable dynamic names, procedure helpers using `loop`/`for`/
+`stopped`/`forall`, and PostScript runtime type errors; CID/two-byte text,
 embedded glyph faces/shaping and text rendering modes; image masks/colour-space
-filter pipelines/file IO and inline terminal-codec decoding; XObject
-Indexed/Lab/Separation/DeviceN images without a rasterizer, non-8-bit inline
-images, patterns/shadings, alpha/blend/soft masks, Type3/annotation VM frames
-and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
-coverage and the pre-existing Adobe PubSec encryption gate failures.
+filter pipelines/file IO; Indexed/Lab/Separation/DeviceN images without a
+rasterizer, non-8-bit inline images without a rasterizer, patterns/shadings,
+alpha/blend/soft masks, Type3/annotation VM frames and DisplayList/LayoutPage
+parity; broader Ghostscript differential/fuzz coverage and the pre-existing
+Adobe PubSec encryption gate failures.
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.

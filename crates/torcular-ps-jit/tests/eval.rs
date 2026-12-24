@@ -11,8 +11,9 @@ use torcular_ps_jit::{
     compile_with, compile_with_mode, context_register_addr, gstate_depth_addr, host_command_addr,
     host_command_count_addr, host_register_addr, page_count_addr, parse, restore_page_content,
     sample_count_addr, sample_period_addr, sample_ring_addr, sample_ring_count_addr,
-    CompileOptions, Compiled, Error, MemoryMode, INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY,
-    OUTPUT_OFFSET, SCRATCH_BYTES,
+    CompileOptions, Compiled, Error, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
+    EVAL_ERROR_RECURSION_DEPTH, INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY, OUTPUT_OFFSET,
+    SCRATCH_BYTES,
 };
 
 fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
@@ -1763,6 +1764,12 @@ fn runtime_procedure_values_match_vm_in_both_modes() {
             &[6.0, 3.0],
         ),
         (
+            "{/p {3 {2 mul} repeat} def /p load exec}",
+            1,
+            1,
+            &[2.0, -1.0],
+        ),
+        (
             "{/p {1 add} def /q {2 mul} def /p load /q load exch pop exec}",
             1,
             1,
@@ -1801,20 +1808,16 @@ fn runtime_procedure_values_match_vm_in_both_modes() {
 }
 
 #[test]
-fn unsupported_runtime_procedure_bodies_fall_back() {
-    // Runtime procedure bodies cannot carry host state commands in page mode.
-    assert!(matches!(
-        compile_with_mode(
-            "{/p {1 setlinewidth} def /p load exec}",
-            1,
-            1,
-            MemoryMode::Owned,
-            VmMode::PostScript,
-        ),
-        Err(Error::Unsupported(_))
-    ));
-    // In Type 4 mode setlinewidth is register-only, so the same helper is
-    // allowed and dispatches.
+fn runtime_procedure_support_and_precise_rejections() {
+    // Runtime procedure helpers can carry host state commands in page mode.
+    assert!(compile_with_mode(
+        "{/p {1 setlinewidth} def /p load exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::PostScript,
+    )
+    .is_ok());
     assert!(compile_with_mode(
         "{/p {1 setlinewidth} def /p load exec}",
         1,
@@ -1823,20 +1826,118 @@ fn unsupported_runtime_procedure_bodies_fall_back() {
         VmMode::Type4,
     )
     .is_ok());
-    // Runtime procedure helpers do not support dynamic repeat bodies yet.
-    assert!(matches!(
-        compile_with_mode(
-            "{/p {3 {2 mul} repeat} def /p load exec}",
-            1,
-            1,
-            MemoryMode::Owned,
-            VmMode::Type4,
-        ),
-        Err(Error::Unsupported(_))
-    ));
+    // Runtime repeat is supported in dynamically dispatched helpers.
+    assert!(compile_with_mode(
+        "{/p {3 {2 mul} repeat} def /p load exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::Type4,
+    )
+    .is_ok());
+    // Unbounded loop/for/stopped/forall bodies remain precise rejections.
+    for source in [
+        "{/p { {1 add} loop } def /p load exec}",
+        "{/p { 1 2 3 { add } for } def /p load exec}",
+        "{/p { {1 add} stopped } def /p load exec}",
+        "{/p { { add } forall } def /p load exec}",
+    ] {
+        assert!(
+            matches!(
+                compile_with_mode(source, 1, 1, MemoryMode::Owned, VmMode::Type4),
+                Err(Error::Unsupported(_))
+            ),
+            "expected rejection for {source}"
+        );
+    }
     // The VM fallback handles dynamic executable names; the JIT rejects them.
     assert!(matches!(
         compile_with_mode("{ xyz }", 1, 1, MemoryMode::Owned, VmMode::PostScript),
         Err(Error::Unsupported(_))
     ));
+}
+
+fn eval_status_for_mode(
+    source: &str,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+    mode: VmMode,
+) -> (i32, Vec<f32>) {
+    assert_eq!(data.len() % inputs, 0);
+    let compiled = compile_with_mode(source, inputs, outputs, MemoryMode::Owned, mode)
+        .expect("compile status source");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .unwrap();
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    let status = eval
+        .call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+        )
+        .unwrap();
+    let mut output_bytes = vec![0u8; count as usize * outputs * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
+        .unwrap();
+    let values = output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect();
+    (status, values)
+}
+
+#[test]
+fn runtime_procedure_commands_match_vm_in_both_modes() {
+    let sources = [
+        "{/p {3 setlinewidth 1 0 0 setrgbcolor 10 20 moveto 30 40 lineto stroke newpath 0 0 10 10 rect fill} def /p load exec 7 setlinecap}",
+        "{/p {gsave 2 setlinewidth 0.25 setgray 0.1 0.2 0.3 0.4 setfillcmykcolor 1 0 0 setstrokergbcolor [1 2 3] 0.5 setdash grestore} def /p load exec}",
+        "{/p {0.5 setfillgray 0.25 setstrokegray 0.1 0.2 0.3 setfillrgbcolor 0.4 0.5 0.6 setstrokergbcolor 0.1 0.2 0.3 0.4 setfillcmykcolor 0.4 0.3 0.2 0.1 setstrokecmykcolor 1 setlinejoin 2 setmiterlimit 3 setflat true setstrokeadjust false setoverprint} def /p load exec}",
+        "{/p {newpath 1 2 moveto 3 4 lineto 5 6 7 8 9 10 curveto closepath 0 0 4 5 rect fill eofill stroke clip eoclip} def /p load exec}",
+        "{/p {2 0 0 2 1 2 concat} def /p load exec}",
+        "{/p {newpath 1 2 moveto 3 4 lineto stroke showpage} def /p load exec}",
+        "{/a {2 setlinewidth} def /b {3 setlinecap} def true /a load /b load ifelse}",
+        "{/p {3 {1 setlinewidth} repeat} def /p load exec}",
+        "{/p {true {2 setlinewidth} {3 setlinecap} ifelse} def /p load exec}",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches(source, mode);
+        }
+    }
+}
+
+#[test]
+fn runtime_procedure_failures_return_error_codes() {
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        let (status, _) =
+            eval_status_for_mode("{/p { /p load exec } def /p load exec}", 1, 1, &[0.0], mode);
+        assert_eq!(status, EVAL_ERROR_RECURSION_DEPTH, "mode {mode:?}");
+    }
+    let (status, _) = eval_status_for_mode(
+        "{/p {100 {1 setlinewidth} repeat} def /p load exec}",
+        1,
+        1,
+        &[0.0],
+        VmMode::PostScript,
+    );
+    assert_eq!(status, EVAL_ERROR_COMMAND_QUEUE);
 }

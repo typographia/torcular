@@ -188,22 +188,33 @@ non-procedure values keep the Type 4 no-op behavior (and malformed runtime
 operands are skipped rather than corrupting the stack).  Runtime `if`/`ifelse`
 pop their procedure operands and condition and dispatch the selected
 procedure.  All of this is deterministic and bounded: recursion depth is
-capped at `MAX_PROC_CALL_DEPTH = 64`; a call past the cap is skipped rather
-than unboundedly recursing, and the procedure step budget remains the wasm
-call graph plus the existing operand-stack/scratch limits.
+capped at `MAX_PROC_CALL_DEPTH = 64`; exceeding the cap sets the runtime
+error global and `eval` returns `EVAL_ERROR_RECURSION_DEPTH` (2) instead of
+silently skipping the call.  The procedure step budget remains the wasm call
+graph plus the existing operand-stack/scratch limits.
 
 Dynamically dispatched procedure bodies are compiled with a dynamic operand
 stack, so they support arithmetic, stack ops, data/heap ops, `exec`,
-`if`/`ifelse`, `bind`, `save`/`restore`, etc.  They intentionally do **not**
-emit graphics state commands: a body that needs host commands (or uses
-`loop`/`for`/`stopped`/`forall`/runtime `repeat`, dynamic executable names,
-or `showpage`) cannot be a runtime procedure helper.  If a program contains a
-runtime dispatch site and any referenced procedure lacks a helper, compilation
-returns `Error::Unsupported` (the caller keeps the interpreter) rather than
-silently skipping a call.  Static inlining of literal procedures keeps the
-existing path/state-command behavior unchanged.  Executable dynamic names (a
-bare `foo` token) remain rejected; `exec` of a runtime `Name` is not a dynamic
-name lookup.
+`if`/`ifelse`, `bind`, `save`/`restore`, and the full host-command graphics
+subset: `gsave`/`grestore`, line state (`setlinewidth`/`setmiterlimit`/
+`setlinecap`/`setlinejoin`/`setflat`/`setstrokeadjust`/`setoverprint`),
+`setdash`, gray/RGB/CMYK fill and stroke colour (including the fill/stroke
+variants), `newpath`/`moveto`/`lineto`/`curveto`/`closepath`/`rect`/`fill`/
+`eofill`/`stroke`/`clip`/`eoclip`, `concat` and `showpage`.  Runtime `repeat`
+inside a helper is supported through `CallProc`; `showpage` sets a stop flag
+that unwinds helper calls (and ultimately stops the eval sample), and the
+command stream is identical to VM PostScript/Type 4 mode.  Graphics commands
+emitted by runtime helpers are queued at runtime; if the fixed queue is
+exhausted, `eval` returns `EVAL_ERROR_COMMAND_QUEUE` (1) rather than
+silently dropping commands.  `loop`/`for`/`stopped`/`forall` remain
+unsupported inside dynamically dispatched helpers because their `exit`/stop
+control flow cannot be expressed by the bounded helper ABI.  If a program
+contains a runtime dispatch site and any referenced procedure lacks a helper,
+compilation returns `Error::Unsupported` (the caller keeps the interpreter)
+rather than silently skipping a call.  Static inlining of literal procedures
+keeps the existing path/state-command behavior unchanged.  Executable dynamic
+names (a bare `foo` token) remain rejected; `exec` of a runtime `Name` is not
+a dynamic name lookup.
 
 Output selection walks the operand stack and copies the last `outputs`
 numeric words, skipping tagged values like the VM's numeric filter (the mark
@@ -214,20 +225,20 @@ Rejected (caller keeps the interpreter):
 
 - unknown operators, `show`, `setfont`, fonts; executable dynamic names (a
   bare `foo` token) and runtime `Name` lookup via `exec`; `forall`/`for`/
-  `loop` over containers; dynamic procedure bodies using host commands,
-  `loop`/`for`/`stopped`/`forall`/runtime `repeat` or recursion past the
-  depth cap (when reachable from a runtime dispatch site they reject at
-  compile time).
+  `loop` over containers; dynamic procedure bodies using `loop`/`for`/
+  `stopped`/`forall` (rejected at compile time when reachable from a runtime
+  dispatch site).
 - stack-heavy `repeat` bodies, and programs that exceed the fixed 512 KiB
   tagged heap / 64 dictionary stack / 32 save-frame limits (numeric Type 4
   programs never touch that heap).
 - host-command queue overflow: the fixed state region holds
   `JIT_HOST_COMMAND_CAPACITY = 48` 40-byte commands after the `gsave` save area.
-  Compilation counts worst-case command sites (including unrolled repeats,
-  bounded constant stack-neutral repeats, and conservatively both `if` arms)
-  and returns `Error::Unsupported` when the budget exceeds capacity.  Command
-  sites inside `loop`/`for` or unbounded `repeat` bodies are rejected because
-  they cannot be bounded; `SetDash` traps on an unexpected runtime overflow.
+  Compilation counts worst-case command sites in statically inlined code
+  (including unrolled repeats, bounded constant stack-neutral repeats, and
+  conservatively both `if` arms) and returns `Error::Unsupported` when that
+  budget exceeds capacity.  Runtime substitutes (dynamic procedures/runtime
+  repeat) set `EVAL_ERROR_COMMAND_QUEUE` (1) if the queue fills, including the
+  `SetDash` path; they no longer trap or silently drop commands.
 - These are not silently treated as no-ops.
 
 Transcendental functions are the only function imports.  The module imports
@@ -240,7 +251,10 @@ Rust `f32` methods or `Math.*` instead.  `sqrt`, `abs`, `floor`, `ceil`,
 
 ## 4. ABI and host usage (unkernel / rtcl table protocol)
 
-The module exports `eval(scratch, in_ptr, out_ptr, count) -> i32` (0 = ok).
+The module exports `eval(scratch, in_ptr, out_ptr, count) -> i32`.
+`0` means success; positive values are deterministic runtime failures
+(`1 = EVAL_ERROR_COMMAND_QUEUE`, `2 = EVAL_ERROR_RECURSION_DEPTH`, public
+constants).  A stale/patched stub still returns a negative sentinel.
 `scratch` addresses the caller-supplied scratch region.  Numeric and
 host-state programs need `STACK_BYTES` (32 KiB); programs that touch the
 tagged heap need `SCRATCH_BYTES` (768 KiB: 32 KiB stack/state plus the
