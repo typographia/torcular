@@ -280,16 +280,24 @@ the legacy `interp` path.
       ExtGState alpha/blend and text render modes now lower to the fidelity
       ops; axial/radial and sampled/mesh `/Shading` plus `/PatternType 2`
       shading patterns lower through the shading registry and `/Pattern`
-      `scn`/`SCN` for fill and stroke; soft masks, tiling patterns, Lab custom
-      whitepoints, ICC/Cal profile conversion and CID/Type3 remain
-      rejected/approximated.
+      `scn`/`SCN` for fill and stroke; Type3 CharProcs lower inline with the
+      glyph/font/text matrices (bounded nested Type3 depth), and annotation
+      `/AP /N` appearance streams append after page content with Screen
+      visibility flags, `/Rect`/`/BBox`/`/Matrix`, `/AS` state, page rotation
+      and OCG filtering.  Soft masks, tiling patterns, Lab custom whitepoints
+      and ICC/Cal profile conversion remain rejected/approximated; generated
+      annotation appearances without a usable `/AP` still fall back.
 - [ ] Full PDF content lowering to VM tokens/dictionaries (Ghostscript-style
       PDF interpreter model), including colour spaces, ExtGState, fonts,
       images and resource dictionaries on `dicts`.
-- [ ] Resource scopes, graphics-state stack, Forms, Type3 CharProcs,
-      annotation appearances as VM execution frames (no Rust recursion).
-      Colour-space/ExtGState/Form lowering is inlined at compile time; Type3
-      and annotation appearance frames remain.
+- [x] Lower Type3 CharProcs and stored annotation appearance frames in the VM
+      slice (inline lowering with bounded recursion; annotation visibility,
+      placement, state and resources).  Generated annotation appearances and
+      appearance `/Group` transparency remain out of scope; full VM execution
+      frames without Rust recursion remain under the next bullet.
+- [ ] Resource scopes, graphics-state stack and Forms as VM execution frames
+      (no Rust recursion).  Colour-space/ExtGState/Form lowering is inlined at
+      compile time.
 - [ ] Emit `DisplayList`/`LayoutPage` as per-page output separate from
       snapshots; keep page-level differential tests against the legacy path.
 - [ ] Keep legacy `interp` as semantic reference until corpus parity; add
@@ -438,11 +446,12 @@ violations.
 Open: JIT runtime font-definition changes, the `image` dictionary operator
 and remaining image/device operators; embedded glyph faces/shaping;
 codec-image masks/non-device colour spaces/CMYK SMask; tiling patterns and
-soft masks, Type3/annotation VM frames and DisplayList/LayoutPage parity;
-broader Ghostscript differential/fuzz coverage (the expanded suite has
-5 documented ignored engine/reference gaps) and the pre-existing Adobe PubSec
-encryption gate (now classified as `encryption-key-required` when references
-also fail without a key; CLI text/layout/render/xfa honor `--pubsec-key`).
+soft masks, generated annotation appearances/appearance `/Group` transparency
+and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
+coverage (the expanded suite has 5 documented ignored engine/reference gaps)
+and the pre-existing Adobe PubSec encryption gate (now classified as
+`encryption-key-required` when references also fail without a key; CLI
+text/layout/render/xfa honor `--pubsec-key`).
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.

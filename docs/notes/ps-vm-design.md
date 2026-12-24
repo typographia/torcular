@@ -430,9 +430,10 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   slice to the VM, including axial/radial shadings, sampled/mesh raster
   shadings, shading patterns, 1/2/4/8/16-bit raw/inline images, image masks
   and raw grayscale SMask alpha, 4-byte embedded-CMap codespaces (including
-  `ShowTextWide`) and per-glyph vertical origins; embedded glyph faces/shaping,
-  tiling patterns, soft masks, Type3/annotation VM frames and
-  `DisplayList`/`LayoutPage` parity are still open.
+  `ShowTextWide`), per-glyph vertical origins, Type3 CharProc glyph lowering
+  and stored annotation appearance frames; embedded glyph faces/shaping,
+  tiling patterns, soft masks, generated annotation appearances/appearance
+  `/Group` transparency and `DisplayList`/`LayoutPage` parity are still open.
 - **PostScript graphics/device gaps**: core stack/arithmetic/control,
   dictionary/array/string access, `forall`/`for`/`loop`/`exit`/`stopped`,
   `save/restore` (dict + array/string undo), graphics/path/colour/text/image
