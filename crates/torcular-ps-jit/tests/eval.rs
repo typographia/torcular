@@ -1817,6 +1817,36 @@ fn runtime_procedure_values_match_vm_in_both_modes() {
             &[0.0],
         ),
         (
+            "{/inner [1 2] def /outer [/inner load] def /p { 0 99 put } def /outer load /p load forall /inner load 0 get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/inner [1 2] def /outer [/inner load /inner load] def /p { 0 99 put } def /outer load /p load forall /inner load 0 get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/inner << /x 1 >> def /outer [/inner load] def /p { /x 5 put } def /outer load /p load forall /inner load /x get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/inner << /x 1 >> def /outer << /k /inner load >> def /p { /x 5 put pop } def /outer load /p load forall /inner load /x get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/inner (ab) def /outer [/inner load] def /p { 0 90 put } def /outer load /p load forall /inner load 0 get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
             "{/p {1 add} def /q {2 mul} def /p load /q load exch pop exec}",
             1,
             1,
@@ -2019,6 +2049,16 @@ fn runtime_procedure_failures_return_error_codes() {
     assert_eq!(status, EVAL_ERROR_UNDEFINED);
     let (status, _) = eval_status_for_mode("{ /xyz load }", 1, 1, &[0.0], VmMode::PostScript);
     assert_eq!(status, EVAL_ERROR_UNDEFINED);
+
+    // Cyclic container snapshots exceed the depth bound deterministically.
+    let (status, _) = eval_status_for_mode(
+        "{/a 1 array def /a load 0 /a load put /p {pop} def /a load /p load forall}",
+        1,
+        1,
+        &[0.0],
+        VmMode::Type4,
+    );
+    assert_eq!(status, EVAL_ERROR_RECURSION_DEPTH);
 }
 
 #[test]

@@ -139,12 +139,16 @@ host protocol.
 - [x] VM text slice: host font metrics (`Vm::define_font`/JS `defineFont`),
       `setfontid`/`setfontsize`/`setfont`, `show` with `ShowText` host
       commands, text-matrix advances, and font serialization in
-      `PSVC`/`PSPS`/`PSPC`.  Fixed one- and two-byte big-endian `show` codes
-      are supported; PDF CID fonts produce 65536-entry width tables and
-      `FontMetrics.code_bytes`; PSVC v7/PSPS v4/PSPC v7 serialization.
-- [ ] Remaining text/font work: variable-length composite encodings (Shift-JIS/
-      GBK/mixed CMaps), vertical writing, embedded font programs/shaping.  PDF
-      text lowering resolves page/form font resources; the JIT still rejects
+      `PSVC`/`PSPS`/`PSPC`.  `FontMetrics` supports four source-code shapes
+      (`1` fixed one-byte, `2` fixed two-byte big-endian, `3` Shift-JIS mixed
+      one/two-byte, `4` GBK mixed one/two-byte) plus vertical writing via
+      `new_with_encoding`; PDF CID fonts produce 65536-entry width tables and
+      `Identity-V` uses vertical widths.  VM `show` and PDF `Tj`/`TJ` lowering
+      share `FontCodes`; `PSVC` v7/`PSPS` v4/`PSPC` v7 carry the shape and
+      vertical bit in the existing code-bytes field.
+- [ ] Remaining text/font work: arbitrary embedded CMap codespace ranges,
+      per-glyph vertical origin (`/W2`), and embedded font programs/shaping.
+      PDF text lowering resolves page/form font resources; the JIT still rejects
       `show`/fonts.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
@@ -267,6 +271,13 @@ fast, with dual original/translated VMs.
       cache writes, jump upgrade of an in-flight prefetch, and timing/counters
       (`psMetrics()` + debug registers) for cache/worker-fetch/store/restore/
       render/total latency.  Viewer prefetches neighbouring visible pages.
+- [x] Per-page PS fallback in the viewer: a `page-content` fetch/restore/render
+      failure marks the page, cancels pending PS work, drops its cached PSPC,
+      and re-renders it through the worker raster path while keeping the
+      already-requested text/link layers.  Fallback pages skip PS on later
+      jumps/prefetches; `psMetrics().fallback` and `ps.pages_fallback` /
+      `ps.fallback.*` debug registers expose the last error, phase and skipped
+      retries.
 - [x] Record PS page-jump benchmark numbers with the reproducible
       `tools/bench-ps-page-jump.mjs` harness (headless Chrome + real wasm
       viewer).  Median of 5 runs on the rotated fixture: PS cold wall 11.5 ms
@@ -337,8 +348,8 @@ queue, instrumented sampling PC ring, and PostScript-mode host-state command
 parity via `CompileOptions` (34 protocol opcodes, `SetDash`, 336-byte gsave
 stride, 48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
 `HostRegisters` (56) + `device_flags`; `PSVC` v7; `PSPS` v4; `PSPC` v7
-minimal/full page content, fonts/images (fixed 1/2-byte font codes),
-`PageContent::from_page_source` and
+minimal/full page content, fonts/images (fixed 1/2-byte and mixed Shift-JIS/
+GBK codes, vertical/horizontal metrics), `PageContent::from_page_source` and
 `pdf_page_content`/`pdf_page_content_with_rasterizer`; PDF resource lowering
 for colour spaces (device/Cal/ICC/Indexed/Lab/Separation/DeviceN), ExtGState
 (line/dash/overprint/alpha/blend), text render modes, Form XObjects, inline
@@ -351,21 +362,22 @@ watchpoints and save GC; Canvas2D `ps-renderer.js` with save/restore clip
 tracking, crop/rotation fix, WinAnsi/font resolver, imageDecoder hook,
 blend-mode mapping and text render modes 0-7;
 viewer `?ps=1` page-jump render path with `createPsPagePipeline` prefetch/
-priority scheduling and `psMetrics()` latency harness; `tools/bench-ps-page-jump.mjs`
+priority scheduling, per-page worker-raster fallback for unsupported pages,
+and `psMetrics()` latency/fallback harness; `tools/bench-ps-page-jump.mjs`
 headless real-wasm benchmark; worker `page-content`/geometry; debugger
 source-line breakpoints; unified JS `CacheProvider` reuse; VM-vs-JIT fuzz gate
-(numeric/control/state/path/tagged data/dynamic procedures) plus PostScript/
-Type4 command-stream/register differential tests; Ghostscript core
-differential suite; perf-lint strict gate at 0 violations.
+(numeric/control/state/path/tagged data/dynamic procedures/nested `forall`
+snapshot mutation) plus PostScript/Type4 command-stream/register differential
+tests; Ghostscript core differential suite; perf-lint strict gate at 0
+violations.
 
-Open: JIT variable-length font encodings and nested-container `forall`
-snapshots; variable-length/vertical text encodings, embedded glyph
-faces/shaping; image masks/colour-space filter pipelines/file IO;
-Indexed/Lab/Separation/DeviceN images without a rasterizer, non-8-bit inline
-images without a rasterizer, patterns/shadings, soft masks, Type3/annotation
-VM frames and DisplayList/LayoutPage parity; broader Ghostscript
-differential/fuzz coverage and the pre-existing Adobe PubSec encryption gate
-failures.
+Open: JIT `show`/font encodings; arbitrary embedded CMap codespaces and
+per-glyph vertical origins; embedded glyph faces/shaping; image masks/
+colour-space filter pipelines/file IO; Indexed/Lab/Separation/DeviceN images
+without a rasterizer, non-8-bit inline images without a rasterizer,
+patterns/shadings, soft masks, Type3/annotation VM frames and
+DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz coverage
+and the pre-existing Adobe PubSec encryption gate failures.
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.

@@ -223,9 +223,12 @@ Runtime `repeat`, `loop`, `for`, `forall` and `stopped` are supported through
   Arrays/strings iterate in index order (array elements keep their tagged
   word/string bytes become numbers); dictionaries are snapshotted in
   lexicographic key order via the JIT name rank table, matching the VM's
-  `BTreeMap` order.  The snapshot copies top-level element words/bytes/pairs;
-  nested mutable container values are still shared handles rather than
-  recursively deep-copied like the VM's `Value::snapshot`.
+  `BTreeMap` order.  Nested arrays, dictionaries and strings are recursively
+  deep-copied by the `DeepSnapshot` helper, matching `Value::snapshot`.
+  Shared nested containers are copied once per occurrence, as in the VM
+  snapshot (alias identity is not preserved), and a depth bound turns cyclic
+  container graphs into `EVAL_ERROR_RECURSION_DEPTH` instead of unbounded
+  wasm recursion.
 - `stopped` calls the body and pushes false normally; helper runtime errors
   (recursion/command-queue/type errors) are caught, the error flag is cleared,
   and true is pushed.  `showpage` stop signals and `exit` signals propagate

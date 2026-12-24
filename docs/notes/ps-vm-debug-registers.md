@@ -86,22 +86,29 @@ when the page runs).
 
 Text needs glyph advances, which are host/font data rather than VM state.
 Register a numeric font id with `Vm::define_font(id, FontMetrics { widths,
-default_width })` (JS `defineFont(id, Float32Array, defaultWidth[, codeBytes])`;
-`codeBytes` is 1 by default or 2 for fixed two-byte/CID codes); advances
-are text-space units at font size 1, indexed by one-byte code.  `setfontid`
-and `setfontsize` set `text_font`/`text_size`; `setfont` also accepts a number
-or a dictionary with a numeric `/FontId`.  `show` walks the string bytes and
-emits one `ShowText` host command per byte:
+default_width, .. })` (JS `defineFont(id, Float32Array, defaultWidth[, codeBytes])`;
+`codeBytes` is 1 by default or 2 for fixed two-byte/CID codes).  `FontMetrics::new_with_encoding`
+adds the variable/vertical source-code shapes: `1` fixed one-byte, `2` fixed
+two-byte big-endian, `3` Shift-JIS mixed one/two-byte and `4` GBK mixed
+one/two-byte, plus a vertical flag.  Advances are text-space units at font size
+1, indexed by source code; `show` and PDF `Tj`/`TJ` share the same code
+splitter.  `setfontid` and `setfontsize` set `text_font`/`text_size`; `setfont`
+also accepts a number or a dictionary with a numeric `/FontId`.  `show` walks
+the string as source codes and emits one `ShowText` host command per code:
 
 ```text
 args = [font_id, text_matrix_a, b, c, d, e, f, code]
 ```
 
 The VM advances the text matrix by
-`(width*size + char_spacing + word_spacing) * horizontal_scale/100` and
-serializes the font table in `PSVC`/`PSPS`/`PSPC`.  The Type 4 JIT tagged heap
-now accepts literal names/strings, arrays, dictionaries and `save`/`restore`,
-but `show`, fonts and runtime procedure values still reject to the VM fallback.
+`(width*size + char_spacing + word_spacing) * horizontal_scale/100` for
+horizontal text, or along the text matrix's vertical axis (`c`/`d`) with no
+horizontal scaling for vertical text.  Word spacing applies to one-byte code
+`0x20`.  The font table is serialized in `PSVC`/`PSPS`/`PSPC`; the high bit of
+the code-shape byte carries the vertical flag, so the v7/v4/v7 layout is
+unchanged.  The Type 4 JIT tagged heap accepts literal names/strings, arrays,
+dictionaries and `save`/`restore` with recursive `forall` snapshots, but
+`show`/fonts still reject to the VM fallback.
 
 ## Debug registers (read-only)
 

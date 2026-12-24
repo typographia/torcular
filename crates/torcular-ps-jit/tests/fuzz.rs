@@ -878,3 +878,40 @@ fn vm_and_jit_agree_on_dynamic_names_and_forall_mutation() {
         }
     }
 }
+
+#[test]
+fn vm_and_jit_agree_on_nested_forall_snapshot_mutation() {
+    let mut rng = Rng(0xabcd_1357_2468_900d);
+    let values = [0.0f32, 1.0, -2.0, 3.5, -0.5, 2.25, -4.0, 0.75];
+    for case in 0..64 {
+        let first = rng.below(9) as i32 - 4;
+        let second = rng.below(9) as i32 - 4;
+        let replacement = rng.below(50) as i32 + 20;
+        let source = match rng.below(4) {
+            0 => format!(
+                "/inner [{first} {second}] def /outer [/inner load] def /p {{ 0 {replacement} put }} def /outer load /p load forall /inner load 0 get"
+            ),
+            1 => format!(
+                "/inner [{first} {second}] def /outer [/inner load /inner load] def /p {{ 0 {replacement} put }} def /outer load /p load forall /inner load 0 get"
+            ),
+            2 => format!(
+                "/inner << /x {first} >> def /outer [/inner load] def /p {{ /x {replacement} put }} def /outer load /p load forall /inner load /x get"
+            ),
+            _ => format!(
+                "/inner << /x {first} >> def /outer << /k /inner load >> def /p {{ /x {replacement} put pop }} def /outer load /p load forall /inner load /x get"
+            ),
+        };
+        let tokens = parse_ps_program(&source)
+            .unwrap_or_else(|error| panic!("case {case} parse {error:?}\nsource: {source}"));
+        let program = compile_program(&tokens);
+        let input = values[rng.below(values.len())];
+        let expected = vm_eval(&source, &[input], 1);
+        let actual = jit_eval(&program, &source, 1, 1, &[input]);
+        for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+            assert!(
+                close(*left, *right),
+                "case {case} output {index}: vm={left:?} jit={right:?}\nsource: {source}"
+            );
+        }
+    }
+}

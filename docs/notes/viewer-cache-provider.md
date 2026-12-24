@@ -95,6 +95,15 @@ registers.  The viewer prefetches neighbour pages through this pipeline when
 wasm viewer in headless Chrome, verifies painted page pixels and records
 cold/warm jump and worker-raster timings.
 
+A page whose PSPC fetch, restore or render fails is marked as a PS fallback:
+the viewer cancels pending PS work for it, deletes its cached PSPC, replaces
+the canvas with a fresh placeholder and renders the page through the existing
+worker raster path while preserving the text/link layers.  Later jumps and
+prefetches skip PS for that page, so unsupported pages do not retry forever.
+`viewer.psMetrics().fallback` reports `pagesFallback`, `retriesBlocked`,
+`lastPage`, `lastError`, `lastPhase` and the failed page list; the same values
+appear as `ps.pages_fallback` and `ps.fallback.*` debug registers.
+
 The default provider (`IndexedDbCacheProvider` in
 `crates/torcular-web/examples/cache-provider.js`) uses the `kv` object store in
 the `torcular-viewer-kv` database.  `createCacheProvider()` falls back to
