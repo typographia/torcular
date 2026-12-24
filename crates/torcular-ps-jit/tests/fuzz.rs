@@ -115,7 +115,7 @@ fn generate(rng: &mut Rng, inputs: usize) -> (String, usize) {
             parts.push(format!("{count} {shift} roll"));
             depth -= 2;
         } else if choice < 86 && depth >= 1 {
-            let op = match rng.below(8) {
+            let op = match rng.below(14) {
                 0 => "setlinewidth",
                 1 => "setmiterlimit",
                 2 => "setlinecap",
@@ -123,13 +123,32 @@ fn generate(rng: &mut Rng, inputs: usize) -> (String, usize) {
                 4 => "setflat",
                 5 => "setstrokeadjust",
                 6 => "setoverprint",
-                _ => "setgray",
+                7 => "setgray",
+                8 => "setfillgray",
+                9 => "setstrokegray",
+                10 => "setfillalpha",
+                11 => "setstrokealpha",
+                12 => "settextrendermode",
+                _ => "setblendmode",
             };
             parts.push(op.to_string());
             depth -= 1;
         } else if choice < 88 && depth >= 3 {
-            parts.push("setrgbcolor".to_string());
+            let op = match rng.below(3) {
+                0 => "setrgbcolor",
+                1 => "setfillrgbcolor",
+                _ => "setstrokergbcolor",
+            };
+            parts.push(op.to_string());
             depth -= 3;
+        } else if choice < 89 && depth >= 4 {
+            let op = match rng.below(3) {
+                0 => "setcmykcolor",
+                1 => "setfillcmykcolor",
+                _ => "setstrokecmykcolor",
+            };
+            parts.push(op.to_string());
+            depth -= 4;
         } else if choice < 90 && depth >= 2 {
             parts.push(
                 if rng.below(2) == 0 {
@@ -147,13 +166,15 @@ fn generate(rng: &mut Rng, inputs: usize) -> (String, usize) {
             parts.push("rect".to_string());
             depth -= 4;
         } else if choice < 95 {
-            let op = match rng.below(6) {
+            let op = match rng.below(8) {
                 0 => "newpath",
                 1 => "closepath",
                 2 => "fill",
                 3 => "eofill",
                 4 => "stroke",
-                _ => "clip",
+                5 => "clip",
+                6 => "eoclip",
+                _ => "newpath",
             };
             parts.push(op.to_string());
         } else if choice < 98 && depth >= 1 {

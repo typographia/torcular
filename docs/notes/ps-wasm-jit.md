@@ -130,11 +130,19 @@ Supported today:
   `/CodeBytes`/`/CodeLength`) switch the baked font id and source-code shape,
   matching VM commands and advances; runtime helpers validate tagged numeric/
   dictionary operands against the baked table and update the text-font
-  register/presence and code-shape global.  Runtime font-definition changes,
-  raw code shapes outside `1..=4` and tables requiring more than
+  register/presence and code-shape global.  Raw code shapes outside `1..=4`
+  and tables requiring more than
   `MAX_BAKED_FONT_RUNS = 8192` non-default width runs reject at compile time
   or to the VM fallback.  Type 4 mode also emits `ShowText` commands, matching
   the VM.
+- Fidelity state: `setfillalpha`/`setstrokealpha`/`settextrendermode`/
+  `setblendmode` and `currentfillalpha`/`currentstrokealpha`/
+  `currentblendmode`/`currenttextrendermode` write/read the shared context
+  and host registers.  `setblendmode` preserves numeric values (clamped at 0)
+  and maps literal/runtime names and strings through the PDF blend-mode table;
+  the runtime helper is emitted before `CallProc` so procedure/op helper
+  indexing stays stable.  `gsave`/`grestore` restore these registers like the
+  VM.
 - Images: `showimageid` executes through the VM dynamic-name path, pops the
   image id, and emits `ShowImage` arguments `[id, a, b, c, d, e, f, 0]` from
   the current context matrix registers with the same queue/error handling in
@@ -311,8 +319,8 @@ numeric).
 
 Rejected (caller keeps the interpreter):
 
-- unknown operators, runtime font-definition changes, the `image` dictionary
-  operator, `show` without a baked font table, fonts whose raw code shape is
+- unknown operators, the `image` dictionary operator, `show` without a baked
+  font table, fonts whose raw code shape is
   outside `1..=4` or whose width tables exceed the baked-run budget; dynamic
   procedure bodies using unsupported operators (rejected at compile time when
   reachable from a runtime dispatch site); runtime operator aliases without a

@@ -465,12 +465,13 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   `setfont` for baked-font operands (static and runtime), `showimageid`,
   nested `forall` snapshots, `gsave`/`grestore`, `showpage`, and baked-font
   `show` (code shapes 1..4, vertical metrics) are supported.  The JIT also
-  executes the numeric graphics-state operators and path
-  construction/painting operators, writing the same context/host banks and
-  numeric host-command queue in scratch memory as the VM (bounded queue; see
-  `ps-wasm-jit.md`).  It still rejects runtime font-definition changes, the
-  `image` dictionary operator, unbaked or over-budget font tables, and device
-  operators; dynamic procedure bodies needing unsupported ops reject at
+  executes the numeric graphics-state operators, fidelity state
+  (alpha/blend/text-render) operators and path construction/painting
+  operators, writing the same context/host banks and numeric host-command
+  queue in scratch memory as the VM (bounded queue; see `ps-wasm-jit.md`).
+  It still rejects the `image` dictionary operator, unbaked or over-budget
+  font tables, codespace/sparse/origin fonts and device operators; dynamic
+  procedure bodies needing unsupported ops reject at
   compile time, and control ops after a dynamic stack operation are rejected.
   It lowers control flow itself rather than using shared jump/loop IR
   instructions.  Page content for the JIT target is serializable via

@@ -115,9 +115,11 @@ results.
       extended for new operators.  Tagged data structures and dynamic
       procedure values/control frames and nested-container `forall` snapshots
       now have VM-vs-JIT differential/fuzz coverage; text (`show`) is supported
-      with compile-time baked font metrics and code shapes 1..4.  Remaining JIT
-      gaps are runtime font-definition changes, the `image` dictionary
-      operator, unbaked or over-budget width tables, and image/device
+      with compile-time baked font metrics and code shapes 1..4.  The
+      alpha/blend/text-render fidelity state ops also run in the JIT with the
+      same context/host registers and runtime name/string blend modes.
+      Remaining JIT gaps are the `image` dictionary operator, unbaked or
+      over-budget width tables, codespace/sparse/origin fonts and image/device
       operators.
 
 ## Phase 2 — PostScript graphics/device operators
@@ -142,9 +144,10 @@ host protocol.
       (`setfillalpha`/`setstrokealpha`/`setblendmode`/`settextrendermode`
       and `current*` queries) write the existing context/host registers and
       survive q/Q/checkpoints; PDF ExtGState `/ca` `/CA` `/BM` and text `Tr`
-      lower to them; JIT rejects the new ops safely; Canvas2D maps numeric
-      blend modes to `globalCompositeOperation` and implements text render
-      modes 0-7 (fill/stroke/invisible/clip variants).
+      lower to them; the JIT lowers the same ops (including runtime name/
+      string blend-mode mapping and GS/restore of the registers); Canvas2D
+      maps numeric blend modes to `globalCompositeOperation` and implements
+      text render modes 0-7 (fill/stroke/invisible/clip variants).
 - [x] `setdash` in the VM (array + phase -> dash count/slots/phase).
 - [x] VM text slice: host font metrics (`Vm::define_font`/JS `defineFont`),
       `setfontid`/`setfontsize`/`setfont`, `show` with `ShowText` host
@@ -167,10 +170,11 @@ host protocol.
 - [ ] Remaining text/font work: embedded font programs/shaping.  PDF text
       lowering resolves page/form font resources.  The JIT executes `show`
       when font metrics are baked at compile time with legacy code shapes
-      1..4, static and runtime numeric/dictionary `setfont` for baked fonts,
-      and `showimageid`; runtime font-definition changes, codespace/sparse/
-      origin fonts, unbaked `show`, the `image` dictionary operator and
-      over-budget width tables still fall back to the VM.
+      1..4, static and runtime numeric/dictionary `setfont` for baked fonts
+      (including runtime code-shape changes and unknown ids), and
+      `showimageid`; codespace/sparse/origin fonts, unbaked `show`, the
+      `image` dictionary operator and over-budget width tables still fall back
+      to the VM.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
       PDF `Do` image XObject lowering through an image resolver, page content
@@ -457,7 +461,11 @@ fast, with dual original/translated VMs.
       (`tools/perf-lint.sh --allow-policy-edit`; the policy edit is the
       one-time acknowledgement).
 - [ ] Broader Ghostscript differential suite and VM-vs-JIT fuzz coverage;
-      full corpus gates.  Quick gate after the latest release rebuild: text
+      full corpus gates.  The deterministic VM-vs-JIT fuzz generator now also
+      covers the fidelity state ops, gray/RGB/CMYK paint variants and
+      `eofill`/`eoclip`; a dedicated parity test covers `setfillalpha`/
+      `setstrokealpha`/`settextrendermode`/`setblendmode` and `current*`
+      queries in both modes.  Quick gate after the latest release rebuild: text
       55/60 pass (5 skip: 1 damaged + 4 encryption-unsupported), raster 30/30
       pass, item 55/60 ok plus 1 damaged and 4 pre-existing Adobe PubSec
       `encryption-unsupported` handlers (the canonical gate intentionally
@@ -520,8 +528,8 @@ snapshot mutation) plus PostScript/Type4 command-stream/register differential
 tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
-Open: JIT runtime font-definition changes, the `image` dictionary operator
-and remaining image/device operators; embedded glyph faces/shaping;
+Open: JIT `image` dictionary operator and remaining image/device operators;
+embedded glyph faces/shaping;
 codec-image masks/non-device colour spaces; conservative glyph-box
 approximation for
 text clipping modes 4-7 (shared with the page renderer); knockout/CMYK

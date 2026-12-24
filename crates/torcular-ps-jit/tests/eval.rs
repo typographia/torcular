@@ -1544,6 +1544,30 @@ fill stroke clip";
 }
 
 #[test]
+fn fidelity_state_ops_match_vm_in_both_modes() {
+    let sources = [
+        "0.25 setfillalpha 0.75 setstrokealpha 1 setblendmode 2 settextrendermode \
+currentfillalpha currentstrokealpha currentblendmode currenttextrendermode",
+        "/Multiply setblendmode currentblendmode",
+        "(Screen) setblendmode currentblendmode",
+        "/m /Overlay def /m load setblendmode currentblendmode",
+        "/m (HardLight) def /m load setblendmode currentblendmode",
+        "(ColorBurn) 0 get pop /m (ColorBurn) def /m load setblendmode currentblendmode",
+        "-2.5 setblendmode currentblendmode 0.5 setblendmode currentblendmode",
+        "gsave 0.25 setfillalpha 0.5 setstrokealpha /Lighten setblendmode 4 settextrendermode \
+grestore currentfillalpha currentstrokealpha currentblendmode currenttextrendermode",
+        "/p { 0.2 setfillalpha /Darken setblendmode } def /p load exec \
+currentfillalpha currentblendmode",
+        "1.5 setfillalpha -3 settextrendermode currentfillalpha currenttextrendermode",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches(source, mode);
+        }
+    }
+}
+
+#[test]
 fn command_queue_capacity_is_enforced_at_compile_time() {
     let capacity = JIT_HOST_COMMAND_CAPACITY as usize;
     let over_state = format!("{}1", "0 setlinewidth ".repeat(capacity + 1));
