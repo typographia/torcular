@@ -190,8 +190,11 @@ host protocol.
       around DCT/JPX/CCITT/JBIG2 passthrough.  The VM image registry now
       serializes in `PSVC` v16 and `PSPS` v13 (and `PSPC` v15); JS
       `imageInfo` exposes `imageMask`/`mask`/`filterName` and `defineImageMask`.
-      Terminal codecs with non-device colour spaces, codec-image `/SMask`/
-      `/Matte`/`/Mask` arrays and CMYK-base `/SMask` still reject clearly.
+      Non-device `/SMask` spaces that resolve to a single gray component
+      (Indexed/Separation/DeviceN) and CMYK-base `/SMask`/`/Matte` convert to
+      RGBA through the shared image path.  Terminal codecs with non-device
+      colour spaces and codec-image `/SMask`/`/Matte`/`/Mask` arrays still
+      reject clearly.
 - [x] Sandboxed PostScript file IO: `FileTable` virtual files plus
       `%stdin`/`%stdout`/`%stderr`, host APIs `define_file`/`file_contents`/
       `stdout_bytes`/`stderr_bytes`, and operators `file`, `closefile`, `read`,
@@ -204,9 +207,9 @@ host protocol.
       `/DataSource` `/ImageMatrix` `/Filter` `/ColorSpace`): shares the
       non-rasterizer image decode path, including `/ImageMask`, 1/2/4/8/16-bit
       samples, `/Decode`, device/Indexed/Lab/Separation/DeviceN conversion,
-      grayscale `/SMask`, `/Mask` colour-key/stencil arrays and representable
-      `/Matte` unpremultiplication; codec payloads with masks/non-device spaces
-      reject clearly to fallback.
+      grayscale or resolved-gray `/SMask`, CMYK-base `/SMask`/`/Matte`, `/Mask`
+      colour-key/stencil arrays and representable `/Matte` unpremultiplication;
+      codec payloads with masks/non-device spaces reject clearly to fallback.
 - [x] Shading slice: VM `VmShading` registry
       (`define_shading`/`shading_spec`/`shadings`), axial/radial gradient kinds
       plus `VmShadingKind::Raster` for sampled (type 1) and mesh (types 4-7)
@@ -519,7 +522,7 @@ violations.
 
 Open: JIT runtime font-definition changes, the `image` dictionary operator
 and remaining image/device operators; embedded glyph faces/shaping;
-codec-image masks/non-device colour spaces/CMYK SMask; conservative glyph-box
+codec-image masks/non-device colour spaces; conservative glyph-box
 approximation for
 text clipping modes 4-7 (shared with the page renderer); knockout/CMYK
 transparency groups and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz

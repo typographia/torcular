@@ -443,8 +443,9 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   dictionary/array/string access, `forall`/`for`/`loop`/`exit`/`stopped`,
   `save/restore` (dict + array/string undo), graphics/path/colour/text/image
   operators, `gsave`/`grestore` host snapshots and `showpage` page boundaries
-  are in the VM; non-device/codec image masks, CMYK `/SMask` and real
-  page-device output remain open.
+  are in the VM; non-device/codec image masks and real page-device output
+  remain open.  Raw CMYK-base and resolved-gray `/SMask` spaces now combine
+  into RGBA without a rasterizer.
 - **Save/restore memory**: undo covers array/string/dictionary mutations after
   `save`; save-object GC and `reset_for_page` reclamation are implemented.
   Checkpoint decode resets transient debug counters; host state serialization
