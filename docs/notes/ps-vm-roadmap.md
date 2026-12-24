@@ -249,7 +249,10 @@ host protocol.
       cached surface scoped to the base matrix and size (page or tile cell),
       masks each mark's own layer with `destination-in` and composites the
       masked result normally over the backdrop, preserving save/restore and
-      alpha/blend/shading/tiling-pattern marks.
+      alpha/blend/shading/tiling-pattern marks.  Inlined forms executed under
+      an active mask emit a mask-only group wrapper (`BeginGroup` flag 4) so
+      their marks composite into one layer and are masked once, with per-mark
+      alpha and group-level invocation blend.
 - [x] Generated vector annotation appearances: `/Text` note icons,
       Square/Circle boxes, Ink strokes, Redact outlines and
       Highlight/Underline/Squiggly/StrikeOut quads lower the shared legacy
@@ -276,8 +279,10 @@ host protocol.
       paints the group into an offscreen layer and composites it once with the
       invocation alpha/blend (applying an active soft mask to the group result
       once), and isolated `/DeviceGray` groups gray the buffer with Rec.709
-      luma before compositing.  Isolated `/DeviceCMYK`, knockout groups and
-      groups inside tiling/soft-mask cells reject clearly to fallback.
+      luma before compositing.  Flag bit 2 marks a mask-only inline form group
+      that keeps per-mark alpha and composites the masked layer at alpha 1.
+      Isolated `/DeviceCMYK`, knockout groups and groups inside tiling/soft-mask
+      cells reject clearly to fallback.
 - [x] `showpage` emits the numeric `ShowPage` host command and stops the
       VM/JIT sample; the page counter and context/host banks travel with
       checkpoints/page snapshots.
@@ -514,8 +519,8 @@ violations.
 
 Open: JIT runtime font-definition changes, the `image` dictionary operator
 and remaining image/device operators; embedded glyph faces/shaping;
-codec-image masks/non-device colour spaces/CMYK SMask; per-mark masking of
-inlined forms; conservative glyph-box approximation for
+codec-image masks/non-device colour spaces/CMYK SMask; conservative glyph-box
+approximation for
 text clipping modes 4-7 (shared with the page renderer); knockout/CMYK
 transparency groups and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
 coverage (the expanded suite has 5 documented ignored engine/reference gaps)
