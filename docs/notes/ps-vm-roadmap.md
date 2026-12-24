@@ -228,15 +228,17 @@ host protocol.
       uncoloured patterns take their tint from the current fill/stroke paint)
       and JS `patternInfo(id)` drive Canvas2D replicated tiles with bbox
       clipping, cached device-resolution surfaces, tint, alpha/blend and stroke
-      CanvasPattern transforms; tile cells using shadings/nested patterns/
-      inline images and malformed content reject to fallback.  Serialized in
-      `PSVC` v15 / `PSPS` v12 / `PSPC` v14.
+      CanvasPattern transforms.  Tile cells replay shadings (opcodes 34-36),
+      inline images (`ShowImage`) and combined fill+stroke, merging cell
+      fonts/images/shadings into the page tables; nested tiling patterns, soft
+      masks, page-device commands and malformed content reject to fallback.
+      Serialized in `PSVC` v15 / `PSPS` v12 / `PSPC` v14.
 - [x] ExtGState soft-mask slice: `/SMask` dictionaries parse `/S` alpha or
       luminosity, `/G` transparency-group form (`/BBox`, `/Matrix`, own scoped
       resources or page-scope fallback), `/BC` backdrop and `/TR`/`/TR2`
       transfer table; `/SMask /None` clears the active mask.  Group content is
-      captured into a `VmSoftMask` command list (paths, text, images; nested
-      masks, shadings and tiling patterns inside a mask group reject to
+      captured into a `VmSoftMask` command list (paths, text, images and
+      shadings; nested masks and tiling patterns inside a mask group reject to
       fallback), serialized in a page content table (`PSVC` v15 / `PSPS` v12 /
       `PSPC` v14).  Append-only host commands 40/41 select/clear the mask and
       JS `softMaskInfo(id)` exposes the table; Canvas2D renders alpha or
@@ -498,9 +500,9 @@ violations.
 Open: JIT runtime font-definition changes, the `image` dictionary operator
 and remaining image/device operators; embedded glyph faces/shaping;
 codec-image masks/non-device colour spaces/CMYK SMask; tiling tile-cell
-shading/nested-pattern/inline-image fallback and tile-text clipping-mode limits;
-soft-mask group shading/pattern/nested-mask fallback and per-mark masking of
-inlined forms; generated Type3-font appearances, appearance
+nested-pattern/soft-mask fallback and tile-text clipping-mode limits;
+soft-mask group pattern/nested-mask fallback and per-mark masking of inlined
+forms; generated Type3-font appearances, appearance
 `/Group` transparency and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
 coverage (the expanded suite has 5 documented ignored engine/reference gaps)
 and the pre-existing Adobe PubSec encryption gate (now classified as
