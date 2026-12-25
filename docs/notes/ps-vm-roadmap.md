@@ -204,7 +204,8 @@ host protocol.
       `showimageid`; sparse width overrides, embedded-CMap codespace splitting
       (including `ShowTextWide` beyond the exact `ShowText` range) and vertical
       origins are baked (generated
-      differential fuzz covers combined sparse overrides/codespaces/origins),
+      differential fuzz covers combined sparse overrides/codespaces/origins,
+      including four-byte wide codespaces),
       while the `image` dictionary operator, over-budget width tables and
       unsupported static `setfont` operand types still fall back to the VM.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS

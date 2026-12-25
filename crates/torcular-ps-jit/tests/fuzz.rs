@@ -1498,12 +1498,16 @@ fn vm_and_jit_agree_on_generated_sparse_font_programs() {
             })
             .collect();
         overrides.sort_by_key(|(code, _)| *code);
-        let codespaces = match rng.below(4) {
+        let codespaces = match rng.below(5) {
             0 => Vec::new(),
             1 => vec![CodespaceRange::new(0x20, 0x7e, 1)],
             2 => vec![
                 CodespaceRange::new(0x20, 0x7e, 1),
                 CodespaceRange::new(0x8100, 0x81ff, 2),
+            ],
+            3 => vec![
+                CodespaceRange::new(0x20, 0x7e, 1),
+                CodespaceRange::new(0x0100_0000, 0x01ff_ffff, 4),
             ],
             _ => vec![CodespaceRange::new(0x0001, 0x00ff, 1)],
         };
