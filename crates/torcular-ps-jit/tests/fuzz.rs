@@ -8,8 +8,8 @@ use std::sync::Arc;
 use torcular_content::ps_egraph::optimize_program;
 use torcular_content::ps_ir::PsProgram;
 use torcular_content::ps_vm::{
-    compile_program, parse_ps_program, ContextRegister, FontMetrics, HostCommand, HostRegister,
-    RunOutcome, Value, Vm, VmMode,
+    compile_program, parse_ps_program, CodespaceRange, ContextRegister, FontMetrics, HostCommand,
+    HostRegister, RunOutcome, Value, Vm, VmMode,
 };
 use torcular_ps_jit::{
     compile_ir, compile_ir_for_mode_with_fonts, compile_with_mode, context_register_addr,
@@ -1462,6 +1462,149 @@ fn vm_and_jit_agree_on_generated_save_restore_mutations() {
                 close(*left, *right),
                 "case {case} output {index}: vm={left:?} jit={right:?}\nsource: {source}"
             );
+        }
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_sparse_font_programs() {
+    let mut rng = Rng(0x6f6e_7479_7065_66a5);
+    for case in 0..64 {
+        let shape = 1 + rng.below(4) as u8;
+        let vertical = rng.below(3) == 0;
+        let width_len = match rng.below(3) {
+            0 => 1 + rng.below(16),
+            1 => 256,
+            _ => 65_536,
+        };
+        let default_width = if rng.below(4) == 0 {
+            0.0
+        } else {
+            (rng.below(7) as f32 - 2.0) * 0.25
+        };
+        let mut widths = vec![default_width; width_len];
+        for _ in 0..width_len.min(8) {
+            let index = rng.below(width_len);
+            widths[index] = (rng.below(9) as f32 - 2.0) * 0.25;
+        }
+        let mut overrides: Vec<(u32, f32)> = (0..3 + rng.below(4))
+            .map(|_| {
+                let code = if shape == 1 {
+                    rng.below(256) as u32
+                } else {
+                    rng.below(65_536) as u32
+                };
+                (code, (rng.below(11) as f32 - 2.0) * 0.25)
+            })
+            .collect();
+        overrides.sort_by_key(|(code, _)| *code);
+        let codespaces = match rng.below(4) {
+            0 => Vec::new(),
+            1 => vec![CodespaceRange::new(0x20, 0x7e, 1)],
+            2 => vec![
+                CodespaceRange::new(0x20, 0x7e, 1),
+                CodespaceRange::new(0x8100, 0x81ff, 2),
+            ],
+            _ => vec![CodespaceRange::new(0x0001, 0x00ff, 1)],
+        };
+        let origins: Vec<(u32, f32, f32)> = (0..2 + rng.below(3))
+            .map(|_| {
+                let code = if shape == 1 {
+                    rng.below(256) as u32
+                } else {
+                    rng.below(65_536) as u32
+                };
+                (
+                    code,
+                    (rng.below(9) as f32 - 2.0) * 0.2,
+                    (rng.below(9) as f32 - 2.0) * 0.2,
+                )
+            })
+            .collect();
+        let horizontal_overrides: Vec<(u32, f32)> = (0..2 + rng.below(3))
+            .map(|_| {
+                let code = if shape == 1 {
+                    rng.below(256) as u32
+                } else {
+                    rng.below(65_536) as u32
+                };
+                (code, (rng.below(11) as f32 - 2.0) * 0.25)
+            })
+            .collect();
+        let metrics = FontMetrics::new_with_encoding(widths, default_width, shape, vertical)
+            .with_width_overrides(overrides)
+            .with_codespaces(codespaces)
+            .with_vertical_origins(
+                origins,
+                (rng.below(9) as f32 - 2.0) * 0.2,
+                (rng.below(11) as f32 - 2.0) * 0.25,
+                horizontal_overrides,
+            );
+        let fonts = vec![(1, metrics)];
+        let saved = rng.below(2) == 0;
+        let mut parts = vec![
+            if rng.below(3) == 0 {
+                format!("<< /FontId 1 /CodeBytes {} >> setfont", 1 + rng.below(4))
+            } else {
+                "1 0 add setfont".to_string()
+            },
+            format!("{} setfontsize", 1 + rng.below(20)),
+            format!("{} setcharspacing", rng.below(5) as i32 - 1),
+            format!("{} sethorizontalscale", 50 + rng.below(120)),
+            format!(
+                "{} {} {} {} {} {} settextmatrix",
+                (rng.below(5) as i32 - 2) as f32 * 0.5,
+                (rng.below(5) as i32 - 2) as f32 * 0.25,
+                (rng.below(5) as i32 - 2) as f32 * 0.25,
+                (rng.below(5) as i32 - 2) as f32 * 0.5,
+                10 + rng.below(30),
+                20 + rng.below(30),
+            ),
+        ];
+        if saved {
+            parts.push("gsave".to_string());
+            parts.push(format!("{} setfontsize", 2 + rng.below(15)));
+        }
+        parts.push(format!("{} show", random_hex_string(&mut rng)));
+        if rng.below(2) == 0 {
+            parts.push(format!("{} show", random_hex_string(&mut rng)));
+        }
+        if saved {
+            parts.push("grestore".to_string());
+            parts.push(format!("{} show", random_hex_string(&mut rng)));
+        }
+        let source = parts.join(" ");
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let (vm_commands, vm_host) = vm_state_with_fonts(&source, mode, &fonts);
+            let (jit_commands, jit_host) = jit_state_with_fonts(&source, mode, &fonts);
+            assert_eq!(
+                jit_commands.len(),
+                vm_commands.len(),
+                "case {case} mode {mode:?} shape {shape} command count\nsource: {source}"
+            );
+            for (index, (vm_command, jit_command)) in
+                vm_commands.iter().zip(jit_commands.iter()).enumerate()
+            {
+                assert_eq!(
+                    jit_command.0, vm_command.opcode,
+                    "case {case} mode {mode:?} command {index} opcode\nsource: {source}"
+                );
+                assert_eq!(
+                    jit_command.2.map(f32::to_bits),
+                    vm_command.args.map(f32::to_bits),
+                    "case {case} mode {mode:?} command {index} args\nsource: {source}\nvm: {vm_command:?}\njit: {jit_command:?}"
+                );
+            }
+            for (register, (vm_value, jit_value)) in HostRegister::ALL
+                .iter()
+                .zip(vm_host.iter().zip(jit_host.iter()))
+            {
+                assert_eq!(
+                    jit_value.to_bits(),
+                    vm_value.to_bits(),
+                    "case {case} mode {mode:?} register {register:?}\nsource: {source}"
+                );
+            }
         }
     }
 }

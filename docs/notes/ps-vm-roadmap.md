@@ -199,9 +199,10 @@ host protocol.
       1..4, static and runtime numeric/dictionary `setfont` for baked fonts
       (including runtime code-shape changes and unknown ids), and
       `showimageid`; sparse width overrides, embedded-CMap codespace splitting
-      (exact `ShowText` range) and vertical origins are baked, while unbaked
-      `show`, the `image` dictionary operator, out-of-range codespaces and
-      over-budget width tables still fall back to the VM.
+      (exact `ShowText` range) and vertical origins are baked (generated
+      differential fuzz covers combined sparse overrides/codespaces/origins),
+      while unbaked `show`, the `image` dictionary operator, out-of-range
+      codespaces and over-budget width tables still fall back to the VM.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
       PDF `Do` image XObject lowering through an image resolver, page content
