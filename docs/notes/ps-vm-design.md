@@ -447,7 +447,7 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   `DisplayList`/`LayoutPage` parity are still open; the first output slices
   provide `layout_page_from_page_content` (VM text commands into a grouped
   `LayoutPage`) and `display_list_from_page_content` (VM path/paint commands
-  into `DrawOp::Path`).  A page `/Group` with a one-component space lowers as an
+  into `DrawOp::Path`, with isolated/gray group wrappers).  A page `/Group` with a one-component space lowers as an
   isolated gray group around page content (annotation appearances stay
   outside); `/DeviceCMYK` and knockout page groups reject to fallback.
   `BMC`/`EMC` marked
