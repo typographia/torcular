@@ -115,7 +115,7 @@ fn generate(rng: &mut Rng, inputs: usize) -> (String, usize) {
             parts.push(format!("{count} {shift} roll"));
             depth -= 2;
         } else if choice < 86 && depth >= 1 {
-            let op = match rng.below(14) {
+            let op = match rng.below(17) {
                 0 => "setlinewidth",
                 1 => "setmiterlimit",
                 2 => "setlinecap",
@@ -129,7 +129,10 @@ fn generate(rng: &mut Rng, inputs: usize) -> (String, usize) {
                 10 => "setfillalpha",
                 11 => "setstrokealpha",
                 12 => "settextrendermode",
-                _ => "setblendmode",
+                13 => "setblendmode",
+                14 => "setsoftmask",
+                15 => "showshading",
+                _ => "begingroup",
             };
             parts.push(op.to_string());
             depth -= 1;
@@ -166,7 +169,7 @@ fn generate(rng: &mut Rng, inputs: usize) -> (String, usize) {
             parts.push("rect".to_string());
             depth -= 4;
         } else if choice < 95 {
-            let op = match rng.below(8) {
+            let op = match rng.below(12) {
                 0 => "newpath",
                 1 => "closepath",
                 2 => "fill",
@@ -174,6 +177,10 @@ fn generate(rng: &mut Rng, inputs: usize) -> (String, usize) {
                 4 => "stroke",
                 5 => "clip",
                 6 => "eoclip",
+                7 => "fillstroke",
+                8 => "eofillstroke",
+                9 => "clearsoftmask",
+                10 => "endgroup",
                 _ => "newpath",
             };
             parts.push(op.to_string());

@@ -143,6 +143,17 @@ Supported today:
   the runtime helper is emitted before `CallProc` so procedure/op helper
   indexing stays stable.  `gsave`/`grestore` restore these registers like the
   VM.
+- Groups, masks, patterns and shadings: the PDF lowering operators
+  `fillstroke`/`eofillstroke`, `begingroup`/`endgroup`, `setsoftmask`/
+  `clearsoftmask`, `setfillpattern`/`setstrokepattern`, `setfillshading`/
+  `setstrokeshading` and `showshading` are append-only IR ops 136-146 and
+  compile in the JIT with the VM's host-command arguments: ids truncate
+  non-negative to u32, `begingroup` masks flags to 8 bits, pattern/shading
+  commands carry the trailing `1.0`, `showshading` reads the current matrix
+  registers with trailing `0.0`, and the operand count matches the VM stack
+  in both Type 4 and PostScript modes.  The dedicated differential test is
+  `group_pattern_and_shading_ops_match_vm_in_both_modes`, and the fuzz
+  generator includes these operators.
 - Images: `showimageid` executes through the VM dynamic-name path, pops the
   image id, and emits `ShowImage` arguments `[id, a, b, c, d, e, f, 0]` from
   the current context matrix registers with the same queue/error handling in

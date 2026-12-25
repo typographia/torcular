@@ -40,8 +40,9 @@ names, strings, numeric constants and code ranges are numeric indices.
 instructions.  `PsProgram::encode()`/`decode()` round-trip the exact IR as a
 little-endian byte stream (`magic PSIR`, version 3, tables, spans, then one
 4-byte word per instruction).  The opcode namespace was extended append-only
-with IDs 128-135 for alpha/blend/text-render fidelity state; instruction
-width and PSIR v3 layout are unchanged.
+with IDs 128-135 for alpha/blend/text-render fidelity state and IDs 136-146
+for PDF group/pattern/shading operators; instruction width and PSIR v3 layout
+are unchanged.
 
 The VM and `torcular-ps-jit` both consume `PsProgram`; the JIT no longer owns
 a second parser/token tree.  The JIT remains a core-subset compiler: it accepts
@@ -475,7 +476,10 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   nested `forall` snapshots, `gsave`/`grestore`, `showpage`, and baked-font
   `show` (code shapes 1..4, vertical metrics) are supported.  The JIT also
   executes the numeric graphics-state operators, fidelity state
-  (alpha/blend/text-render) operators and path construction/painting
+  (alpha/blend/text-render) operators, PDF group/pattern/shading operators
+  (`fillstroke`/`eofillstroke`, `begingroup`/`endgroup`, `setsoftmask`/
+  `clearsoftmask`, `setfillpattern`/`setstrokepattern`, `setfillshading`/
+  `setstrokeshading`, `showshading`) and path construction/painting
   operators, writing the same context/host banks and numeric host-command
   queue in scratch memory as the VM (bounded queue; see `ps-wasm-jit.md`).
   It still rejects the `image` dictionary operator, unbaked or over-budget

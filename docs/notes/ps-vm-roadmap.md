@@ -118,6 +118,11 @@ results.
       with compile-time baked font metrics and code shapes 1..4.  The
       alpha/blend/text-render fidelity state ops also run in the JIT with the
       same context/host registers and runtime name/string blend modes.
+      The PDF group/pattern/shading operators (`fillstroke`/`eofillstroke`,
+      `begingroup`/`endgroup`, `setsoftmask`/`clearsoftmask`,
+      `setfillpattern`/`setstrokepattern`, `setfillshading`/
+      `setstrokeshading`, `showshading`) are IR ops 136-146 with VM-identical
+      JIT host commands and fuzz/differential coverage.
       Remaining JIT gaps are the `image` dictionary operator, unbaked or
       over-budget width tables, codespace/sparse/origin fonts and image/device
       operators.
@@ -149,6 +154,13 @@ host protocol.
       maps numeric blend modes to `globalCompositeOperation` and implements
       text render modes 0-7 (fill/stroke/invisible/clip variants).
 - [x] `setdash` in the VM (array + phase -> dash count/slots/phase).
+- [x] Group/pattern/shading host operators in shared IR and JIT: IR ops
+      136-146 (`fillstroke`/`eofillstroke`, `begingroup`/`endgroup`,
+      `setsoftmask`/`clearsoftmask`, `setfillpattern`/`setstrokepattern`,
+      `setfillshading`/`setstrokeshading`, `showshading`); JIT pops 0/1/7
+      operands and emits the same `HostCommand` arguments as the VM, with
+      `group_pattern_and_shading_ops_match_vm_in_both_modes` and fuzz
+      coverage.
 - [x] VM text slice: host font metrics (`Vm::define_font`/JS `defineFont`),
       `setfontid`/`setfontsize`/`setfont`, `show` with `ShowText` host
       commands, text-matrix advances, and font serialization in

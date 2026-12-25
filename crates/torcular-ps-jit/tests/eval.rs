@@ -1568,6 +1568,28 @@ currentfillalpha currentblendmode",
 }
 
 #[test]
+fn group_pattern_and_shading_ops_match_vm_in_both_modes() {
+    let sources = [
+        "0 0 10 20 rect fillstroke eofillstroke",
+        "1 2 3 4 5 6 7 setfillpattern 8 9 10 11 12 13 14 setstrokepattern",
+        "-2.5 1 2 3 4 5 6 setfillpattern 1.5 2 3 4 5 6 7 setstrokepattern",
+        "1 begingroup 0.5 setlinewidth 7 endgroup",
+        "1.9 begingroup -3.7 begingroup 255 endgroup endgroup",
+        "1 setsoftmask clearsoftmask",
+        "-2.5 setsoftmask 3.7 setsoftmask clearsoftmask",
+        "2 0 0 2 10 20 concat 1 showshading",
+        "-2.5 0 0 1 5 6 concat 7 showshading 0.5 setlinewidth 2 showshading",
+        "1e20 begingroup 1e20 1 2 3 4 5 6 setfillpattern 1e20 setsoftmask 1e20 showshading",
+        "1e-45 begingroup 1e-45 1 2 3 4 5 6 setfillpattern 1e-45 setsoftmask 1e-45 showshading",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches(source, mode);
+        }
+    }
+}
+
+#[test]
 fn command_queue_capacity_is_enforced_at_compile_time() {
     let capacity = JIT_HOST_COMMAND_CAPACITY as usize;
     let over_state = format!("{}1", "0 setlinewidth ".repeat(capacity + 1));
