@@ -45,13 +45,16 @@ impl Rng {
 }
 
 fn unary_body(rng: &mut Rng) -> &'static str {
-    match rng.below(6) {
+    match rng.below(9) {
         0 => "2 mul",
         1 => "3 add",
         2 => "1 sub",
         3 => "abs",
         4 => "neg",
-        _ => "floor",
+        5 => "floor",
+        6 => "round",
+        7 => "ceiling",
+        _ => "truncate",
     }
 }
 
