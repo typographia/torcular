@@ -217,7 +217,11 @@ host protocol.
       samples, `/Decode`, device/Indexed/Lab/Separation/DeviceN conversion,
       grayscale or resolved-gray `/SMask`, CMYK-base `/SMask`/`/Matte`, `/Mask`
       colour-key/stencil arrays and representable `/Matte` unpremultiplication;
-      codec payloads with masks/non-device spaces reject clearly to fallback.
+      codec payloads with masks/non-device spaces reject clearly to fallback
+      unless the host installs an image decoder via `Vm::set_image_decoder`
+      (`image_rasterizer_decoder(Arc<dyn ImageRasterizer>)` wraps a display
+      rasterizer), which converts the PS image dictionary through the shared
+      PDF image path into a raw RGBA `ImageSpec`.
 - [x] Shading slice: VM `VmShading` registry
       (`define_shading`/`shading_spec`/`shadings`), axial/radial gradient kinds
       plus `VmShadingKind::Raster` for sampled (type 1) and mesh (types 4-7)

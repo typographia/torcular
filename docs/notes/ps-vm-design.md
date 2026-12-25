@@ -443,11 +443,15 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   dictionary/array/string access, `forall`/`for`/`loop`/`exit`/`stopped`,
   `save/restore` (dict + array/string undo), graphics/path/colour/text/image
   operators, `gsave`/`grestore` host snapshots and `showpage` page boundaries
-  are in the VM; non-device/codec image masks and real page-device output
-  remain open.  Raw CMYK-base and resolved-gray `/SMask` spaces combine into
-  RGBA without a rasterizer, and raw multi-component DeviceN images fold
-  1/2/4/8/16-bit samples including colour-key `/Mask` arrays (into a Gray
-  `/SMask`); codec-encoded DeviceN payloads still report a diagnostic.
+  are in the VM; non-device/codec image masks remain open without a host
+  decoder, and real page-device output remains open.  Raw CMYK-base and
+  resolved-gray `/SMask` spaces combine into RGBA without a rasterizer, and
+  raw multi-component DeviceN images fold 1/2/4/8/16-bit samples including
+  colour-key `/Mask` arrays (into a Gray `/SMask`); codec-encoded DeviceN
+  payloads still report a diagnostic.  `Vm::set_image_decoder`
+  (`image_rasterizer_decoder(Arc<dyn ImageRasterizer>)`) lets a host route PS
+  `image` dictionaries through the shared PDF image path and display
+  rasterizer, covering codec masks and non-device colour spaces.
 - **Save/restore memory**: undo covers array/string/dictionary mutations after
   `save`; save-object GC and `reset_for_page` reclamation are implemented.
   Checkpoint decode resets transient debug counters; host state serialization
