@@ -905,7 +905,7 @@ fn vm_and_jit_agree_on_generated_control_procedures() {
     for case in 0..64 {
         let body = bodies[rng.below(bodies.len())];
         let input = base_values[rng.below(base_values.len())];
-        let (source, outputs) = match rng.below(4) {
+        let (source, outputs) = match rng.below(6) {
             0 => {
                 let count = rng.below(7) as i32 - 2;
                 (
@@ -932,6 +932,16 @@ fn vm_and_jit_agree_on_generated_control_procedures() {
                     4,
                 )
             }
+            3 => (
+                "/acc 0 def /p { dup 2 eq { pop exit } if /acc acc add def } def 1 1 5 /p load for acc exch pop"
+                    .to_string(),
+                1,
+            ),
+            4 => (
+                "/acc 0 def /p { dup 2 eq { pop exit } if /acc acc add def } def [1 2 3] /p load forall acc exch pop"
+                    .to_string(),
+                1,
+            ),
             _ => (format!("/p {{ {body} }} def /p load stopped"), 2),
         };
         let tokens = parse_ps_program(&source)
