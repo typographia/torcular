@@ -2576,6 +2576,24 @@ fn show_fonts() -> Vec<(u32, FontMetrics)> {
 }
 
 #[test]
+fn sparse_width_overrides_match_vm() {
+    let widths = vec![0.6f32, 0.1, 0.2, 0.4];
+    let metrics = FontMetrics::new_with_code_bytes(widths, 0.5, 1).with_width_overrides(vec![
+        (2, 0.9),
+        (10, 0.3),
+        (100, 0.8),
+    ]);
+    let fonts = vec![(1, metrics)];
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches_with_fonts(
+            "1 setfontid 10 setfontsize 1 0 0 1 0 0 settextmatrix (\\001\\002\\012\\144) show",
+            mode,
+            &fonts,
+        );
+    }
+}
+
+#[test]
 fn runtime_setfont_matches_vm_for_numeric_dict_and_shapes() {
     let fonts = show_fonts();
     let sources = [

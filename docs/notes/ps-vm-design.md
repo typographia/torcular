@@ -497,8 +497,9 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   `setstrokeshading`, `showshading`) and path construction/painting
   operators, writing the same context/host banks and numeric host-command
   queue in scratch memory as the VM (bounded queue; see `ps-wasm-jit.md`).
-  It still rejects the `image` dictionary operator, unbaked or over-budget
-  font tables, codespace/sparse/origin fonts and device operators; dynamic
+  Sparse width overrides are baked as width runs.  It still rejects the
+  `image` dictionary operator, unbaked or over-budget font tables,
+  codespace/vertical-origin fonts and device operators; dynamic
   procedure bodies needing unsupported ops reject at
   compile time, and control ops after a dynamic stack operation are rejected.
   It lowers control flow itself rather than using shared jump/loop IR

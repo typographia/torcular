@@ -125,9 +125,10 @@ results.
       `setfillpattern`/`setstrokepattern`, `setfillshading`/
       `setstrokeshading`, `showshading`) are IR ops 136-146 with VM-identical
       JIT host commands and fuzz/differential coverage.
-      Remaining JIT gaps are the `image` dictionary operator, unbaked or
-      over-budget width tables, codespace/sparse/origin fonts and image/device
-      operators.
+      Sparse width overrides (codes outside the width table) are baked as
+      extra width runs; remaining JIT gaps are the `image` dictionary
+      operator, unbaked or over-budget width tables, codespace/vertical-origin
+      fonts and image/device operators.
 
 ## Phase 2 — PostScript graphics/device operators
 
@@ -194,9 +195,9 @@ host protocol.
       when font metrics are baked at compile time with legacy code shapes
       1..4, static and runtime numeric/dictionary `setfont` for baked fonts
       (including runtime code-shape changes and unknown ids), and
-      `showimageid`; codespace/sparse/origin fonts, unbaked `show`, the
-      `image` dictionary operator and over-budget width tables still fall back
-      to the VM.
+      `showimageid`; sparse width overrides are baked, while
+      codespace/vertical-origin fonts, unbaked `show`, the `image` dictionary
+      operator and over-budget width tables still fall back to the VM.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
       PDF `Do` image XObject lowering through an image resolver, page content
