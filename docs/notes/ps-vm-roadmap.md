@@ -187,7 +187,11 @@ host protocol.
       JS decoder.
 - [x] Non-rasterizer image pipeline: XObject and inline raw images support
       BitsPerComponent 1/2/4/8/16 (MSB-first packing, row padding, `/Decode`,
-      device/Indexed/Lab/Separation/DeviceN conversion), inline/XObject
+      device/Indexed/Lab/Separation/DeviceN conversion); multi-component
+      Separation/DeviceN tint folding now covers 1/2/4/8/16-bit samples and a
+      colour-key `/Mask` (baked into a Gray `/SMask`, ignored when an `/SMask`
+      already exists), while codec-encoded DeviceN payloads still report the
+      parse-time limit as a diagnostic; inline/XObject
       `/ImageMask` stencils normalize to `ImageFilter::Mask = 5` 8-bit coverage
       and paint with the current fill colour/alpha in Canvas2D, raw grayscale
       `/SMask` combines into RGBA, and non-terminal filter chains are stripped
