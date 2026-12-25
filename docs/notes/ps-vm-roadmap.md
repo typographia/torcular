@@ -175,8 +175,9 @@ host protocol.
       shapes (`1` fixed one-byte, `2` fixed two-byte big-endian, `3` Shift-JIS
       mixed one/two-byte, `4` GBK mixed one/two-byte), arbitrary 1..4-byte
       embedded-CMap codespace ranges (4-byte codes above the exact f32 range
-      emit `ShowTextWide` with a 16+16-bit code split and the state text
-      matrix), sparse width/origin metadata (`/W2` CID-0 explicit origin
+      emit `ShowTextWide` with a 16+16-bit code split, preceded by a
+      per-glyph `SetTextMatrix` snapshot so multi-code wide shows keep their
+      own origins), sparse width/origin metadata (`/W2` CID-0 explicit origin
       handled for unmapped codes without changing mapped fallback), per-glyph
       vertical origins and vertical writing via `new_with_encoding`; PDF CID
       fonts produce dense or sparse width tables and `Identity-V` uses
@@ -436,7 +437,8 @@ the legacy `interp` path.
       snapshots; keep page-level differential tests against the legacy path.
       `ps_vm::layout_page_from_page_content` now records VM `ShowText`/
       `ShowTextWide` glyphs into a `LayoutPage` (text map plus WinAnsi/UTF-16BE/Shift-JIS/GBK decode,
-      full text-matrix linear part for rotated/scaled glyph styles and advances, `group()` runs), and
+      full text-matrix linear part for rotated/scaled glyph styles and advances,
+      per-glyph `SetTextMatrix` snapshots for wide shows, `group()` runs), and
       `ps_vm::display_list_from_page_content` converts VM path/paint host
       commands into `DrawOp::Path` with CTM-transformed micro-point segments,
       fill/stroke colours/alphas, line/dash style and blend mode.  Text in
