@@ -1389,3 +1389,79 @@ fn vm_and_jit_agree_on_nested_forall_snapshot_mutation() {
         }
     }
 }
+
+#[test]
+fn vm_and_jit_agree_on_generated_save_restore_mutations() {
+    let mut rng = Rng(0x5a17_0e5e_7a11_c0de);
+    for case in 0..48 {
+        let mut parts: Vec<String> = vec![
+            "/v0 1 def".to_string(),
+            "/v1 2 def".to_string(),
+            "/arr 2 array def".to_string(),
+            "/arr load 0 3 put".to_string(),
+            "/arr load 1 4 put".to_string(),
+            "/d 1 dict def".to_string(),
+            "/d load /k 5 put".to_string(),
+        ];
+        let mut saved: Vec<String> = Vec::new();
+        let mut serial = 0usize;
+        let steps = 8 + rng.below(16);
+        for _ in 0..steps {
+            match rng.below(100) {
+                0..=14 => {
+                    let name = format!("s{serial}");
+                    serial += 1;
+                    parts.push(format!("save /{name} exch def"));
+                    saved.push(name);
+                }
+                15..=40 => {
+                    let variable = rng.below(2);
+                    let value = rng.below(17) as i32 - 4;
+                    parts.push(format!("/v{variable} {value} store"));
+                }
+                41..=57 => {
+                    let index = rng.below(2);
+                    let value = rng.below(17) as i32 - 4;
+                    parts.push(format!("/arr load {index} {value} put"));
+                }
+                58..=73 => {
+                    let value = rng.below(17) as i32 - 4;
+                    parts.push(format!("/d load /k {value} put"));
+                }
+                74..=95 => {
+                    if let Some(name) = saved.pop() {
+                        parts.push(format!("/{name} load restore"));
+                    } else {
+                        let value = rng.below(17) as i32 - 4;
+                        parts.push(format!("/v1 {value} store"));
+                    }
+                }
+                _ => {
+                    if let Some(name) = saved.pop() {
+                        parts.push(format!("/{name} load restore"));
+                    } else {
+                        parts.push("/v0 load pop".to_string());
+                    }
+                }
+            }
+        }
+        parts.push("/v0 load /v1 load /arr load 0 get /arr load 1 get /d load /k get".to_string());
+        let source = parts.join(" ");
+        let tokens = parse_ps_program(&source)
+            .unwrap_or_else(|error| panic!("case {case} parse {error:?}\nsource: {source}"));
+        let program = compile_program(&tokens);
+        let expected = vm_eval(&source, &[0.0], 6);
+        let actual = jit_eval(&program, &source, 1, 6, &[0.0]);
+        assert_eq!(
+            expected.len(),
+            actual.len(),
+            "case {case} output length\nsource: {source}"
+        );
+        for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+            assert!(
+                close(*left, *right),
+                "case {case} output {index}: vm={left:?} jit={right:?}\nsource: {source}"
+            );
+        }
+    }
+}

@@ -573,7 +573,8 @@ and `psMetrics()` latency/fallback harness; `tools/bench-ps-page-jump.mjs`
 headless real-wasm benchmark; worker `page-content`/geometry; debugger
 source-line breakpoints; unified JS `CacheProvider` reuse; VM-vs-JIT fuzz gate
 (numeric/control/state/path/tagged data/dynamic procedures/nested `forall`
-snapshot mutation) plus PostScript/Type4 command-stream/register differential
+snapshot mutation and generated save/restore mutations) plus PostScript/Type4
+command-stream/register differential
 tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
