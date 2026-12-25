@@ -20,8 +20,8 @@ the order they are closed.
    and the smallest context that page depends on (`PageContent` minimal form:
    page PS + context registers).  Full VM resume snapshots are used only when
    a page genuinely depends on prior stacks/dicts/saves.
-4. **No compatibility baggage for new page formats.** `PSPC` v16 already
-   rejects v1-v15; bump versions freely when the numeric register/command layout
+4. **No compatibility baggage for new page formats.** `PSPC` v17 already
+   rejects v1-v16; bump versions freely when the numeric register/command layout
    changes.  Keep old decoders only where explicitly required.
 5. **Reuse host infrastructure.** JS page content/snapshot persistence uses
    the existing unified `CacheProvider` (`viewer.cache` /
@@ -56,7 +56,7 @@ graphics/PDF operators.
 - [x] Add control registers for host interaction (`host_command_count`
       read-only, `device_flags` read/write) alongside `StepLimit`,
       `DebugEnabled`, `SamplePeriod`.
-- [x] Serialize the numeric banks in `PSVC` v17 / `PSPS` v14 / `PSPC` v16 with
+- [x] Serialize the numeric banks in `PSVC` v18 / `PSPS` v15 / `PSPC` v17 with
       explicit version bumps; `ContextRegisters`/`HostRegisters` keep the
       presence-mask encoding.  Old versions are rejected.
 - [x] Expose the numeric banks through `TorcularPsVm` (`readHost`/`writeHost`/
@@ -174,19 +174,21 @@ host protocol.
       vertical origins and vertical writing via `new_with_encoding`; PDF CID
       fonts produce dense or sparse width tables and `Identity-V` uses
       vertical widths.  VM `show` and PDF `Tj`/`TJ` lowering share
-      `FontMetrics::split_codes`; `PSVC` v17/`PSPS` v14/`PSPC` v16 serialize
+      `FontMetrics::split_codes`; `PSVC` v18/`PSPS` v15/`PSPC` v17 serialize
       the metadata.
 - [x] Text/CMap edge cases: 4-byte embedded CMaps (arbitrary 1..4-byte
       codespaces) and sparse `/W2` CID-0 default origins are covered by VM/PDF
       and JS renderer tests.
 - [ ] Remaining text/font work: embedded font programs/shaping.  PDF text
       lowering resolves page/form font resources.  `FontMetrics` now carries a
-      sparse source-code → text map (`PSVC` v17 / `PSPS` v14 / `PSPC` v16)
+      sparse source-code → text map (`PSVC` v18 / `PSPS` v15 / `PSPC` v17)
       built from encoding overrides and per-font ToUnicode CMap entries
       (capped at 1024 entries per font), `fontInfo` exposes it as
       `textMap`, and Canvas2D `decodeFontText` consults it before shape
-      decoding.  Embedded font programs, vertical glyph variants and shaping
-      remain open.  The JIT executes `show`
+      decoding.  `FontMetrics` also carries the embedded font program and
+      format (`fontData`/`fontFormat` in `fontInfo`); the Canvas2D renderer
+      registers it through `FontFace` when the host provides `document.fonts`.
+      Vertical glyph variants and complex shaping remain open.  The JIT executes `show`
       when font metrics are baked at compile time with legacy code shapes
       1..4, static and runtime numeric/dictionary `setfont` for baked fonts
       (including runtime code-shape changes and unknown ids), and
@@ -216,7 +218,7 @@ host protocol.
       and paint with the current fill colour/alpha in Canvas2D, raw grayscale
       `/SMask` combines into RGBA, and non-terminal filter chains are stripped
       around DCT/JPX/CCITT/JBIG2 passthrough.  The VM image registry now
-      serializes in `PSVC` v17 and `PSPS` v14 (and `PSPC` v16); JS
+      serializes in `PSVC` v18 and `PSPS` v15 (and `PSPC` v17); JS
       `imageInfo` exposes `imageMask`/`mask`/`filterName` and `defineImageMask`.
       Non-device `/SMask` spaces that resolve to a single gray component
       (Indexed/Separation/DeviceN) and CMYK-base `/SMask`/`/Matte` convert to
@@ -229,7 +231,7 @@ host protocol.
       `readline`, `readstring`, `readhexstring`, `write`, `writestring`,
       `writehexstring`, `flushfile`, `fileposition`, `setfileposition`,
       `status`, `currentfile`, `deletefile` and `renamefile`; state serialized
-      in `PSVC` v17/`PSPS` v14/`PSPC` v16 with save/restore rollback and safe
+      in `PSVC` v18/`PSPS` v15/`PSPC` v17 with save/restore rollback and safe
       Type 4 no-ops.
 - [x] PS `image` dictionary (`/Width` `/Height` `/BitsPerComponent`
       `/DataSource` `/ImageMatrix` `/Filter` `/ColorSpace`): shares the
@@ -246,7 +248,7 @@ host protocol.
       (`define_shading`/`shading_spec`/`shadings`), axial/radial gradient kinds
       plus `VmShadingKind::Raster` for sampled (type 1) and mesh (types 4-7)
       shadings (bounded `Arc<[u8]>` RGBA samples, bounds, row order), serialized
-      in `PSVC` v17 / `PSPS` v14 / `PSPC` v16 and exposed to JS as
+      in `PSVC` v18 / `PSPS` v15 / `PSPC` v17 and exposed to JS as
       `shadingInfo(id)`.  PDF `/Shading` and `/PatternType 2` shading patterns
       lower through `/sh` and `/Pattern` `scn`/`SCN` (fill and stroke);
       pattern matrices anchor to the content-stream start CTM.  Append-only
@@ -270,15 +272,15 @@ host protocol.
       with tile-sized mask scopes), merging cell
       fonts/images/shadings/patterns/soft-masks into the page tables;
       page-device commands, recursive pattern cycles and malformed content
-      reject to fallback.  Serialized in `PSVC` v17 / `PSPS` v14 / `PSPC` v16.
+      reject to fallback.  Serialized in `PSVC` v18 / `PSPS` v15 / `PSPC` v17.
 - [x] ExtGState soft-mask slice: `/SMask` dictionaries parse `/S` alpha or
       luminosity, `/G` transparency-group form (`/BBox`, `/Matrix`, own scoped
       resources or page-scope fallback), `/BC` backdrop and `/TR`/`/TR2`
       transfer table; `/SMask /None` clears the active mask.  Group content is
       captured into a `VmSoftMask` command list (paths, text, images,
       shadings, tiling patterns and nested soft masks, depth-capped at 4),
-      serialized in a page content table (`PSVC` v17 / `PSPS` v14 / `PSPC`
-      v16).  Append-only host commands 40/41 select/clear the mask and
+      serialized in a page content table (`PSVC` v18 / `PSPS` v15 / `PSPC`
+      v17).  Append-only host commands 40/41 select/clear the mask and
       JS `softMaskInfo(id)` exposes the table; Canvas2D renders alpha or
       luminosity masks (Rec.601 luma over `/BC`, transfer applied) into a
       cached surface scoped to the base matrix and size (page or tile cell),
@@ -456,7 +458,7 @@ fast, with dual original/translated VMs.
       (pipeline 6.9 ms), warm 5.8 ms (pipeline 2.8 ms), worker canvas2d cold
       9.4 ms; final recorded run 8.6/6.7 ms PS and 10.4 ms worker.  No JS or
       console errors; prefetch-driven cached jump verified.
-- [x] Cross-version policy: `PSPC` v16 (and `PSVC` v17/`PSPS` v14) reject old
+- [x] Cross-version policy: `PSPC` v17 (and `PSVC` v18/`PSPS` v15) reject old
       versions; the migration policy is documented in `ps-vm-design.md`
       ("Format version and migration policy").
 - [x] Acceptance: page jump benchmark shows fast-start from cached minimal
@@ -477,7 +479,7 @@ fast, with dual original/translated VMs.
       reclaims per-page allocations.  Array/string/dict undo remains intact.
 - [x] Numeric register serialization for page-device state
       (`ContextRegisters`/`HostRegisters`/`device_flags`/host commands in
-      `PSVC` v17, `PSPS` v14, `PSPC` v16).  The legacy `CheckpointHostCodec` slot
+      `PSVC` v18, `PSPS` v15, `PSPC` v17).  The legacy `CheckpointHostCodec` slot
       remains available for optional opaque host payloads.
 - [x] VM context/host watchpoints (`set_context_watchpoint`/
       `set_host_watchpoint`, `RunOutcome::Breakpoint`/`StepOutcome::Breakpoint`)
@@ -524,7 +526,7 @@ queue, baked-font `show` with code shapes 1..4 (plus text-register presence),
 instrumented sampling PC ring, and PostScript-mode host-state command parity
 via `CompileOptions` (46 protocol opcodes, `SetDash`, 336-byte gsave stride,
 48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
-`HostRegisters` (56) + `device_flags`; `PSVC` v17; `PSPS` v14; `PSPC` v16
+`HostRegisters` (56) + `device_flags`; `PSVC` v18; `PSPS` v15; `PSPC` v17
 minimal/full page content, fonts/images/shadings/patterns/soft-masks and
 transparency groups (fixed 1/2-byte,
 mixed Shift-JIS/GBK codes, embedded CMap codespaces, vertical
