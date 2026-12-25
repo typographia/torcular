@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use torcular_content::ps_vm::{
-    compile_program, parse_ps_program, ContextRegister, ContextRegisters, FontMetrics, HostCommand,
-    HostCommandOpcode, HostRegister, JitPageState, PageContent, PageTarget, RunOutcome, Value, Vm,
-    VmMode,
+    compile_program, parse_ps_program, CodespaceRange, ContextRegister, ContextRegisters,
+    FontMetrics, HostCommand, HostCommandOpcode, HostRegister, JitPageState, PageContent,
+    PageTarget, RunOutcome, Value, Vm, VmMode,
 };
 use torcular_ps_jit::{
     compile, compile_ir, compile_ir_for_mode, compile_ir_for_mode_with_fonts,
@@ -2573,6 +2573,30 @@ fn show_fonts() -> Vec<(u32, FontMetrics)> {
     let vertical = FontMetrics::new_with_encoding(vertical_widths, 0.0, 2, true);
 
     vec![(1, one), (2, two), (3, sjis), (4, gbk), (5, vertical)]
+}
+
+#[test]
+fn codespace_ranges_match_vm() {
+    let widths = vec![0.0f32; 256];
+    let metrics = FontMetrics::new_with_code_bytes(widths, 0.25, 1)
+        .with_width_overrides(vec![(0x41, 0.5), (0x81a0, 0.75), (0x42, 0.4)])
+        .with_codespaces(vec![
+            CodespaceRange::new(0x20, 0x7e, 1),
+            CodespaceRange::new(0x8100, 0x81ff, 2),
+        ]);
+    let fonts = vec![(1, metrics)];
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches_with_fonts(
+            "1 setfontid 10 setfontsize 1 0 0 1 0 0 settextmatrix (A\\201\\240B) show",
+            mode,
+            &fonts,
+        );
+        assert_page_state_matches_with_fonts(
+            "1 setfontid 10 setfontsize 1 0 0 1 0 0 settextmatrix (\\201\\240) show",
+            mode,
+            &fonts,
+        );
+    }
 }
 
 #[test]
