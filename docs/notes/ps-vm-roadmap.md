@@ -224,10 +224,11 @@ host protocol.
       `imageInfo` exposes `imageMask`/`mask`/`filterName` and `defineImageMask`.
       Non-device `/SMask` spaces that resolve to a single gray component
       (Indexed/Separation/DeviceN) and CMYK-base `/SMask`/`/Matte` convert to
-      RGBA through the shared image path.  DCT payloads with non-device
-      colour spaces decode through the content-side `jpeg-decoder` and reuse
-      the raw conversion path (for example Indexed/Lab/DeviceN); JPX/CCITT/
-      JBIG2 non-device colour spaces still reject clearly without a rasterizer.
+      RGBA through the shared image path.  DCT and JPX payloads with
+      non-device colour spaces decode content-side (`jpeg-decoder` /
+      `hayro-jpeg2000`) and reuse the raw conversion path (for example
+      Indexed/Lab/DeviceN); CCITT/JBIG2 non-device colour spaces still reject
+      clearly without a rasterizer.
       Codec-image raw `/SMask`/`/Matte` and `/Mask` arrays/stencils now travel
       as `ImageAlphaMask` metadata (`Coverage` or `Ranges`, serialized in
       `PSVC` v20/`PSPS` v17/`PSPC` v19, exposed to JS as
@@ -247,7 +248,8 @@ host protocol.
       samples, `/Decode`, device/Indexed/Lab/Separation/DeviceN conversion,
       grayscale or resolved-gray `/SMask`, CMYK-base `/SMask`/`/Matte`, `/Mask`
       colour-key/stencil arrays and representable `/Matte` unpremultiplication;
-      codec payloads with non-device spaces reject clearly to fallback; raw
+      DCT/JPX payloads with non-device spaces decode content-side while
+      CCITT/JBIG2 non-device spaces reject clearly to fallback; raw
       masks around codec payloads become `ImageAlphaMask` metadata unless the
       host installs an image decoder via `Vm::set_image_decoder`
       (`image_rasterizer_decoder(Arc<dyn ImageRasterizer>)` wraps a display
@@ -575,7 +577,7 @@ violations.
 
 Open: JIT `image` dictionary operator and remaining image/device operators;
 embedded glyph faces/shaping;
-non-device colour spaces on JPX/CCITT/JBIG2 codec images; conservative glyph-box
+non-device colour spaces on CCITT/JBIG2 codec images; conservative glyph-box
 approximation for
 text clipping modes 4-7 (shared with the page renderer); knockout/CMYK
 transparency groups and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz

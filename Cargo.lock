@@ -6847,6 +6847,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "gif 0.14.2",
+ "hayro-jpeg2000",
  "image 0.25.10",
  "indexmap",
  "jpeg-decoder",
