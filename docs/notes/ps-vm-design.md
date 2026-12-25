@@ -440,9 +440,11 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   (ToUnicode/encoding overrides) reach the JS renderer through
   `fontInfo.textMap`; embedded font programs also travel in `FontMetrics`
   and reach JS as `fontInfo.fontData`/`fontFormat` for `FontFace`
-  registration, while vertical glyph variants and complex shaping,
-  knockout/CMYK transparency groups and `DisplayList`/`LayoutPage` parity are
-  still open.  A page `/Group` with a one-component space lowers as an
+  registration; the Canvas2D renderer batches contiguous embedded-font glyphs
+  into one `fillText`/`strokeText` string after a `measureText` check against
+  the VM advances (per-glyph fallback when widths diverge), while vertical
+  glyph variants and complex shaping, knockout/CMYK transparency groups and
+  `DisplayList`/`LayoutPage` parity are still open.  A page `/Group` with a one-component space lowers as an
   isolated gray group around page content (annotation appearances stay
   outside); `/DeviceCMYK` and knockout page groups reject to fallback.
   `BMC`/`EMC` marked

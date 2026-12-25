@@ -346,8 +346,11 @@ host protocol.
       per-instruction register snapshot; `ps-renderer.js` implements a
       Canvas2D consumer (user-space paths painted with the paint-time CTM,
       CMYK/RGB/gray, stroke/dash, clip/even-odd clip, text, raw/DCT/JPX and
-      predecoded RGBA images, crop box/rotation).  Embedded glyph faces and
-      inline terminal codecs without a host rasterizer remain host gaps.
+      predecoded RGBA images,       crop box/rotation).  Embedded glyph faces register through `FontFace`
+      and contiguous same-style runs on the VM baseline batch into one
+      `fillText`/`strokeText` string when `measureText` matches the VM
+      advances; vertical glyph variants/complex shaping and inline terminal
+      codecs without a host rasterizer remain host gaps.
 - [x] JIT parity for the implemented numeric state/path operators: the JIT
       writes the same context/host banks and appends the same host commands to
       a bounded linear-memory queue; `jit_path_and_state_stream_matches_the_vm`
@@ -576,7 +579,8 @@ tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
 Open: JIT `image` dictionary operator and remaining image/device operators;
-embedded glyph faces/shaping;
+vertical glyph variants and complex shaping (Canvas2D run batching is in
+place);
 non-device colour spaces on CCITT/JBIG2 codec images; conservative glyph-box
 approximation for
 text clipping modes 4-7 (shared with the page renderer); knockout/CMYK
