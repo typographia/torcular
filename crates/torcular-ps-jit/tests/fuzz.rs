@@ -674,6 +674,26 @@ fn vm_and_jit_agree_on_tagged_data_structures_and_save_restore() {
             1,
             &[0.0],
         ),
+        ("{3 dict maxlength}", 1, 1, &[0.0]),
+        ("{<< >> maxlength}", 1, 1, &[0.0]),
+        (
+            "{3 dict dup /a 1 put dup /b 2 put maxlength}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/d 3 dict def /d load /a 1 put /d load maxlength}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/d 2 dict def save /d load /a 1 put /d load maxlength exch restore /d load maxlength}",
+            1,
+            2,
+            &[0.0],
+        ),
         (
             "{1 dict begin countdictstack end countdictstack}",
             1,

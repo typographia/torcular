@@ -580,8 +580,8 @@ transparency groups and DisplayList/LayoutPage parity; broader Ghostscript diffe
 coverage (the expanded suite has 2 documented ignored engine/reference gaps;
 dictionary `maxlength` capacity, `store` operand order, negative-half `round`
 and `exit` inside `for`/`forall` now match Ghostscript,
-with additional `count`/`clear`/`mark`/array/dictionary cases and randomized
-negative half-integer `round` expressions)
+with additional `count`/`clear`/`mark`/array/dictionary capacity and nested
+`store` cases plus randomized negative half-integer `round` expressions)
 and the pre-existing Adobe PubSec encryption gate (now classified as
 `encryption-key-required` when references also fail without a key; CLI
 text/layout/render/xfa honor `--pubsec-key`).
