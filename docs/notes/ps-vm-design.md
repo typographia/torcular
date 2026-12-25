@@ -448,7 +448,7 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   provide `layout_page_from_page_content` (VM text commands into a grouped
   `LayoutPage` with text-map and WinAnsi/UTF-16BE/Shift-JIS/GBK decode) and `display_list_from_page_content` (VM path/paint, image and `sh` commands
   into `DrawOp::Path`/`DrawOp::Image`/`DrawOp::Shading`, with isolated/gray
-  group and clip wrappers).  A page `/Group` with a one-component space lowers as an
+  group, clip and soft-mask wrappers).  A page `/Group` with a one-component space lowers as an
   isolated gray group around page content (annotation appearances stay
   outside); `/DeviceCMYK` and knockout page groups reject to fallback.
   `BMC`/`EMC` marked
