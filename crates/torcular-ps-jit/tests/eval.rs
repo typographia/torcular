@@ -224,11 +224,11 @@ fn jit_consumes_the_shared_binary_ir() {
 #[test]
 fn unsupported_programs_are_rejected() {
     assert!(matches!(
-        compile("{1 2 setfont}", 1, 1),
+        compile("{(abc) setfont}", 1, 1),
         Err(Error::Unsupported(_))
     ));
     assert!(matches!(
-        compile("{(abc) show}", 1, 1),
+        compile("{1 2 3 image}", 1, 1),
         Err(Error::Unsupported(_))
     ));
     assert!(compile("{1 2 3 3 1 roll}", 0, 3).is_err());
@@ -1878,10 +1878,9 @@ fn show_rejects_unbakeable_font_tables() {
         Err(Error::Unsupported(_))
     ));
 
-    assert!(matches!(
-        compile_with_mode("{1 2 setfont}", 1, 1, MemoryMode::Owned, VmMode::PostScript,),
-        Err(Error::Unsupported(_))
-    ));
+    assert!(
+        compile_with_mode("{1 2 setfont}", 1, 1, MemoryMode::Owned, VmMode::PostScript).is_ok()
+    );
     assert!(compile_with_mode_and_fonts(
         "{1 2 /setfont exec}",
         1,
@@ -1891,6 +1890,24 @@ fn show_rejects_unbakeable_font_tables() {
         &[],
     )
     .is_ok());
+}
+
+#[test]
+fn show_and_setfont_match_vm_for_unknown_fonts_without_baked_metrics() {
+    let sources = [
+        "10 setfontsize (AB) show",
+        "1 setfontid 12 setfontsize (A B) show",
+        "2 setfont 10 setfontsize (AB) show",
+        "<< /FontId 2 /CodeBytes 2 >> setfont 10 setfontsize (\\001\\002) show",
+        "1 setfontid 10 setfontsize 2 setcharspacing 3 setwordspacing 80 sethorizontalscale (A B) show",
+        "gsave 1 setfontid 10 setfontsize (A) show grestore (B) show",
+        "1 setfontid 10 setfontsize 1 2 3 4 5 6 settextmatrix (AB) show",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &[]);
+        }
+    }
 }
 
 #[test]
@@ -2207,7 +2224,15 @@ fn runtime_procedure_support_and_precise_rejections() {
     .is_ok());
     // Operators that cannot be baked remain precise compile-time rejections
     // when reachable from runtime dispatch.
-    for source in ["{/p { (abc) show } def /p load exec}"] {
+    assert!(compile_with_mode(
+        "{/p { (abc) show } def /p load exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::Type4,
+    )
+    .is_ok());
+    for source in ["{/p { << >> image } def /p load exec}"] {
         assert!(
             matches!(
                 compile_with_mode(source, 1, 1, MemoryMode::Owned, VmMode::Type4),
@@ -2513,17 +2538,18 @@ fn setfont_matches_vm_for_baked_fonts_and_shapes() {
 }
 
 #[test]
-fn setfont_rejects_unbaked_static_cases_for_vm_fallback() {
+fn setfont_matches_vm_for_unbaked_unknown_fonts_and_rejects_invalid_operands() {
     let fonts = vec![(1, FontMetrics::new_with_code_bytes(vec![0.0; 256], 0.0, 1))];
-    let sources = [
+    for source in [
         "2 setfont",
         "<< /FontId 2 >> setfont",
         "<< /FontId 2 /CodeBytes 2 >> setfont",
-        "/x setfont",
-        "(abc) setfont",
-        "[1] setfont",
-    ];
-    for source in sources {
+    ] {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+    for source in ["/x setfont", "(abc) setfont", "[1] setfont"] {
         for mode in [VmMode::Type4, VmMode::PostScript] {
             assert!(
                 matches!(
@@ -2535,10 +2561,7 @@ fn setfont_rejects_unbaked_static_cases_for_vm_fallback() {
         }
     }
     for mode in [VmMode::Type4, VmMode::PostScript] {
-        assert!(matches!(
-            compile_with_mode("1 setfont", 1, 1, MemoryMode::Owned, mode),
-            Err(Error::Unsupported(_))
-        ));
+        assert!(compile_with_mode("1 setfont", 1, 1, MemoryMode::Owned, mode).is_ok());
     }
 }
 

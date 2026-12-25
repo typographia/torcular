@@ -129,9 +129,10 @@ results.
       extra width runs, embedded CMap codespace ranges split source bytes up
       to four-byte codes within the exact `ShowText` range, and `/W2` vertical
       origins/horizontal fallback widths are baked for vertical `show`;
-      remaining JIT gaps are the `image` dictionary operator, unbaked or
-      over-budget width tables, codespaces beyond the exact `ShowText` range
-      and image/device operators.
+      unknown font ids without baked metrics match the VM's single-byte
+      zero-width `show`/`setfont`; remaining JIT gaps are the `image`
+      dictionary operator, over-budget width tables, codespaces beyond the
+      exact `ShowText` range and image/device operators.
 
 ## Phase 2 — PostScript graphics/device operators
 
@@ -201,8 +202,9 @@ host protocol.
       `showimageid`; sparse width overrides, embedded-CMap codespace splitting
       (exact `ShowText` range) and vertical origins are baked (generated
       differential fuzz covers combined sparse overrides/codespaces/origins),
-      while unbaked `show`, the `image` dictionary operator, out-of-range
-      codespaces and over-budget width tables still fall back to the VM.
+      while the `image` dictionary operator, out-of-range codespaces,
+      over-budget width tables and unsupported static `setfont` operand types
+      still fall back to the VM.
 - [x] Numeric image slice: host image registry (`Vm::define_image`/JS
       `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
       PDF `Do` image XObject lowering through an image resolver, page content
