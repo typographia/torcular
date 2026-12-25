@@ -423,6 +423,15 @@ the legacy `interp` path.
       compile time.
 - [ ] Emit `DisplayList`/`LayoutPage` as per-page output separate from
       snapshots; keep page-level differential tests against the legacy path.
+      `ps_vm::layout_page_from_page_content` now records VM `ShowText`/
+      `ShowTextWide` glyphs into a `LayoutPage` (text map/ASCII/UTF-16 decode,
+      font metrics advances, `group()` runs), and
+      `ps_vm::display_list_from_page_content` converts VM path/paint host
+      commands into `DrawOp::Path` with CTM-transformed micro-point segments,
+      fill/stroke colours/alphas, line/dash style and blend mode.  Text in
+      the display list, images, shadings, patterns, clips and groups remain
+      errors/fallback, and page-level differential tests against the legacy
+      path remain open.
 - [ ] Keep legacy `interp` as semantic reference until corpus parity; add
       page-level differential tests.
 - [ ] Acceptance: PDF corpus raster/text gates pass with VM path; legacy
@@ -581,7 +590,9 @@ violations.
 Open: JIT `image` dictionary operator and remaining image/device operators;
 vertical glyph variants and complex shaping (Canvas2D run batching and
 glyph-metric text clip boxes are in place); knockout/CMYK
-transparency groups and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
+transparency groups and DisplayList/LayoutPage parity (VM text
+`LayoutPage` and path `DisplayList` output slices exist; remaining ops and
+differential tests are open); broader Ghostscript differential/fuzz
 coverage (the expanded suite has 2 documented ignored engine/reference gaps;
 dictionary `maxlength` capacity, `store` operand order, negative-half `round`
 and `exit` inside `for`/`forall` now match Ghostscript,
