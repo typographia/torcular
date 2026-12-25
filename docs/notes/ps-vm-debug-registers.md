@@ -89,7 +89,7 @@ recursive pattern cycles are rejected (nesting depth capped at 8) and tile
 soft masks render into tile-sized scopes with the tile base matrix.
 Soft-mask selection carries `[mask_id, 0..]`
 (`clear_soft_mask` has zero args; `None` selects unmasked painting).  The VM
-pattern and soft-mask tables are serialized with `PSVC` v19/`PSPS` v16/`PSPC` v18.
+pattern and soft-mask tables are serialized with `PSVC` v20/`PSPS` v17/`PSPC` v19.
 `softMaskInfo(id)` exposes `{bbox, luminosity, backdrop, transfer, commands}`
 where `commands` use the same `{opcode, args, state}` layout as tiling pattern
 commands; mask commands are captured with the form `/Matrix` composed into the
@@ -110,21 +110,25 @@ fill/stroke paints the current path with it; color/line ops clear the
 respective shading paint.  The VM shading registry is populated with
 `Vm::define_shading(id, VmShading)` (axial/radial kinds plus `Raster` for
 sampled/mesh shading pixels, matrix, stops, extend flags, background, bbox; JS
-`shadingInfo(id)`) and serialized in `PSVC` v19/`PSPS` v16/`PSPC` v18.  The page-protocol state commands are emitted in
+`shadingInfo(id)`) and serialized in `PSVC` v20/`PSPS` v17/`PSPC` v19.  The page-protocol state commands are emitted in
 PostScript mode and suppressed in Type 4 mode: `gsave`/`grestore` append
 `SaveState`/`RestoreState`; `SetFill/StrokeColorSpace` args are `[space]`;
 `SetFill/StrokeColor` args are `[space, c0..c3]` (1 = gray, 3 = RGB, 4 = CMYK);
 line/flat/stroke-adjust/overprint commands carry `[value]`; `SetDash` carries
 `[phase, count, d0..d5]` (at most six entries in the command, full pattern in
 the `dash_*` host registers).  Register image samples with
-`Vm::define_image(id, ImageSpec { width, height, components, data })`
+`Vm::define_image(id, ImageSpec { width, height, components, data, alpha })`
 (JS `defineImage`/`imageData`/`clearImages`); `showimageid` emits `ShowImage`
 with the current CTM.  `defineImageFiltered` registers DCT/JPX/CCITT/JBIG2
 payloads (`ImageFilter` 1-4) and `imageFilter(id)` reports the codec;
 `defineImageMask`/`ImageFilter::Mask = 5` stores 8-bit coverage (0 transparent,
 255 paints current fill colour).  `imageInfo(id)` also returns `filterName`,
-`imageMask` and `mask`.  Image tables (including mask stencils) travel in
-`PSVC` v19, `PSPS` v16 and `PageContent` (`PSPC` v18).  Non-rasterizer image
+`imageMask`, `mask` and `alphaMask` (`{kind: "coverage", width, height, data,
+matte}` or `{kind: "ranges", bits, components, ranges, matte}` for raw
+`/SMask`/`/Matte` and `/Mask` metadata attached to codec payloads; the Canvas2D
+renderer applies it with `applyAlphaMaskToRgba`).  Image tables (including mask
+stencils and alpha metadata) travel in
+`PSVC` v20, `PSPS` v17 and `PageContent` (`PSPC` v19).  Non-rasterizer image
 lowering normalizes 1/2/4/8/16-bit raw samples with `/Decode` and colour-space
 conversion; raw grayscale `/SMask` combines into RGBA and image masks paint
 with the current fill colour/alpha in Canvas2D.
@@ -163,7 +167,7 @@ mapped codes without `/W2` keep their horizontal width/2 plus the `/DW2`
 default y.  For vertical
 text the VM shifts only the emitted `ShowText`/`ShowTextWide` paint matrix by
 the origin vector while the text matrix advances by the vertical width.  The font table
-is serialized in `PSVC` v19/`PSPS` v16/`PSPC` v18; the code-shape byte still
+is serialized in `PSVC` v20/`PSPS` v17/`PSPC` v19; the code-shape byte still
 carries the vertical flag, with the codespace/origin metadata after the width
 table.  JS `TorcularPsVm.fontInfo(id)` returns `{id, codeBytes, vertical,
 textMap?}` for the renderer (`null` when unregistered); `textMap` is a sparse
@@ -242,7 +246,7 @@ original.trace();                     // [{step, proc, pc, opcode, stackDepth}]
 original.samples();
 original.lastError();                 // null | {error, proc, pc, step, stackDepth, executionDepth, source}
 original.currentSpan();               // null | {start, end, line, column}
-original.checkpoint();                // PSVC v19 bytes
+original.checkpoint();                // PSVC v20 bytes
 original.restoreCheckpoint(bytes);
 original.readContext('fill_alpha');
 original.writeContext('fill_alpha', 0.5);
@@ -256,10 +260,10 @@ original.takeHostCommands();          // [{opcode, name, args:[...]}]
 original.runRenderCommands(1000000);// {outcome, steps, commands:[{opcode,name,args,state}]}
 original.sourceMap();                 // [{proc, pc, start, end, line, column}]
 original.imageInfo(imageId);          // {width, height, components, filter, data}
-original.pageSnapshot();              // compact PSPS v16 bytes (IR excluded)
+original.pageSnapshot();              // compact PSPS v17 bytes (IR excluded)
 original.restorePageSnapshot(bytes);  // digest checked against loaded program
-original.pageContent();               // self-contained PSPC v18 (IR + context + snapshot)
-original.pageProgramContent();        // minimal PSPC v18 (page PS + context only)
+original.pageContent();               // self-contained PSPC v19 (IR + context + snapshot)
+original.pageProgramContent();        // minimal PSPC v19 (page PS + context only)
 original.restorePageContent(bytes);   // replaces loaded program + VM state
 
 // Reader page-jump cache reuses the viewer's unified CacheProvider
@@ -275,7 +279,7 @@ const snapshot = await viewer.pageContentCache.getSnapshot(page, 'translated');
 original and translated sides.  Cache keys include the source/document
 revision, side variant (`original`/`translated`) and page; page snapshots
 carry a 32-byte program digest that restore verifies.  `PSVC` accepts only
-v19, `PSPS` only v16 and `PSPC` only v18; old version bytes are rejected.
+v20, `PSPS` only v17 and `PSPC` only v19; old version bytes are rejected.
 
 ## Sandboxed PostScript files
 
@@ -286,7 +290,7 @@ v19, `PSPS` only v16 and `PSPC` only v18; old version bytes are rejected.
 `readstring`, `readhexstring`, `write`, `writestring`, `writehexstring`,
 `flushfile`, `fileposition`, `setfileposition`, `status`, `currentfile`,
 `deletefile` and `renamefile` operate on tagged file dictionaries.  The file
-numeric/soft-mask tables and handle positions are serialized in `PSVC` v19/`PSPS` v16/`PSPC` v18
+numeric/soft-mask tables and handle positions are serialized in `PSVC` v20/`PSPS` v17/`PSPC` v19
 and roll back with `save`/`restore`; Type 4 mode treats them as safe no-ops.
 `runRenderCommands(limit)` steps the VM inside wasm and returns host commands
 paired with the per-instruction register snapshot (CTM, fill/stroke colour,
