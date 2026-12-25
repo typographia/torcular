@@ -296,8 +296,12 @@ host protocol.
       once), and isolated `/DeviceGray` groups gray the buffer with Rec.709
       luma before compositing.  Flag bit 2 marks a mask-only inline form group
       that keeps per-mark alpha and composites the masked layer at alpha 1.
-      Isolated `/DeviceCMYK`, knockout groups and groups inside tiling/soft-mask
-      cells reject clearly to fallback.
+      A page `/Group << /S /Transparency /CS /DeviceGray >>` wraps the page
+      content in an isolated gray group (flags 3) and leaves annotation
+      appearances outside it; a page `/CS` with RGB components is a no-op, and
+      isolated `/DeviceCMYK` or knockout page groups reject clearly to
+      fallback.  Isolated `/DeviceCMYK` form groups, knockout groups and groups
+      inside tiling/soft-mask cells reject clearly to fallback.
 - [x] `showpage` emits the numeric `ShowPage` host command and stops the
       VM/JIT sample; the page counter and context/host banks travel with
       checkpoints/page snapshots.

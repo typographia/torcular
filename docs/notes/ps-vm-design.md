@@ -437,7 +437,10 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   groups and mask-only form groups (cells also replay shadings, nested tiling
   patterns, soft masks and inline images); embedded glyph faces/shaping,
   knockout/CMYK transparency groups and `DisplayList`/`LayoutPage` parity are
-  still open.  `BMC`/`EMC` marked
+  still open.  A page `/Group` with a one-component space lowers as an
+  isolated gray group around page content (annotation appearances stay
+  outside); `/DeviceCMYK` and knockout page groups reject to fallback.
+  `BMC`/`EMC` marked
   content is ignored.
 - **PostScript graphics/device gaps**: core stack/arithmetic/control,
   dictionary/array/string access, `forall`/`for`/`loop`/`exit`/`stopped`,
