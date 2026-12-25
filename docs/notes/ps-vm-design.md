@@ -446,7 +446,8 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   glyph variants and complex shaping, knockout/CMYK transparency groups and
   `DisplayList`/`LayoutPage` parity are still open; the first output slices
   provide `layout_page_from_page_content` (VM text commands into a grouped
-  `LayoutPage` with text-map and WinAnsi/UTF-16BE/Shift-JIS/GBK decode) and `display_list_from_page_content` (VM path/paint, image, `sh`, shading and
+  `LayoutPage` with text-map and WinAnsi/UTF-16BE/Shift-JIS/GBK decode and the
+  full text-matrix linear part for rotated/scaled glyph styles/advances) and `display_list_from_page_content` (VM path/paint, image, `sh`, shading and
   tiling pattern commands into `DrawOp::Path`/`DrawOp::Image`/`DrawOp::Shading`/
   `DrawOp::TilingPattern`, with isolated/gray group, clip and soft-mask
   wrappers).  A page `/Group` with a one-component space lowers as an
