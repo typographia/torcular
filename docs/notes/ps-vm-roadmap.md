@@ -357,8 +357,10 @@ host protocol.
       predecoded RGBA images,       crop box/rotation).  Embedded glyph faces register through `FontFace`
       and contiguous same-style runs on the VM baseline batch into one
       `fillText`/`strokeText` string when `measureText` matches the VM
-      advances; vertical glyph variants/complex shaping and inline terminal
-      codecs without a host rasterizer remain host gaps.
+      advances, with bounded horizontal scaling when shaping changes the run
+      width and per-glyph fallback on larger divergence; vertical glyph
+      variants/complex shaping and inline terminal codecs without a host
+      rasterizer remain host gaps.
 - [x] JIT parity for the implemented numeric state/path operators: the JIT
       writes the same context/host banks and appends the same host commands to
       a bounded linear-memory queue; `jit_path_and_state_stream_matches_the_vm`

@@ -442,7 +442,8 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   and reach JS as `fontInfo.fontData`/`fontFormat` for `FontFace`
   registration; the Canvas2D renderer batches contiguous embedded-font glyphs
   into one `fillText`/`strokeText` string after a `measureText` check against
-  the VM advances (per-glyph fallback when widths diverge), while vertical
+  the VM advances (bounded horizontal scaling when shaping changes the run
+  width, per-glyph fallback when widths diverge too far), while vertical
   glyph variants and complex shaping, knockout/CMYK transparency groups and
   `DisplayList`/`LayoutPage` parity are still open; the first output slices
   provide `layout_page_from_page_content` (VM text commands into a grouped
