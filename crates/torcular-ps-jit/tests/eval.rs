@@ -1023,6 +1023,17 @@ fn tagged_names_strings_dicts_arrays_and_save_restore() {
         ),
         vec![1.0]
     );
+    assert_eq!(eval("{3 dict maxlength}", 1, 1, &[0.0]), vec![3.0]);
+    assert_eq!(eval("{<< >> maxlength}", 1, 1, &[0.0]), vec![0.0]);
+    assert_eq!(
+        eval(
+            "{/d 3 dict def /d load /a 1 put /d load maxlength}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![3.0]
+    );
     assert_eq!(
         eval(
             "{1 dict begin countdictstack end countdictstack}",
