@@ -224,13 +224,15 @@ host protocol.
       `imageInfo` exposes `imageMask`/`mask`/`filterName` and `defineImageMask`.
       Non-device `/SMask` spaces that resolve to a single gray component
       (Indexed/Separation/DeviceN) and CMYK-base `/SMask`/`/Matte` convert to
-      RGBA through the shared image path.  Terminal codecs with non-device
-      colour spaces still reject clearly.  Codec-image raw `/SMask`/`/Matte`
-      and `/Mask` arrays/stencils now travel as `ImageAlphaMask` metadata
-      (`Coverage` or `Ranges`, serialized in `PSVC` v20/`PSPS` v17/`PSPC` v19,
-      exposed to JS as `imageInfo.alphaMask`) and the Canvas2D renderer applies
-      them with `applyAlphaMaskToRgba`.  Terminal codecs with non-device
-      colour spaces still reject clearly.
+      RGBA through the shared image path.  DCT payloads with non-device
+      colour spaces decode through the content-side `jpeg-decoder` and reuse
+      the raw conversion path (for example Indexed/Lab/DeviceN); JPX/CCITT/
+      JBIG2 non-device colour spaces still reject clearly without a rasterizer.
+      Codec-image raw `/SMask`/`/Matte` and `/Mask` arrays/stencils now travel
+      as `ImageAlphaMask` metadata (`Coverage` or `Ranges`, serialized in
+      `PSVC` v20/`PSPS` v17/`PSPC` v19, exposed to JS as
+      `imageInfo.alphaMask`) and the Canvas2D renderer applies them with
+      `applyAlphaMaskToRgba`.
 - [x] Sandboxed PostScript file IO: `FileTable` virtual files plus
       `%stdin`/`%stdout`/`%stderr`, host APIs `define_file`/`file_contents`/
       `stdout_bytes`/`stderr_bytes`, and operators `file`, `closefile`, `read`,
@@ -573,7 +575,7 @@ violations.
 
 Open: JIT `image` dictionary operator and remaining image/device operators;
 embedded glyph faces/shaping;
-non-device colour spaces on terminal codec images; conservative glyph-box
+non-device colour spaces on JPX/CCITT/JBIG2 codec images; conservative glyph-box
 approximation for
 text clipping modes 4-7 (shared with the page renderer); knockout/CMYK
 transparency groups and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz

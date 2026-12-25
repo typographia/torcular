@@ -453,9 +453,10 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   operators, `gsave`/`grestore` host snapshots and `showpage` page boundaries
   are in the VM; codec-image raw masks now travel as `ImageAlphaMask`
   metadata in `ImageSpec` (serialized in `PSVC`/`PSPS`/`PSPC` and exposed to
-  the JS renderer as `imageInfo.alphaMask`), while non-device colour spaces
-  on terminal codecs remain open without a host rasterizer, and real
-  page-device output remains open.  Raw CMYK-base and
+  the JS renderer as `imageInfo.alphaMask`); DCT payloads with non-device
+  colour spaces decode through the content-side `jpeg-decoder` and reuse the
+  raw conversion path, while JPX/CCITT/JBIG2 non-device colour spaces remain
+  open without a host rasterizer, and real page-device output remains open.  Raw CMYK-base and
   resolved-gray `/SMask` spaces combine into RGBA without a rasterizer, and
   raw multi-component DeviceN images fold 1/2/4/8/16-bit samples including
   colour-key `/Mask` arrays (into a Gray `/SMask`); codec-encoded DeviceN

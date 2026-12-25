@@ -6849,6 +6849,7 @@ dependencies = [
  "gif 0.14.2",
  "image 0.25.10",
  "indexmap",
+ "jpeg-decoder",
  "p256",
  "p384",
  "pdf417",
