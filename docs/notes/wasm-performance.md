@@ -575,3 +575,32 @@ sidebar remains lazy.
   array copy, and thumbnail/preview paths wrap the existing bytes instead of
   copying them into `Uint8ClampedArray`.  The unused eager thumbnail-prefetch
   helpers and their scheduler state were removed.
+
+## Glyph outline cache before outline generation (2026-12-25)
+
+Repeated glyphs now hit the page's interned outline cache before calling
+`Font::outline_to`; previously every occurrence generated a fresh
+Type1/TrueType/CFF outline and only then discarded it in favour of the cached
+`Arc<GlyphOutline>`.  The cache also stores each outline's origin-relative
+micro-point bounds, so a cached hit still constructs the exact `DrawOp::GlyphPath`
+bbox used by region/tile culling.  The per-glyph sRGB fill conversion in
+`show_code` was removed as well: the text run's `GlyphStyle` already carries the
+encoded fill colour interned once per `Tj`/`TJ`.
+
+Measured on `hitchhikersguide.pdf` page 175 (211 pages, 7 embedded Type1 fonts,
+2471 text characters):
+
+- Native debug display-build A/B (15 fresh documents each, same load window):
+  median **116.3 ms -> 81.4 ms** when the outline lookup is enabled.
+- Browser cold worker jump (3 runs while the machine was loaded): click-to-visible
+  **34.6-45.6 ms**, text **50.2-64.8 ms**, `displayBuildMs` **21.3-28.6 ms**,
+  `rasterMs` **11.0-14.0 ms**.  The previous recorded range on the same fixture
+  was 48.8-63.0 ms with display build 30-36 ms.
+- Scanned 331-page PDF page 2: click-to-visible **74.8 ms**, `displayBuildMs`
+  1.0 ms, `rasterMs` 71.3 ms, PS page-content fetch 249.9 ms (unchanged
+  on-demand/sidebar behaviour).
+
+Remaining page-175 display build cost is dominated by parsing the page's seven
+embedded Type1 programs (about 190 KB of PFA data) and the shared page-resource
+setup rather than glyph outline generation; the raster path is a secondary
+~11-14 ms.
