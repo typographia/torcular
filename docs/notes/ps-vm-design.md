@@ -501,12 +501,12 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   operators, writing the same context/host banks and numeric host-command
   queue in scratch memory as the VM (bounded queue; see `ps-wasm-jit.md`).
   Sparse width overrides are baked as width runs, embedded CMap codespace
-  ranges drive the show splitter up to the exact `ShowText` range, and `/W2`
-  vertical origins are baked for vertical `show`.  Unknown font ids (no baked
+  ranges drive the show splitter; codes beyond the exact `ShowText` range emit
+  `ShowTextWide` with a per-glyph `SetTextMatrix` snapshot, and `/W2` vertical
+  origins are baked for vertical `show`.  Unknown font ids (no baked
   metrics) follow the VM's zero-width, single-byte `show`/`setfont` behavior
   in the JIT.  It still rejects the `image` dictionary operator, over-budget
-  font tables, codespaces beyond the exact `ShowText` range and device
-  operators; dynamic
+  font tables and device operators; dynamic
   procedure bodies needing unsupported ops reject at
   compile time, and control ops after a dynamic stack operation are rejected.
   It lowers control flow itself rather than using shared jump/loop IR

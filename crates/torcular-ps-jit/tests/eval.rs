@@ -2623,6 +2623,27 @@ fn codespace_ranges_match_vm() {
 }
 
 #[test]
+fn wide_codespaces_match_vm_beyond_show_text_range() {
+    let widths = vec![0.0f32; 256];
+    let metrics = FontMetrics::new_with_code_bytes(widths, 0.25, 1)
+        .with_width_overrides(vec![(0x0102_0304, 0.75), (0x41, 0.5)])
+        .with_codespaces(vec![
+            CodespaceRange::new(0x20, 0x7e, 1),
+            CodespaceRange::new(0x0100_0000, 0x01ff_ffff, 4),
+        ]);
+    let fonts = vec![(1, metrics)];
+    let sources = [
+        "1 setfontid 10 setfontsize 1 0 0 1 10 20 settextmatrix <0102030401020305> show",
+        "1 setfontid 10 setfontsize 1 0 0 1 10 20 settextmatrix <0102030441> show",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+}
+
+#[test]
 fn vertical_origins_match_vm() {
     let widths = vec![0.0f32; 256];
     let metrics = FontMetrics::new_with_encoding(widths, 0.5, 1, true).with_vertical_origins(
