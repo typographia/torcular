@@ -182,7 +182,8 @@ host protocol.
 - [ ] Remaining text/font work: embedded font programs/shaping.  PDF text
       lowering resolves page/form font resources.  `FontMetrics` now carries a
       sparse source-code → text map (`PSVC` v17 / `PSPS` v14 / `PSPC` v16)
-      built from ToUnicode/encoding overrides, `fontInfo` exposes it as
+      built from encoding overrides and per-font ToUnicode CMap entries
+      (capped at 1024 entries per font), `fontInfo` exposes it as
       `textMap`, and Canvas2D `decodeFontText` consults it before shape
       decoding.  Embedded font programs, vertical glyph variants and shaping
       remain open.  The JIT executes `show`
