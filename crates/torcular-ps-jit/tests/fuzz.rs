@@ -639,7 +639,7 @@ fn vm_and_jit_agree_on_dynamic_stack_ops() {
 fn vm_and_jit_agree_on_tagged_data_structures_and_save_restore() {
     let cases: &[(&str, usize, usize, &[f32])] = &[
         ("{/x 5 def /x load}", 1, 1, &[0.0]),
-        ("{/x 1 def 2 /x store /x load}", 1, 1, &[0.0]),
+        ("{/x 1 def /x 2 store /x load}", 1, 1, &[0.0]),
         ("{(abc) length}", 1, 1, &[0.0]),
         ("{/hello length}", 1, 1, &[0.0]),
         ("{(abc) 0 get}", 1, 1, &[0.0]),
@@ -692,13 +692,13 @@ fn vm_and_jit_agree_on_tagged_data_structures_and_save_restore() {
         ("{/a 1 def /a where pop /a known}", 1, 1, &[0.0]),
         ("{/a 1 def currentdict /a known}", 1, 1, &[0.0]),
         (
-            "{/a 1 def save 2 /a store save 3 /a store restore /a load exch restore /a load}",
+            "{/a 1 def save /a 2 store save /a 3 store restore /a load exch restore /a load}",
             1,
             2,
             &[0.0],
         ),
         (
-            "{/a 1 def save pop 2 /a store 1 restore /a load}",
+            "{/a 1 def save pop /a 2 store 1 restore /a load}",
             1,
             1,
             &[0.0],
@@ -728,7 +728,7 @@ fn vm_and_jit_agree_on_tagged_data_structures_and_save_restore() {
             &[0.0],
         ),
         (
-            "{/a 1 def save 9 /a store /a load exch restore /a load}",
+            "{/a 1 def save /a 9 store /a load exch restore /a load}",
             1,
             2,
             &[0.0],

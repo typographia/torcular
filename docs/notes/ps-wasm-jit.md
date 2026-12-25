@@ -204,8 +204,9 @@ zero for a defaulted text register can set its bit via `text_presence_addr`.
   core operators `begin end def load where known get put currentdict
   countdictstack cleardictstack save restore store undef length maxlength`.
   Values use NaN-boxed f32 words (see section 4); arrays/dictionaries/strings
-  are mutable heap objects with sharing and cycles. `store` follows the VM's
-  operand order (`value name store`), as does `def` (`name value def`).
+  are mutable heap objects with sharing and cycles. `store` follows the
+  PostScript operand order (`key value store`), as does `def` (`name value
+  def`).
   `save`/`restore` snapshot the dictionary stack and log undo records for
   dictionary/array/string mutations.
 

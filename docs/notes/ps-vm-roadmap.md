@@ -572,9 +572,9 @@ codec-image masks/non-device colour spaces; conservative glyph-box
 approximation for
 text clipping modes 4-7 (shared with the page renderer); knockout/CMYK
 transparency groups and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
-coverage (the expanded suite has 3 documented ignored engine/reference gaps;
-dictionary `maxlength` capacity, negative-half `round` and `exit` inside
-`for`/`forall` now match Ghostscript,
+coverage (the expanded suite has 2 documented ignored engine/reference gaps;
+dictionary `maxlength` capacity, `store` operand order, negative-half `round`
+and `exit` inside `for`/`forall` now match Ghostscript,
 with additional `count`/`clear`/`mark`/array/dictionary cases and randomized
 negative half-integer `round` expressions)
 and the pre-existing Adobe PubSec encryption gate (now classified as

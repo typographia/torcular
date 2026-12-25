@@ -971,7 +971,7 @@ fn tagged_names_strings_dicts_arrays_and_save_restore() {
     // Literal names and strings.
     assert_eq!(eval("{/x 5 def /x load}", 1, 1, &[0.0]), vec![5.0]);
     assert_eq!(
-        eval("{/x 1 def 2 /x store /x load}", 1, 1, &[0.0]),
+        eval("{/x 1 def /x 2 store /x load}", 1, 1, &[0.0]),
         vec![2.0]
     );
     assert_eq!(eval("{(abc) length}", 1, 1, &[0.0]), vec![3.0]);
@@ -1101,7 +1101,7 @@ fn tagged_names_strings_dicts_arrays_and_save_restore() {
     // save/restore reverts dictionary/array/string mutations and the dict stack.
     assert_eq!(
         eval(
-            "{/a 1 def save 9 /a store /a load exch restore /a load}",
+            "{/a 1 def save /a 9 store /a load exch restore /a load}",
             1,
             2,
             &[0.0]
@@ -1230,7 +1230,7 @@ fn tagged_heap_edge_cases() {
     // Nested saves restore to the requested frame.
     assert_eq!(
         eval(
-            "{/a 1 def save 2 /a store save 3 /a store restore /a load exch restore /a load}",
+            "{/a 1 def save /a 2 store save /a 3 store restore /a load exch restore /a load}",
             1,
             2,
             &[0.0]
@@ -1240,7 +1240,7 @@ fn tagged_heap_edge_cases() {
     // restore also accepts the numeric save id (first save in a sample is 1).
     assert_eq!(
         eval(
-            "{/a 1 def save pop 2 /a store 1 restore /a load}",
+            "{/a 1 def save pop /a 2 store 1 restore /a load}",
             1,
             1,
             &[0.0]
