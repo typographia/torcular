@@ -424,7 +424,7 @@ the legacy `interp` path.
 - [ ] Emit `DisplayList`/`LayoutPage` as per-page output separate from
       snapshots; keep page-level differential tests against the legacy path.
       `ps_vm::layout_page_from_page_content` now records VM `ShowText`/
-      `ShowTextWide` glyphs into a `LayoutPage` (text map/ASCII/UTF-16 decode,
+      `ShowTextWide` glyphs into a `LayoutPage` (text map plus WinAnsi/UTF-16BE/Shift-JIS/GBK decode,
       font metrics advances, `group()` runs), and
       `ps_vm::display_list_from_page_content` converts VM path/paint host
       commands into `DrawOp::Path` with CTM-transformed micro-point segments,
