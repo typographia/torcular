@@ -448,9 +448,10 @@ the legacy `interp` path.
       patterns become clipped `DrawOp::Shading`/`DrawOp::TilingPattern` ops
       (tiling cells converted to display lists, stroke patterns clipped to the
       stroke band), path-only isolated/gray groups are wrapped in
-      `DrawOp::Group`, `q`/`Q`-scoped clip paths become `DrawOp::Clip`, and
-      active soft masks wrap path/image/shading marks with `DrawOp::SoftMask`
-      (path/image mask cells converted).  Page-level differential tests compare
+      `DrawOp::Group`, mask-only inlined-form groups apply their soft mask once
+      to the group and restore the invocation mask, `q`/`Q`-scoped clip paths
+      become `DrawOp::Clip`, and active soft masks wrap path/image/shading
+      marks with `DrawOp::SoftMask` (path/image mask cells converted).  Page-level differential tests compare
       VM `LayoutPage` text glyphs/positions/advances and VM path `DisplayList`
       ops against the legacy `Interpreter` on simple PDF pages; broader
       differential corpus and text in the display list remain open.
