@@ -172,7 +172,7 @@ fn repeat_and_math_imports() {
     assert!((atan[0] - 0.125).abs() < 1e-6, "{atan:?}");
     assert_eq!(eval("{exp}", 2, 1, &[2.0, 3.0]), vec![8.0]);
     assert_eq!(eval("{mod}", 2, 1, &[-5.0, 3.0]), vec![1.0]);
-    assert_eq!(eval("{round}", 1, 1, &[-2.5, 2.5]), vec![-3.0, 3.0]);
+    assert_eq!(eval("{round}", 1, 1, &[-2.5, 2.5]), vec![-2.0, 3.0]);
     assert_eq!(eval("{sqrt}", 1, 1, &[-4.0, 9.0]), vec![0.0, 3.0]);
     assert_eq!(eval("{not}", 1, 1, &[0.0, 2.0]), vec![1.0, 0.0]);
     assert_eq!(eval("{idiv}", 2, 1, &[5.0, 2.0]), vec![2.0]);
@@ -292,7 +292,7 @@ fn runtime_repeat_and_stack_edge_semantics() {
     assert_eq!(eval("{ {2 mul} repeat }", 2, 1, &[5.0, 2.9]), vec![20.0]);
     assert_eq!(
         eval("{round}", 1, 1, &[8_388_609.0, -8_388_609.0, 2.5, -2.5]),
-        vec![8_388_609.0, -8_388_609.0, 3.0, -3.0]
+        vec![8_388_609.0, -8_388_609.0, 3.0, -2.0]
     );
     assert_eq!(eval("{1.9 copy}", 1, 2, &[7.0]), vec![7.0, 7.0]);
     assert_eq!(eval("{-1 copy}", 1, 1, &[7.0]), vec![7.0]);

@@ -88,8 +88,9 @@ Supported today:
   numeric/stack ops still compile; control ops needing literal procedures
   reject); `roll` preserves stack depth.  Constant arguments follow the VM
   Type 4 path (truncate/clamp; out-of-range copy/index/roll is a no-op).
-  `round` returns `x` unchanged for `|x| >= 2^23` so it matches Rust
-  `f32::round` exactly.
+  `round` implements `floor(x + 0.5)` for `|x| < 2^23` (half ties toward
+  positive infinity like Ghostscript) and returns `x` unchanged above so
+  large f32 integers stay intact; VM, e-graph folding and JIT share it.
 - `gsave`/`grestore` save/restore the full numeric context and host register
   banks + device flags in linear memory (`STATE_GSTATE_BYTES = 336`, including
   the dash and CMYK registers); `showpage` increments the per-sample page
