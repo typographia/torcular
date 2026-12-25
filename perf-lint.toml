@@ -26,6 +26,7 @@ relaxed = [
     "crates/torcular-harfbuzz",
     "crates/torcular-docmodel",
     "crates/torcular-ps-jit",
+    "crates/torcular-engine",
 ]
 # The GPUI desktop shell is an application surface, not a pipeline hot path.
 excluded = [
@@ -53,6 +54,7 @@ relaxed_packages = [
     "torcular-harfbuzz",
     "torcular-docmodel",
     "torcular-ps-jit",
+    "torcular-engine",
 ]
 
 [rules]
