@@ -56,7 +56,7 @@
 - [x] P2（2026-11-08）：Choice（/Ch，/Opt 校验 + 外观再生）与 Button（/Btn，/V+/AS 状态切换）字段填充
 - [x] fix（2026-11-08）：**ToUnicode 存在时 `/Differences` 字形名解析被跳过**——TeX/PDFium 产出的论文中 `fi`/`fl` 连字渲染为 .notdef（arXiv "Unified" 标题 bug）；名称映射现在无条件解析，文本映射仍由 ToUnicode 主导
 - [x] XFDF 导入/导出（2026-11-26）：`torcular forms --xfdf-out` 导出全部字段（文本/选择/按钮当前状态），`--xfdf-in FILE --out PDF` 复用 `write_with_filled_form` 填值并重生成 appearance；单测 + `formfield.pdf` 往返测试。
-- [ ] TODO（P2，编辑/UI）：更多批注类型（stamp/ink/caret…）与 a11y 报告（见 feature-gap-analysis）；reader 的读取/AP 绘制已完成，创建与报告属于编辑/宿主层。
+- [x] TODO（P2，编辑/UI，2026-12-25）：批注创建/编辑/删除与 a11y 报告已接入——`torcular-write` 支持 Highlight/Underline/Strikeout/Squiggly/Square/Circle/Line/Polygon/Polyline/Ink/FreeText/Caret/TextStamp，viewer 新增批注侧栏、页面绘制模式、XFDF 导入导出与 a11y 面板；剩余细化项：Caret/Stamp 外观再生、Ink 创建后的笔迹/矩形几何编辑、部分 FreeText 样式与缩略图失效刷新。
 - [x] R6 第一片（2026-11-08）：`torcular-js` — `JsProvider` 抽象（host callback / qjs）；`torcular-content` 解析字段 `/AA`（C/F/K/V）；AcroForm 事件环境（event/this/getField/AFSimple_Calculate）；`js-qjs` 同时支持 native 与 wasm32-unknown-unknown（内存/栈/时限沙箱）；`torcular js [--field N --run ACTION]`
 - [x] R6 wasm（2026-11-08）：`torcular-web::TorcularDocument::set_js_provider(callback)` 外部执行通道；headless Chrome 用 `merged_field_actions.pdf` 验证回调命中、返回值回传、无 provider 明确报错
 - [x] R7 第一片（2026-11-08）：`torcular-xfa` — `/XFA` 数组/间接数组/单 XDP 流；XDP 顶层包拆分；`datasets`/XFDF 静态值；`dynamicRender` 分类；`torcular xfa [--json] [--packet NAME]`
@@ -115,13 +115,13 @@
 - [x] P1（document，2026-12-03）：OCG 对象身份/Configs/OCMD、`/VE` 的 And/Or/Not 求值（D6）与隐藏 span 只抑制绘制、保留图形状态（C15）均已实现并有测试 `hidden_ocg_keeps_graphics_state_changes`、`ocg_usage_view_state_overrides_the_configuration`。
 - [x] P1（parser，2026-11-08）：`PdfFile::document` 对 eager ObjStm/xref 流应用 64 MiB 默认上限（P1）
 - [x] P1（writer，2026-11-08）：加密输入拒绝写（P5）
-- [ ] P1（encryption）：V1 R3 空-密码认证待验证（bug_1124998 /V 1 /R 3 /Length 40，pdfium-dump 也无法打开需密码；可能是密码未知而非实现 bug；R3 50×MD5 迭代代码与 ISO 32000 §7.6.3.3 一致）
+- [x] P1（encryption，2026-12-25 复核）：bug_1124998 `/V 1 /R 3 /Length 40` 的密码是 `"test"`（pdfium 测试同样以该密码打开），不是空密码实现 bug；新增 `/O`/`/U`/`/P`/`/ID` 算法向量与可选 fixture 回归测试（`tests/encryption_r3.rs`）。
 - [x] BrotliDecode 已支持且超过 pdfium（2026-11-09）：`brotli-decompressor` crate
   处理 `/BrotliDecode`（含 `/ASCII85Decode /BrotliDecode` 双层）；pdf.js 同样支持
   （`brotli_stream.js`）；pdfium 不支持。"pdfium text page empty" skip (5) 不是
   Brotli 问题，而是 minimal-text 页面（shading-only 3–10 字节），pdfium 计为 0 字符。
   allium `AllStandardFiltersAreDecoded` 登记。
-- [ ] P1（parser）：bug_782596 NUL-in-reference + bug_828049 malformed nested dict — 2 个 93–330 字节 crash-test fixture（pdfium 容忍，我们拒绝），影响极小
+- [x] P1（parser，2026-12-25）：bug_782596 NUL-in-reference + bug_828049 malformed nested dict 已修复——PDF 空白含 NUL 的间接引用解析、流字典嵌套在 `stream` 边界恢复、catalog/Pages 为流字典或内联字典时物化、`get_dictionary` 接受流字典；4 项 constructed-byte 回归测试在 `tests/parser_tolerance.rs`。
 - [x] P1（parser/writer，2026-12-03 复核）：xref free/generation（P2）、签名 `/Contents` 保持密文（P3）、增量 header 基址（P4）、恢复跳过流内 trailer（P6）、xref stream trailer 恢复（P7）均已由后续切片关闭；保留 bug_782596/828049 两条 crash 容忍项见下。
 - [x] P1（layout）：合成空格窗口 [0.102, 0.6]·fontSize（D16，2026-11-09）
 - [x] P2（2026-12-03）：`tools/spec-status.py --strict` 为 implemented 121 / partial 0 / missing 0 / violated 0；无剩余 partial 规则。
@@ -690,7 +690,7 @@
 - [x] 翻译保真 P2（部分）：`layout-items-corpus.py` 增加 `lost_pages`（参考有 item、我方 0 item）并在非空时退出 1。
 - [ ] 翻译保真 P2（翻译 QA，不属于 reader 渲染）：光栅墨迹 bbox 与 item 盒的覆盖率检查（需要定义容差）。
 - [x] 加密语料口径（2026-11-26）：`tools/full-corpus-gate.sh` 是规范的全量 gate（T2 + item 语料 + 光栅），**不带 `--skip-encrypted`**；CI 里先 `tools/refresh-refs.sh engines/pdfium engines/pdf.js` 再跑它。语料脚本现在把 `no catalog`/`damaged` 归为 skip、pdf.js 载入失败归为 `reference-error` skip，只有真正的引擎失败才退出 1。
-- [ ] 加密缺口（非渲染；2026-12-24 复核）：对称加密全部可读（26 个 /Encrypt 语料里 25 个正常、1 个故意损坏）。Adobe.PubSec 已支持 CMS EnvelopedData（RSA PKCS#1 v1.5，PEM 证书+私钥；`torcular text --pubsec-key` 打开 compliant S5 fixture 并提取 “Hello PubSec”，`layout`/`render`/`xfa` 通过公共 `open_document` 同样支持 `--pubsec-key`）。FRC 4 个 PubSec fixture 标注 `/CFM /AESV2` 却包 24 字节 DES-EDE3 key，仍无法端到端提取文本；pdfium-dump 与 pdf.js 同样无法无 key 打开它们。规范 gate 现将 Adobe.PubSec 报错在参考者也打不开时按 `encryption-key-required` skip（`TORCULAR_PUBSEC_KEY` 或 checked-in fixture key 可用时传给 PubSec 文档），对称 handler 的 `encryption-unsupported` 与拒钥/损坏仍算失败；PKCS#12 bundle 需先转 PEM。
+- [~] 加密缺口（非渲染；2026-12-25 复核）：对称加密全部可读；Adobe.PubSec 现支持 RSA PKCS#1 v1.5 与 AES-128/256-CBC CMS EnvelopedData、V1/V2 legacy RC4、CF 级 `/Length`/`/EncryptMetadata`、PKCS#8/PKCS#1 PEM key bundle，并在密钥长度与 `/CFM` 不符时给出明确诊断（`DecryptionError::KeyLengthMismatch`）。FRC 4 个 PubSec fixture 的 CMS 还原出 24 字节密钥，而其 crypt filter 要求 `/AESV2` 16 字节或 `/V2` 128-bit 密钥；仍被精确拒绝（不再产生 0 页文档）。PKCS#12 `.pfx` 尚未直接解析，需先转 PEM（`from_pem` 已提示）。
 - [x] `pixel/direct_content_stream.pdf`（2026-12-02 复核，**不做**）：页面 `/Contents` 是直接流（`<< /Length 47>> stream ... endstream` 内联在页字典里），但 PDF 32000-1 7.3.8 规定 stream 必须是间接对象，pdfium 也已在 commit `41109a4bb`（pdfium:165/2119）明确不再解析这种越界写法，随附的 `_expected.pdf.0.png` 就是**全白**页，用来固定“渲染空白”的行为。实测本机 pdfium-dump 对该页 0 暗像素；torcular 现状同样 1 页、无文本、布局为空，已与 oracle 一致。因此不新增解析支持（曾试过容忍并渲染，反而偏离 oracle，已回退）。
 - [x] `font_size_zero.pdf`：字号 0，pdfium 文本页同样提取 0 个 glyph；登记为 known-differences（verdict pdfium）。
 - [x] 签名读取面（2026-12-03）：`document_signatures` / `torcular signatures [--json]` 输出签名字段（signed/unsigned）、`/SubFilter`、`/Filter`、`/ByteRange`、覆盖性、`/Name`/`/M`/`/Reason`/`/Location`/`/ContactInfo`、`/Contents` 长度；密码学验签见下。测试 `signed_field_reports_range_and_metadata`、`unsigned_signature_field_is_reported`、`byte_range_must_cover_contiguously`。
@@ -698,7 +698,7 @@
 - [x] viewer 签名状态（2026-12-03）：TorcularDocument/PdfLoader 暴露 verify_signatures，worker 在 open/full load 或按需拉取完整字节后回传；viewer sidebar 的 Signatures 段显示 verified/failed/unsupported/unsigned、subject/issuer、reason、时间、SubFilter、覆盖范围。浏览器 e2e：signed_verified 显示绿色 verified；篡改 ByteRange 后显示红色 failed 与 digest 错误。
 - [x] 证书信任 provider（2026-12-03）：引擎只做密码学验证，信任由外部 SignatureTrustProvider 决定；默认 NoTrust，内置 FingerprintTrust（signer SHA-256 pin）。Native CLI 用 --trust-sha256，wasm 用 verify_signatures_with_trust，viewer 支持 ?trust-sha256=；两端策略互不绑定。
 - [x] 证书链信任（2026-12-03）：ChainTrust 从 CMS 证书集构建 signer→intermediate→root，校验证书签名（RSA/ECDSA）、有效期、intermediate BasicConstraints CA；Native 用 --trust-store PEM，默认 NoTrust，FingerprintTrust 仍可用；测试 root 信任通过、错误 root 拒绝。viewer 仍用浏览器 pin 策略，二者独立。
-- [ ] 撤销与时间戳（P2）：OCSP、RFC3161 签名时间戳、signer KeyUsage/EKU 与 name-constraints；CRL 已支持（签名/有效期/序列号，PEM bundle 可含 X509 CRL，require_crl 可强制）。
+- [x] 撤销与时间戳（P2，2026-12-25 复核）：OCSP（BasicOCSPResponse 解析/响应者验签/有效期/证书匹配，`with_ocsp`）、RFC3161 文档时间戳验签、signer KeyUsage/EKU、CA name-constraints 已实现并由 `signature.rs`/`ocsp.rs` 测试覆盖；CRL 与 `require_crl` 继续保留。
 - [x] item-level viewer/selection（2026-11-27）：`page_text_items` 增加 `line/column/eol/lineText`；worker 改送 items；`text-layer.js` 每 item 一个 span（RTL 右对齐、竖排旋转、按阅读顺序分组、换行保留），`?selftest=1` 输出选择结果；wasm-pack 构建通过。
 - [x] RTL 行排序（2026-11-27）：`text_item_lines_from` 按基准方向降序，纯 RTL 行文本为逻辑序；混合竖排/横排仍按 angle bucket 分开；新增 `text_item_lines_order_rtl_items_right_to_left` 测试。
 - [x] 跨 item 混合方向 span 重排（2026-12-03）：`TextItemLine` 增加 `spans`，按 bidi 边界切分 item（同一 item 可出现多次），`text` 由字形视觉序经 UAX#9 按行基准方向重排为逻辑序，`levels` 逐字符；`example_018.pdf` p1 y=516.70 由 `' Nicola ﺗﻢ ... Asuni ...'` 修正为 `' ﺗﻢ ﺍﻟﺤﻞ ﺑﻮﺍﺳﻄﺔﺻﺎﻟﺢ ﺍﻟﻤﻄﺮﻓﻲ ﻭ Nicola Asuni .'`，7 个 span 连续覆盖 44 字符；schema v4（span 带 origin/advance）。web `page_text_items` 为每个 item 附有序 `spans`，`text-layer.js` 按 `spanStart` 排序渲染，复制走 `lineText`，选择层已消费。竖排/横排混合行合并（关闭）：按书写模式分行是预期行为（`text_item_lines_keep_mixed_modes_separate`；`5.2.pdf` p1 13 横 + 3 竖独立），无参考要求跨模式合并。双栏行合并（关闭）：EOL-only 规则在 `10228056.pdf` p1 得 110 行，run 行 110、pdf.js 109，最宽 507.7pt 为页眉/页脚/作者行，未发现跨栏合并。默认 text 路径保持 run-based，避免改变 T2 基线。

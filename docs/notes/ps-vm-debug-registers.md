@@ -89,7 +89,7 @@ recursive pattern cycles are rejected (nesting depth capped at 8) and tile
 soft masks render into tile-sized scopes with the tile base matrix.
 Soft-mask selection carries `[mask_id, 0..]`
 (`clear_soft_mask` has zero args; `None` selects unmasked painting).  The VM
-pattern and soft-mask tables are serialized with `PSVC` v20/`PSPS` v17/`PSPC` v19.
+pattern and soft-mask tables are serialized with `PSVC` v21/`PSPS` v18/`PSPC` v20.
 `softMaskInfo(id)` exposes `{bbox, luminosity, backdrop, transfer, commands}`
 where `commands` use the same `{opcode, args, state}` layout as tiling pattern
 commands; mask commands are captured with the form `/Matrix` composed into the
@@ -101,7 +101,10 @@ then `/TR`) per mark in a temporary layer and composites the result normally.
 value); `ShowTextWide` carries `[font_id, code_hi16, code_lo16, 0,0,0,0,0]`
 and reads the text matrix from the command state snapshot (`state.text[7..13]`
 are `text_matrix_a..f` after the seven existing text fields), so arbitrary
-4-byte CMap codes travel exactly.  `ShowImage` args are
+4-byte CMap codes travel exactly.  `EndText` (opcode 11, IR `endtext` / PDF
+`ET`) is emitted at each text-object end; converters use it to flush clip-mode
+text (render modes 4-7) at the exact object boundary, and pattern/soft-mask
+cell command lists now carry text commands too.  `ShowImage` args are
 `[image_id, ctm a..f, 0]`.  Shading commands carry
 `[shading_id, matrix a..f, flag]`: `ShowShading` paints the current clip with
 the current CTM, `SetFillShading`/`SetStrokeShading` select a shading pattern
@@ -110,7 +113,7 @@ fill/stroke paints the current path with it; color/line ops clear the
 respective shading paint.  The VM shading registry is populated with
 `Vm::define_shading(id, VmShading)` (axial/radial kinds plus `Raster` for
 sampled/mesh shading pixels, matrix, stops, extend flags, background, bbox; JS
-`shadingInfo(id)`) and serialized in `PSVC` v20/`PSPS` v17/`PSPC` v19.  The page-protocol state commands are emitted in
+`shadingInfo(id)`) and serialized in `PSVC` v21/`PSPS` v18/`PSPC` v20.  The page-protocol state commands are emitted in
 PostScript mode and suppressed in Type 4 mode: `gsave`/`grestore` append
 `SaveState`/`RestoreState`; `SetFill/StrokeColorSpace` args are `[space]`;
 `SetFill/StrokeColor` args are `[space, c0..c3]` (1 = gray, 3 = RGB, 4 = CMYK);
@@ -128,7 +131,7 @@ matte}` or `{kind: "ranges", bits, components, ranges, matte}` for raw
 `/SMask`/`/Matte` and `/Mask` metadata attached to codec payloads; the Canvas2D
 renderer applies it with `applyAlphaMaskToRgba`).  Image tables (including mask
 stencils and alpha metadata) travel in
-`PSVC` v20, `PSPS` v17 and `PageContent` (`PSPC` v19).  Non-rasterizer image
+`PSVC` v21, `PSPS` v18 and `PageContent` (`PSPC` v20).  Non-rasterizer image
 lowering normalizes 1/2/4/8/16-bit raw samples with `/Decode` and colour-space
 conversion; raw grayscale `/SMask` combines into RGBA and image masks paint
 with the current fill colour/alpha in Canvas2D.
@@ -167,20 +170,28 @@ mapped codes without `/W2` keep their horizontal width/2 plus the `/DW2`
 default y.  For vertical
 text the VM shifts only the emitted `ShowText`/`ShowTextWide` paint matrix by
 the origin vector while the text matrix advances by the vertical width.  The font table
-is serialized in `PSVC` v20/`PSPS` v17/`PSPC` v19; the code-shape byte still
+is serialized in `PSVC` v21/`PSPS` v18/`PSPC` v20; the code-shape byte still
 carries the vertical flag, with the codespace/origin metadata after the width
 table.  JS `TorcularPsVm.fontInfo(id)` returns `{id, codeBytes, vertical,
 textMap?}` for the renderer (`null` when unregistered); `textMap` is a sparse
 source-code → text object collected from the PDF font's ToUnicode/encoding
-overrides when it differs from the shape default.  When the PDF embeds a font
+overrides when it differs from the shape default.  PDF-lowered metrics also
+carry `baseName`, descriptor flags/weights/italic angle, `hasWidths`, sparse
+`/Differences` glyph names, predefined/embedded CMap source→CID maps,
+`CIDToGIDMap`, and identity/Unicode/standard-CID flags so host text conversion
+matches legacy encoding and substitute selection.  When the PDF embeds a font
 program, `fontFormat` (`truetype`/`opentype`/`type1`/`cff`) and `fontData`
 (Uint8Array) expose it for host `FontFace` registration.  The Type 4 JIT tagged heap accepts
 names/strings/arrays/dictionaries and `save`/`restore` with recursive `forall`
 snapshots, and executes `show` when font metrics are baked at compile time
 (the font-aware compile APIs and page-content fonts); static and runtime
-numeric/dictionary `setfont` for baked fonts are supported, while runtime
-font-definition changes, unbaked `show`, embedded-CMap codespaces, sparse
-overrides and vertical-origin fonts reject to the VM fallback.
+numeric/dictionary/boolean `setfont` for baked fonts are supported, as are
+embedded-CMap codespaces, sparse overrides, vertical origins and large width
+tables via passive data-segment font tables (`SCRATCH_BYTES` now reserves
+2 MiB after the 768 KiB heap, with `FONT_DATA_GLOBAL`/`IMAGE_COUNTER_GLOBAL`
+and `FONT_CODE_GLOBAL_BASE` helper globals).  Runtime font-definition changes,
+unbaked `show`, dynamic images in repeat/loop/dynamic-`exec` dispatch, and the
+host image-decoder/rasterizer hook remain VM fallbacks.
 `text_presence_addr(scratch)` exposes the text-register presence mask used by
 baked-font `show` to reproduce VM unset defaults.
 
@@ -246,7 +257,7 @@ original.trace();                     // [{step, proc, pc, opcode, stackDepth}]
 original.samples();
 original.lastError();                 // null | {error, proc, pc, step, stackDepth, executionDepth, source}
 original.currentSpan();               // null | {start, end, line, column}
-original.checkpoint();                // PSVC v20 bytes
+original.checkpoint();                // PSVC v21 bytes
 original.restoreCheckpoint(bytes);
 original.readContext('fill_alpha');
 original.writeContext('fill_alpha', 0.5);
@@ -260,10 +271,10 @@ original.takeHostCommands();          // [{opcode, name, args:[...]}]
 original.runRenderCommands(1000000);// {outcome, steps, commands:[{opcode,name,args,state}]}
 original.sourceMap();                 // [{proc, pc, start, end, line, column}]
 original.imageInfo(imageId);          // {width, height, components, filter, data}
-original.pageSnapshot();              // compact PSPS v17 bytes (IR excluded)
+original.pageSnapshot();              // compact PSPS v18 bytes (IR excluded)
 original.restorePageSnapshot(bytes);  // digest checked against loaded program
-original.pageContent();               // self-contained PSPC v19 (IR + context + snapshot)
-original.pageProgramContent();        // minimal PSPC v19 (page PS + context only)
+original.pageContent();               // self-contained PSPC v20 (IR + context + snapshot)
+original.pageProgramContent();        // minimal PSPC v20 (page PS + context only)
 original.restorePageContent(bytes);   // replaces loaded program + VM state
 
 // Reader page-jump cache reuses the viewer's unified CacheProvider
@@ -279,7 +290,7 @@ const snapshot = await viewer.pageContentCache.getSnapshot(page, 'translated');
 original and translated sides.  Cache keys include the source/document
 revision, side variant (`original`/`translated`) and page; page snapshots
 carry a 32-byte program digest that restore verifies.  `PSVC` accepts only
-v20, `PSPS` only v17 and `PSPC` only v19; old version bytes are rejected.
+v21, `PSPS` only v18 and `PSPC` only v20; old version bytes are rejected.
 
 ## Sandboxed PostScript files
 
@@ -290,7 +301,7 @@ v20, `PSPS` only v17 and `PSPC` only v19; old version bytes are rejected.
 `readstring`, `readhexstring`, `write`, `writestring`, `writehexstring`,
 `flushfile`, `fileposition`, `setfileposition`, `status`, `currentfile`,
 `deletefile` and `renamefile` operate on tagged file dictionaries.  The file
-numeric/soft-mask tables and handle positions are serialized in `PSVC` v20/`PSPS` v17/`PSPC` v19
+numeric/soft-mask tables and handle positions are serialized in `PSVC` v21/`PSPS` v18/`PSPC` v20
 and roll back with `save`/`restore`; Type 4 mode treats them as safe no-ops.
 `runRenderCommands(limit)` steps the VM inside wasm and returns host commands
 paired with the per-instruction register snapshot (CTM, fill/stroke colour,

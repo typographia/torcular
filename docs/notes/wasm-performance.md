@@ -640,3 +640,28 @@ heavily loaded, load average ~24): click-to-visible **38.3-52.5 ms**, text
 The browser run is load-noisy, so the native A/B above is the reliable
 measurement of this change; the next cold-page display-build cost is still
 page font/resource parsing under `clearCache("all")`.
+
+## Tile cancellation and tiling-pattern screen crop (2026-12-25)
+
+`render_cancelled()` is now checked at amortized row/chunk boundaries across
+image decoding/output conversion, masks and matte compositing, stretch and
+downscale passes, glyph/opaque/scalar blends, shading evaluation, tiling
+replication, group/soft-mask/CMYK combines and path/clip construction.
+`render_parallel` captures the caller's cancel handle and deadline into every
+band worker and cancels siblings on the first failure; tests cover a single
+large image, dense shading, tiling pattern and huge path deadline
+(`cancellation_interrupts_*`, `parallel_render_propagates_cancel_and_deadline`).
+
+`DrawOp::TilingPattern` now sizes its temporary screen to the clipped
+device-space bbox of the fill instead of the full canvas (tile origins stay
+anchored to the pattern matrix and the existing mask still clips output).  On
+a 1600x1600 page with two masked pattern fills in a 100x100 bbox, 20 renders:
+release **76.30 ms/render -> 43.48 ms/render** (~1.75x; debug 1201.84 ->
+173.22 ms), while removing two full-page 10.24 MB temporary allocations per
+render.
+
+DCT staged/row-band IDCT remains unavailable through `jpeg-decoder` 0.3.2
+(`scale()` is the only reduced decode path); codec-internal cancellation is
+still atomic for JPEG/JPX/JBIG2/CCITT decode calls, though post-decode work and
+JBIG2 output emission stop early.  A single tiny-skia scan-conversion call and
+full-canvas soft/stencil/clip temporaries remain.

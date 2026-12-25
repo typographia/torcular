@@ -370,8 +370,10 @@ The module exports `eval(scratch, in_ptr, out_ptr, count) -> i32`.
 stale/patched stub still returns a negative sentinel.
 `scratch` addresses the caller-supplied scratch region.  Numeric and
 host-state programs need `STACK_BYTES` (32 KiB); programs that touch the
-tagged heap need `SCRATCH_BYTES` (768 KiB: 32 KiB stack/state plus the
-scratch-relative heap at `HEAP_OFFSET = 256 KiB`, `HEAP_SIZE_BYTES = 512 KiB`).
+tagged heap or baked font lookup tables need `SCRATCH_BYTES` (2.75 MiB:
+32 KiB stack/state, the scratch-relative heap at `HEAP_OFFSET = 256 KiB`
+with `HEAP_SIZE_BYTES = 512 KiB`, and up to `MAX_BAKED_FONT_TABLE_BYTES`
+(2 MiB) of passive data-segment font tables at `FONT_DATA_OFFSET = 768 KiB`).
 Programs that touch numeric host state use the low `STACK_LIMIT_BYTES`
 (12 KiB) as operand stack; the remaining 20 KiB hold the numeric host state:
 current `ContextRegisters` (25 f32), `HostRegisters` (56 f32), device flags,
@@ -397,15 +399,18 @@ sentinel; the caller falls back.
 
 ### Tagged heap layout (data subset)
 
-`MEMORY_PAGES` is 12 (768 KiB) in the `Owned` mode; offsets inside the scratch
-region are relative to the `scratch` pointer passed to `eval` (in the owned
-tests `scratch = 0`, which keeps the legacy absolute layout):
+`MEMORY_PAGES` in the `Owned` mode is sized for the baked font tables plus
+the base 12 pages (at least 768 KiB, up to `SCRATCH_BYTES` = 2.75 MiB);
+offsets inside the scratch region are relative to the `scratch` pointer passed
+to `eval` (in the owned tests `scratch = 0`, which keeps the legacy absolute
+layout):
 
 | scratch offset | use |
 |---|---|
 | `0 .. 32 KiB` | operand stack + optional numeric host state |
 | `32 KiB .. 256 KiB` | `INPUT_OFFSET`/`OUTPUT_OFFSET` are legacy owned-mode input/output slots; callers pass explicit `in_ptr`/`out_ptr` |
-| `256 KiB .. 768 KiB` | tagged heap at `scratch + HEAP_OFFSET` (`HEAP_SIZE_BYTES = 512 KiB`, `SCRATCH_BYTES = 768 KiB`) |
+| `256 KiB .. 768 KiB` | tagged heap at `scratch + HEAP_OFFSET` (`HEAP_SIZE_BYTES = 512 KiB`) |
+| `768 KiB .. 2.75 MiB` | passive data-segment font lookup tables (`FONT_DATA_OFFSET`, `MAX_BAKED_FONT_TABLE_BYTES = 2 MiB`), initialized with `MemoryInit` at `eval` entry |
 
 A tagged value is still one f32 word, so the ABI and numeric output selection
 are unchanged.  Finite numbers keep their normal f32 bits; tagged words use
@@ -614,7 +619,13 @@ Still open:
   values into scratch through the address helpers (and can set the text
   presence mask via `text_presence_addr`).  A direct content-to-scratch state
   initializer is still an API gap on the `PageContent` side.
-- `show` bakes the `FontMetrics` table it receives; runtime `define_font`
-  changes, the `image` dictionary operator, and font tables exceeding
-  `MAX_BAKED_FONT_RUNS` remain VM-only fallbacks.
+- `show` bakes the `FontMetrics` table it receives, including large width
+  tables copied through passive data segments (`SCRATCH_BYTES` is now 2.75 MiB,
+  with `FONT_DATA_GLOBAL=7`, `IMAGE_COUNTER_GLOBAL=8`,
+  `FONT_CODE_GLOBAL_BASE=9`, `DataCountSection`/`MemoryInit` and bulk-memory
+  enabled); runtime `define_font` changes and host image-decoder/rasterizer
+  hooks remain VM-only.  Statically known `image` dictionaries are baked;
+  runtime images in `repeat`/`loop`, dynamic-`exec` image dispatch, boolean
+  provenance after arbitrary stack ops in dynamic helpers, and the PostScript
+  file-table host interface remain gaps.
 - Full Ghostscript/PostScript remains out of scope.

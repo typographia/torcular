@@ -224,11 +224,7 @@ fn jit_consumes_the_shared_binary_ir() {
 #[test]
 fn unsupported_programs_are_rejected() {
     assert!(matches!(
-        compile("{(abc) setfont}", 1, 1),
-        Err(Error::Unsupported(_))
-    ));
-    assert!(matches!(
-        compile("{1 2 3 image}", 1, 1),
+        compile("{1 exec}", 1, 1),
         Err(Error::Unsupported(_))
     ));
     assert!(compile("{1 2 3 3 1 roll}", 0, 3).is_err());
@@ -1212,6 +1208,68 @@ fn imported_memory_supplied_scratch_keeps_heap_relative_and_resets_per_sample() 
 }
 
 #[test]
+fn imported_memory_keeps_large_font_tables_inside_scratch() {
+    let widths: Vec<f32> = (0..65_536)
+        .map(|index| if index % 2 == 0 { 1.0 } else { 2.0 })
+        .collect();
+    let fonts = vec![(1, FontMetrics::new_with_code_bytes(widths, 0.0, 2))];
+    let source = "{1 setfontid 10 setfontsize 1 0 0 1 0 0 settextmatrix <00410042fffeffff> show}";
+    let compiled = compile_with_mode_and_fonts(
+        source,
+        1,
+        1,
+        MemoryMode::Imported,
+        VmMode::PostScript,
+        &fonts,
+    )
+    .expect("compile imported font table");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let scratch = 4096u32;
+    let scratch_end = scratch + SCRATCH_BYTES;
+    let input = scratch_end + 64;
+    let output = input + 64;
+    let pages = (output + 64).div_ceil(65_536);
+    let memory = wasmi::Memory::new(&mut store, wasmi::MemoryType::new(pages, None)).unwrap();
+    let mut linker = host_linker(&engine);
+    linker.define("env", "memory", memory).unwrap();
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate imported font module");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let guard = [0xCDu8; 16];
+    memory
+        .write(&mut store, (scratch - 16) as usize, &guard)
+        .unwrap();
+    memory
+        .write(&mut store, scratch_end as usize, &guard)
+        .unwrap();
+    memory
+        .write(&mut store, input as usize, &0.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(&mut store, (scratch as i32, input as i32, output as i32, 1))
+            .unwrap(),
+        0
+    );
+    assert_eq!(memory.size(&store), u64::from(pages));
+    let mut before = [0u8; 16];
+    memory
+        .read(&store, (scratch - 16) as usize, &mut before)
+        .unwrap();
+    assert_eq!(before, guard);
+    let mut after = [0u8; 16];
+    memory
+        .read(&store, scratch_end as usize, &mut after)
+        .unwrap();
+    assert_eq!(after, guard, "font tables must stay inside SCRATCH_BYTES");
+}
+
+#[test]
 fn tagged_heap_edge_cases() {
     // Indirect name values still report their character length.
     assert_eq!(
@@ -1866,6 +1924,32 @@ fn show_rejects_unbakeable_font_tables() {
         *width = if index % 2 == 0 { 1.0 } else { 2.0 };
     }
     let huge = FontMetrics::new_with_code_bytes(dense, 0.0, 2);
+    let huge_fonts = vec![(1, huge)];
+    let dense_source =
+        "1 setfontid 10 setfontsize 1 0 0 1 5 6 settextmatrix <00410042fffeffff> show";
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches_with_fonts(dense_source, mode, &huge_fonts);
+    }
+
+    let mut huge_overrides = Vec::new();
+    for index in 0..12_000u32 {
+        let code = 0x0100 + index * 3;
+        let width = (index % 9) as f32 * 0.25;
+        huge_overrides.push((code, width));
+    }
+    let sparse = FontMetrics::new_with_code_bytes(vec![0.0; 256], 0.25, 2)
+        .with_width_overrides(huge_overrides);
+    let sparse_fonts = vec![(1, sparse)];
+    let sparse_source =
+        "1 setfontid 10 setfontsize 1 0 0 1 5 6 settextmatrix <010001030100022c0100b808> show";
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches_with_fonts(sparse_source, mode, &sparse_fonts);
+    }
+
+    let over_budget_widths: Vec<f32> = (0..200_000)
+        .map(|index| if index % 2 == 0 { 1.0 } else { 2.0 })
+        .collect();
+    let over_budget = FontMetrics::new_with_code_bytes(over_budget_widths, 0.0, 2);
     assert!(matches!(
         compile_with_mode_and_fonts(
             source,
@@ -1873,7 +1957,7 @@ fn show_rejects_unbakeable_font_tables() {
             1,
             MemoryMode::Owned,
             VmMode::PostScript,
-            &[(1, huge)],
+            &[(1, over_budget)],
         ),
         Err(Error::Unsupported(_))
     ));
@@ -2600,15 +2684,173 @@ fn image_dictionary_matches_vm_in_both_modes() {
 }
 
 #[test]
+fn runtime_image_dictionaries_and_control_flow_match_vm() {
+    let sources = [
+        "/d 1 dict def d /Width 2 put d /Height 1 put d /BitsPerComponent 8 put d /DataSource (ab) put /d load image",
+        "/d 1 dict def /d load /Width 2 put /d load /Height 1 put /d load /BitsPerComponent 8 put /d load /DataSource (ab) put /d load image",
+        "1 dict dup /Width 2 put dup /Height 1 put dup /BitsPerComponent 8 put dup /DataSource (ab) put image",
+        "1 dict dup 2 /Width exch put dup /Height 1 put dup /BitsPerComponent 8 put dup /DataSource (ab) put image",
+        "<< /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> dup /Width 1 put image",
+        "1 dict begin /Width 2 def /Height 1 def /BitsPerComponent 8 def /DataSource (ab) def currentdict end image",
+        "<< /Width 1 1 add /Height 2 1 sub /BitsPerComponent 4 4 add /DataSource (ab) >> image",
+        "<< /Width [2 1] 0 get /Height [1] 0 get /BitsPerComponent 8 /DataSource (ab) >> image",
+        "true { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } if",
+        "false { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } if 1 1 add",
+        "1 1 eq { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } if",
+        "1 2 lt { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } { (skip) pop } ifelse",
+        "3 { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } repeat",
+        "/p { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } def /p load exec /p load exec",
+        "1 1 2 { pop << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } for",
+        "[1 2] { pop << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } forall",
+        "1 << /Width exch /Height 1 /BitsPerComponent 8 /DataSource (x) >> image",
+        "/dec 2 array def dec 0 0 put dec 1 1 put << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (\\000\\377) /Decode dec >> image",
+        "/sm << /Width 1 /Height 1 /DataSource <80> >> def /im << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource <0102> /SMask sm >> def /im load image",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &[]);
+            let tokens = parse_ps_program(source).expect("parse dynamic image source");
+            let program = compile_program(&tokens);
+            let compiled =
+                compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+                    .expect("compile dynamic image source");
+            let (vm, show_ids) = vm_image_specs(source, mode, None);
+            assert_eq!(
+                compiled
+                    .images
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .collect::<Vec<_>>(),
+                show_ids,
+                "baked image ids mismatch for {mode:?}\nsource: {source}"
+            );
+            for (image_id, spec) in &compiled.images {
+                assert_eq!(
+                    vm.image_spec(*image_id),
+                    Some(spec),
+                    "image spec mismatch for id {image_id} in {mode:?}\nsource: {source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn dynamic_conditional_images_match_vm_for_both_paths() {
+    let sources = [
+        "dup 0 gt { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } if",
+        "dup 0 gt { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } { } ifelse",
+        "dup 0 gt { } { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } ifelse",
+    ];
+    for source in sources {
+        let tokens = parse_ps_program(source).expect("parse dynamic conditional source");
+        let program = compile_program(&tokens);
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let compiled =
+                compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+                    .expect("compile dynamic conditional source");
+            assert_eq!(compiled.images.len(), 1);
+            for input in [0.0f32, 5.0] {
+                let (jit_commands, _, _) =
+                    jit_page_state_with_context(&compiled, 1, 1, &[input], None);
+                let mut vm = match mode {
+                    VmMode::PostScript => Vm::<()>::default(),
+                    VmMode::Type4 => Vm::new_type4(),
+                };
+                vm.push(Value::Number(input));
+                vm.push_compiled(program.clone());
+                let outcome = vm.run().expect("run VM dynamic conditional");
+                assert!(matches!(
+                    outcome,
+                    RunOutcome::Completed | RunOutcome::PageBoundary
+                ));
+                let vm_commands = vm.host_commands().to_vec();
+                assert_eq!(
+                    jit_commands.len(),
+                    vm_commands.len(),
+                    "source {source} mode {mode:?} input {input} command count"
+                );
+                for (index, (jit_command, vm_command)) in
+                    jit_commands.iter().zip(vm_commands.iter()).enumerate()
+                {
+                    assert_eq!(jit_command.0, vm_command.opcode);
+                    assert_eq!(
+                        jit_command.2.map(f32::to_bits),
+                        vm_command.args.map(f32::to_bits),
+                        "source {source} mode {mode:?} input {input} command {index}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn static_nondictionary_image_operands_match_vm() {
+    let sources = [
+        "5 image",
+        "false image",
+        "(abc) image",
+        "/x image",
+        "[1] image",
+        "pop image",
+        "1 2 3 image",
+    ];
+    for source in sources {
+        assert_page_state_matches(source, VmMode::Type4);
+        let tokens = parse_ps_program(source).expect("parse non-dict image");
+        let program = compile_program(&tokens);
+        let mut vm = Vm::<()>::default();
+        vm.push(Value::Number(0.0));
+        vm.push_compiled(program);
+        assert!(
+            vm.run().is_err(),
+            "expected VM image type error for {source}"
+        );
+        let (status, _) = eval_status_for_mode(source, 1, 1, &[0.0], VmMode::PostScript);
+        assert_eq!(status, EVAL_ERROR_TYPE, "status for {source}");
+    }
+}
+
+#[test]
+fn postscript_file_operators_reject_without_host_file_table() {
+    for source in [
+        "(%stdout) (w) file",
+        "(%missing) (r) file closefile",
+        "(%stdout) (w) file (x) writestring",
+        "currentfile",
+    ] {
+        assert!(
+            matches!(
+                compile_with_mode(source, 1, 1, MemoryMode::Owned, VmMode::PostScript),
+                Err(Error::Unsupported(_))
+            ),
+            "expected PostScript file rejection for {source}"
+        );
+        assert!(compile_with_mode(source, 1, 1, MemoryMode::Owned, VmMode::Type4).is_ok());
+    }
+    for source in ["(%stdout) (w) file", "currentfile"] {
+        for mode in [VmMode::Type4] {
+            assert_page_state_matches(source, mode);
+        }
+    }
+}
+
+#[test]
 fn unsupported_image_dictionaries_are_rejected_for_vm_fallback() {
     let sources = [
         "<< /Width 1 /Height 1 /BitsPerComponent 8 /DataSource 5 >> image",
         "<< /ImageMask true /Width 8 /Height 1 /DataSource (x) /SMask (y) >> image",
         "<< /Width 1 /Height 1 /BitsPerComponent 3 /DataSource (x) >> image",
-        "1 << /Width exch /Height 1 /BitsPerComponent 8 /DataSource (x) >> image",
         "/d 1 dict def /d /Width 1 put /d /Height 1 put /d /BitsPerComponent 8 put /d /DataSource (x) put /d load image",
-        "/p { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } def /p load exec /p load exec",
-        "true { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } if",
+        "1 dict dup /Width 3 index put dup /Height 1 put dup /BitsPerComponent 8 put dup /DataSource (x) put exch pop image",
+        "dup 0 gt { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image } ifelse",
+        "dup { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } repeat",
+        "{ << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image exit } loop",
+        "<< /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace [/Indexed /DeviceRGB 1 <000000FFFFFF>] /Filter /DCTDecode /DataSource <FFD8FFD9> /SMask << /Width 1 /Height 1 /DataSource <80> >> >> image",
+        "dup image",
+        "/p {/p load exec} def /p load exec << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image",
+        "/p { dup 0 gt { 1 sub /p load exec } { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } ifelse } def 1 /p load exec",
     ];
     for source in sources {
         for mode in [VmMode::Type4, VmMode::PostScript] {
@@ -2654,7 +2896,7 @@ fn setfont_matches_vm_for_baked_fonts_and_shapes() {
 }
 
 #[test]
-fn setfont_matches_vm_for_unbaked_unknown_fonts_and_rejects_invalid_operands() {
+fn setfont_matches_vm_for_unbaked_unknown_fonts_and_static_operand_types() {
     let fonts = vec![(1, FontMetrics::new_with_code_bytes(vec![0.0; 256], 0.0, 1))];
     for source in [
         "2 setfont",
@@ -2665,16 +2907,27 @@ fn setfont_matches_vm_for_unbaked_unknown_fonts_and_rejects_invalid_operands() {
             assert_page_state_matches_with_fonts(source, mode, &fonts);
         }
     }
-    for source in ["/x setfont", "(abc) setfont", "[1] setfont"] {
-        for mode in [VmMode::Type4, VmMode::PostScript] {
-            assert!(
-                matches!(
-                    compile_with_mode_and_fonts(source, 1, 1, MemoryMode::Owned, mode, &fonts,),
-                    Err(Error::Unsupported(_))
-                ),
-                "expected setfont rejection for {source} in {mode:?}"
-            );
+    for source in [
+        "/x setfont",
+        "(abc) setfont",
+        "[1] setfont",
+        "pop setfont",
+        "true setfont",
+        "false setfont",
+        "1 2 eq setfont",
+    ] {
+        assert_page_state_matches_with_fonts(source, VmMode::Type4, &fonts);
+        let tokens = parse_ps_program(source).expect("parse setfont source");
+        let program = compile_program(&tokens);
+        let mut vm = Vm::<()>::default();
+        for (id, metrics) in &fonts {
+            vm.define_font(*id, metrics.clone());
         }
+        vm.push(Value::Number(0.0));
+        vm.push_compiled(program);
+        assert!(vm.run().is_err(), "expected VM error for {source}");
+        let (status, _) = eval_status_for_mode(source, 1, 1, &[0.0], VmMode::PostScript);
+        assert_eq!(status, EVAL_ERROR_TYPE, "status for {source}");
     }
     for mode in [VmMode::Type4, VmMode::PostScript] {
         assert!(compile_with_mode("1 setfont", 1, 1, MemoryMode::Owned, mode).is_ok());
@@ -2756,6 +3009,19 @@ fn wide_codespaces_match_vm_beyond_show_text_range() {
         for mode in [VmMode::Type4, VmMode::PostScript] {
             assert_page_state_matches_with_fonts(source, mode, &fonts);
         }
+    }
+}
+
+#[test]
+fn wide_sparse_width_overrides_match_vm() {
+    let widths = vec![0.0f32; 256];
+    let metrics = FontMetrics::new_with_code_bytes(widths, 0.25, 4)
+        .with_codespaces(vec![CodespaceRange::new(0x0100_0000, 0xffff_ffff, 4)])
+        .with_width_overrides(vec![(0x8000_0000, 0.75), (0xffff_ffff, 1.5)]);
+    let fonts = vec![(1, metrics)];
+    let source = "1 setfontid 10 setfontsize 1 0 0 1 10 20 settextmatrix <80000000ffffffff> show";
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches_with_fonts(source, mode, &fonts);
     }
 }
 
@@ -2905,7 +3171,12 @@ fn runtime_setfont_error_cases_match_vm_semantics() {
         "/x (abc) def 1 setfontid 10 setfontsize /x load setfont (AB) show",
         "/x /name def 1 setfontid 10 setfontsize /x load setfont (AB) show",
         "/p {pop setfont} def /p load exec",
+        "/p {true setfont} def /p load exec",
+        "/p {false setfont} def /p load exec",
+        "/p {1 2 eq setfont} def /p load exec",
+        "/p {1 2 add 2 eq setfont} def /p load exec",
         "/x (abc) def /p {/x load setfont} def /p load stopped",
+        "/x (abc) def /p {true /x load setfont} def /p load stopped",
         "/p {pop setfont} def /p load stopped",
     ] {
         assert_page_state_matches_with_fonts(source, VmMode::Type4, &fonts);
@@ -2913,6 +3184,8 @@ fn runtime_setfont_error_cases_match_vm_semantics() {
     for source in [
         "/x (abc) def /p {/x load setfont} def /p load stopped",
         "/p {pop setfont} def /p load stopped",
+        "/p {true setfont} def /p load stopped",
+        "/p {1 2 eq setfont} def /p load stopped",
     ] {
         assert_page_state_matches_with_fonts(source, VmMode::PostScript, &fonts);
     }
@@ -2921,6 +3194,9 @@ fn runtime_setfont_error_cases_match_vm_semantics() {
         "/x (abc) def /x load setfont",
         "/x /name def /x load setfont",
         "/p {pop setfont} def /p load exec",
+        "/p {true setfont} def /p load exec",
+        "/p {1 2 eq setfont} def /p load exec",
+        "/p {1 2 add 2 eq setfont} def /p load exec",
     ] {
         let tokens = parse_ps_program(source).expect("parse");
         let program = compile_program(&tokens);
@@ -2991,4 +3267,13 @@ fn runtime_setfont_marks_and_grestore_restores_text_presence() {
         presence_after("/d << /FontId 2 >> def gsave /d load setfont grestore"),
         0
     );
+}
+
+#[test]
+fn endtext_matches_vm_in_both_modes() {
+    let metrics = FontMetrics::new_with_code_bytes(vec![0.5; 128], 0.5, 1);
+    let source = "1 setfontid 12 setfontsize 1 0 0 1 10 20 settextmatrix (A) show endtext";
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches_with_fonts(source, mode, &[(1, metrics.clone())]);
+    }
 }

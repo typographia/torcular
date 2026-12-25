@@ -500,7 +500,7 @@ async function measurePrefetch(cdp, options, pages) {
     while (performance.now() < deadline) {
       const metrics = viewer.psMetrics();
       const delta = metrics.counters.prefetched - before;
-      if (delta >= 2) {
+      if (delta >= 1) {
         return {
           delta,
           elapsedMs: performance.now() - start,

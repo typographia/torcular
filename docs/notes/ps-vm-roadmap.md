@@ -20,8 +20,8 @@ the order they are closed.
    and the smallest context that page depends on (`PageContent` minimal form:
    page PS + context registers).  Full VM resume snapshots are used only when
    a page genuinely depends on prior stacks/dicts/saves.
-4. **No compatibility baggage for new page formats.** `PSPC` v19 already
-   rejects v1-v18; bump versions freely when the numeric register/command layout
+4. **No compatibility baggage for new page formats.** `PSPC` v20 already
+   rejects v1-v19; bump versions freely when the numeric register/command layout
    changes.  Keep old decoders only where explicitly required.
 5. **Reuse host infrastructure.** JS page content/snapshot persistence uses
    the existing unified `CacheProvider` (`viewer.cache` /
@@ -56,7 +56,7 @@ graphics/PDF operators.
 - [x] Add control registers for host interaction (`host_command_count`
       read-only, `device_flags` read/write) alongside `StepLimit`,
       `DebugEnabled`, `SamplePeriod`.
-- [x] Serialize the numeric banks in `PSVC` v20 / `PSPS` v17 / `PSPC` v19 with
+- [x] Serialize the numeric banks in `PSVC` v21 / `PSPS` v18 / `PSPC` v20 with
       explicit version bumps; `ContextRegisters`/`HostRegisters` keep the
       presence-mask encoding.  Old versions are rejected.
 - [x] Expose the numeric banks through `TorcularPsVm` (`readHost`/`writeHost`/
@@ -136,11 +136,17 @@ results.
       filters, decode arrays and static `/ImageMatrix` values, plus sequential
       top-level sites and procedures executed once) are now baked through the
       shared VM image decoder and emit VM-identical `ShowImage` commands and
-      image tables in both `VmMode::Type4` and `VmMode::PostScript`; dynamic or
-      mutated dictionaries, images in conditionals/loops/re-executed
-      procedures, malformed dictionaries and the host rasterizer hook still
-      reject to VM.  Remaining JIT gaps are over-budget width tables, dynamic
-      runtime image dictionaries and remaining image/device operators.
+      image tables in both `VmMode::Type4` and `VmMode::PostScript`; font
+      width tables beyond the static helper budget are copied via passive
+      data-segment tables (`DataCountSection`/`MemoryInit`, scratch raised to
+      2.75 MiB with `FONT_DATA_GLOBAL`/`IMAGE_COUNTER_GLOBAL`/
+      `FONT_CODE_GLOBAL_BASE`), and boolean `setfont`/dynamic-procedure parity
+      is covered.  Images inside `repeat`/`loop`, dynamic-`exec` image
+      dispatch, runtime or mutated dictionaries, malformed dictionaries,
+      boolean provenance after arbitrary stack ops in dynamic helpers, the
+      host image-decoder/rasterizer hook and the PostScript file-table host
+      interface still reject to VM; remaining JIT gaps are those dynamic
+      runtime image/device forms and file-table host I/O.
 
 ## Phase 2 — PostScript graphics/device operators
 
@@ -190,14 +196,14 @@ host protocol.
       vertical origins and vertical writing via `new_with_encoding`; PDF CID
       fonts produce dense or sparse width tables and `Identity-V` uses
       vertical widths.  VM `show` and PDF `Tj`/`TJ` lowering share
-      `FontMetrics::split_codes`; `PSVC` v20/`PSPS` v17/`PSPC` v19 serialize
+      `FontMetrics::split_codes`; `PSVC` v21/`PSPS` v18/`PSPC` v20 serialize
       the metadata.
 - [x] Text/CMap edge cases: 4-byte embedded CMaps (arbitrary 1..4-byte
       codespaces) and sparse `/W2` CID-0 default origins are covered by VM/PDF
       and JS renderer tests.
 - [ ] Remaining text/font work: embedded font programs/shaping.  PDF text
       lowering resolves page/form font resources.  `FontMetrics` now carries a
-      sparse source-code → text map (`PSVC` v20 / `PSPS` v17 / `PSPC` v19)
+      sparse source-code → text map (`PSVC` v21 / `PSPS` v18 / `PSPC` v20)
       built from encoding overrides and per-font ToUnicode CMap entries
       (capped at 1024 entries per font), `fontInfo` exposes it as
       `textMap`, and Canvas2D `decodeFontText` consults it before shape
@@ -238,7 +244,7 @@ host protocol.
       and paint with the current fill colour/alpha in Canvas2D, raw grayscale
       `/SMask` combines into RGBA, and non-terminal filter chains are stripped
       around DCT/JPX/CCITT/JBIG2 passthrough.  The VM image registry now
-      serializes in `PSVC` v20 and `PSPS` v17 (and `PSPC` v19); JS
+      serializes in `PSVC` v21 and `PSPS` v18 (and `PSPC` v20); JS
       `imageInfo` exposes `imageMask`/`mask`/`filterName` and `defineImageMask`.
       Non-device `/SMask` spaces that resolve to a single gray component
       (Indexed/Separation/DeviceN) and CMYK-base `/SMask`/`/Matte` convert to
@@ -249,7 +255,7 @@ host protocol.
       channel becomes coverage-mask alpha when no PDF `/SMask`/`/Mask` exists.
       Codec-image raw `/SMask`/`/Matte` and `/Mask` arrays/stencils now travel
       as `ImageAlphaMask` metadata (`Coverage` or `Ranges`, serialized in
-      `PSVC` v20/`PSPS` v17/`PSPC` v19, exposed to JS as
+      `PSVC` v21/`PSPS` v18/`PSPC` v20, exposed to JS as
       `imageInfo.alphaMask`) and the Canvas2D renderer applies them with
       `applyAlphaMaskToRgba`.
 - [x] Sandboxed PostScript file IO: `FileTable` virtual files plus
@@ -258,7 +264,7 @@ host protocol.
       `readline`, `readstring`, `readhexstring`, `write`, `writestring`,
       `writehexstring`, `flushfile`, `fileposition`, `setfileposition`,
       `status`, `currentfile`, `deletefile` and `renamefile`; state serialized
-      in `PSVC` v20/`PSPS` v17/`PSPC` v19 with save/restore rollback and safe
+      in `PSVC` v21/`PSPS` v18/`PSPC` v20 with save/restore rollback and safe
       Type 4 no-ops.
 - [x] PS `image` dictionary (`/Width` `/Height` `/BitsPerComponent`
       `/DataSource` `/ImageMatrix` `/Filter` `/ColorSpace`): shares the
@@ -277,7 +283,7 @@ host protocol.
       (`define_shading`/`shading_spec`/`shadings`), axial/radial gradient kinds
       plus `VmShadingKind::Raster` for sampled (type 1) and mesh (types 4-7)
       shadings (bounded `Arc<[u8]>` RGBA samples, bounds, row order), serialized
-      in `PSVC` v20 / `PSPS` v17 / `PSPC` v19 and exposed to JS as
+      in `PSVC` v21 / `PSPS` v18 / `PSPC` v20 and exposed to JS as
       `shadingInfo(id)`.  PDF `/Shading` and `/PatternType 2` shading patterns
       lower through `/sh` and `/Pattern` `scn`/`SCN` (fill and stroke);
       pattern matrices anchor to the content-stream start CTM.  Append-only
@@ -301,14 +307,14 @@ host protocol.
       with tile-sized mask scopes), merging cell
       fonts/images/shadings/patterns/soft-masks into the page tables;
       page-device commands, recursive pattern cycles and malformed content
-      reject to fallback.  Serialized in `PSVC` v20 / `PSPS` v17 / `PSPC` v19.
+      reject to fallback.  Serialized in `PSVC` v21 / `PSPS` v18 / `PSPC` v20.
 - [x] ExtGState soft-mask slice: `/SMask` dictionaries parse `/S` alpha or
       luminosity, `/G` transparency-group form (`/BBox`, `/Matrix`, own scoped
       resources or page-scope fallback), `/BC` backdrop and `/TR`/`/TR2`
       transfer table; `/SMask /None` clears the active mask.  Group content is
       captured into a `VmSoftMask` command list (paths, text, images,
       shadings, tiling patterns and nested soft masks, depth-capped at 4),
-      serialized in a page content table (`PSVC` v20 / `PSPS` v17 / `PSPC`
+      serialized in a page content table (`PSVC` v21 / `PSPS` v18 / `PSPC`
       v19).  Append-only host commands 40/41 select/clear the mask and
       JS `softMaskInfo(id)` exposes the table; Canvas2D renders alpha or
       luminosity masks (Rec.601 luma over `/BC`, transfer applied) into a
@@ -455,14 +461,20 @@ the legacy `interp` path.
       programs and unembedded standard-width fallback fonts, render modes
       0-7, wide/per-glyph matrices, vertical metrics, fill/stroke patterns,
       alpha/blend and active clip/group/soft-mask nesting), with the text
-      converter isolated in `ps_vm/output/text.rs`; text inside tiling-pattern
-      or soft-mask cell command lists still rejects to legacy fallback, and
-      clip-mode text (4-7) flushes at the next non-text host command because
-      the protocol has no `EndText` event, so multiple text objects separated
-      only by `SetTextMatrix` can differ from legacy.  `FontMetrics` also
-      lacks base-name/flags, CMap/CIDToGID and `/Differences` glyph-name data,
-      so composite non-Identity CMaps and Type1 Differences can fall back to
-      identity/built-in encoding.  Raw/DCT/JPX/CCITT/JBIG2
+      converter isolated in `ps_vm/output/text.rs`.  Tiling-pattern and
+      soft-mask cell command lists now convert `ShowText`/`ShowTextWide`,
+      per-glyph matrices, clip frames and save/restore (uncolored cells force
+      outline text), and the explicit `endtext` IR/PDF `ET` boundary reuses
+      host opcode `EndText=11` so clip-mode text (4-7) flushes exactly at text
+      object end.  `FontMetrics` now carries base name, descriptor
+      flags/weights/italic angle, `/Differences` glyph names, predefined and
+      embedded CMap source→CID maps, CID→GID and identity/UTF-16/standard-CID
+      flags (PSVC 21 / PSPS 18 / PSPC 20), covering unembedded substitute
+      selection, Differences and composite CMaps/CIDToGID in the display-list
+      converter.  Non-text cell operations (groups/images/shadings inside
+      tiling or soft-mask cells) still reject to legacy fallback, as do
+      unregistered fonts; knockout/CMYK transparency groups remain open.
+      Raw/DCT/JPX/CCITT/JBIG2
       images with coverage/range alpha metadata become `DrawOp::Image`, `sh`
       shadings become `DrawOp::Shading`, fill/stroke shading and tiling
       patterns become clipped `DrawOp::Shading`/`DrawOp::TilingPattern` ops
@@ -474,8 +486,7 @@ the legacy `interp` path.
       marks with `DrawOp::SoftMask` (path/image mask cells converted).  Page-level differential tests compare
       VM `LayoutPage` text glyphs/positions/advances and VM `DisplayList`
       path/text ops against the legacy `Interpreter` on simple PDF pages;
-      broader differential corpus, nested-cell text and the remaining
-      protocol/font-metadata gaps remain open.
+      broader differential corpus and non-text cell ops remain open.
 - [ ] Keep legacy `interp` as semantic reference until corpus parity; add
       page-level differential tests.
 - [ ] Acceptance: PDF corpus raster/text gates pass with VM path; legacy
@@ -524,7 +535,7 @@ fast, with dual original/translated VMs.
       (pipeline 6.9 ms), warm 5.8 ms (pipeline 2.8 ms), worker canvas2d cold
       9.4 ms; final recorded run 8.6/6.7 ms PS and 10.4 ms worker.  No JS or
       console errors; prefetch-driven cached jump verified.
-- [x] Cross-version policy: `PSPC` v19 (and `PSVC` v20/`PSPS` v17) reject old
+- [x] Cross-version policy: `PSPC` v20 (and `PSVC` v21/`PSPS` v18) reject old
       versions; the migration policy is documented in `ps-vm-design.md`
       ("Format version and migration policy").
 - [x] Acceptance: page jump benchmark shows fast-start from cached minimal
@@ -545,7 +556,7 @@ fast, with dual original/translated VMs.
       reclaims per-page allocations.  Array/string/dict undo remains intact.
 - [x] Numeric register serialization for page-device state
       (`ContextRegisters`/`HostRegisters`/`device_flags`/host commands in
-      `PSVC` v20, `PSPS` v17, `PSPC` v19).  The legacy `CheckpointHostCodec` slot
+      `PSVC` v21, `PSPS` v18, `PSPC` v20).  The legacy `CheckpointHostCodec` slot
       remains available for optional opaque host payloads.
 - [x] VM context/host watchpoints (`set_context_watchpoint`/
       `set_host_watchpoint`, `RunOutcome::Breakpoint`/`StepOutcome::Breakpoint`)
@@ -592,7 +603,7 @@ queue, baked-font `show` with code shapes 1..4 (plus text-register presence),
 instrumented sampling PC ring, and PostScript-mode host-state command parity
 via `CompileOptions` (46 protocol opcodes, `SetDash`, 336-byte gsave stride,
 48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
-`HostRegisters` (56) + `device_flags`; `PSVC` v20; `PSPS` v17; `PSPC` v19
+`HostRegisters` (56) + `device_flags`; `PSVC` v21; `PSPS` v18; `PSPC` v20
 minimal/full page content, fonts/images/shadings/patterns/soft-masks and
 transparency groups (fixed 1/2-byte,
 mixed Shift-JIS/GBK codes, embedded CMap codespaces, vertical
@@ -631,14 +642,15 @@ command-stream/register differential
 tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
-Open: remaining JIT image/device operators (static literal/bound `image`
-dictionaries now bake; dynamic dictionaries and the rasterizer hook stay
-VM-only), over-budget width tables, vertical glyph variants and complex
-shaping (Canvas2D run batching and glyph-metric text clip boxes are in
-place); knockout/CMYK transparency groups and DisplayList/LayoutPage parity
-(VM text `LayoutPage` plus path/text `DisplayList` output slices exist; text
-inside tiling/soft-mask cells, clip-mode `EndText` boundaries and broader
-differential tests remain open); broader Ghostscript differential/fuzz
+Open: remaining JIT runtime image/device forms (`repeat`/`loop` images,
+dynamic-`exec` image dispatch, runtime image dictionaries, host
+image-decoder/rasterizer hook, PostScript file-table host I/O, boolean
+provenance after arbitrary stack ops in dynamic helpers); vertical glyph
+variants and complex shaping (Canvas2D run batching and glyph-metric text clip
+boxes are in place); knockout/CMYK transparency groups and DisplayList/LayoutPage
+parity (VM text `LayoutPage`, top-level and cell text `DisplayList`, `EndText`
+boundaries and FontMetrics encoding metadata are in place; non-text cell ops
+and broader differential tests remain open); broader Ghostscript differential/fuzz
 coverage (the expanded suite has 2 documented ignored engine/reference gaps;
 dictionary `maxlength` capacity, `store` operand order, negative-half `round`
 and `exit` inside `for`/`forall` now match Ghostscript,

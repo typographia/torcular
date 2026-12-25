@@ -1710,3 +1710,157 @@ fn vm_and_jit_agree_on_generated_sparse_font_programs() {
         }
     }
 }
+
+#[test]
+fn vm_and_jit_agree_on_generated_runtime_image_dictionaries() {
+    let mut rng = Rng(0x7a31_c5e9_2d48_91b6);
+    for case in 0..48 {
+        let width = 1 + rng.below(4);
+        let height = 1 + rng.below(3);
+        let components = if rng.below(4) == 0 { 3 } else { 1 };
+        let color_space = if components == 3 {
+            "/DeviceRGB"
+        } else {
+            "/DeviceGray"
+        };
+        let bytes: Vec<u8> = (0..width * height * components)
+            .map(|_| rng.below(256) as u8)
+            .collect();
+        let data_hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let matrix = format!(
+            "[{} {} {} {} {} {}]",
+            (rng.below(5) as i32 - 2) as f32 * 0.5,
+            (rng.below(5) as i32 - 2) as f32 * 0.25,
+            (rng.below(5) as i32 - 2) as f32 * 0.5,
+            (rng.below(5) as i32 - 2) as f32 * 0.25,
+            (rng.below(21) as i32 - 10) as f32,
+            (rng.below(21) as i32 - 10) as f32,
+        );
+        let dict = format!(
+            "<< /Width {width} /Height {height} /BitsPerComponent 8 /ColorSpace {color_space} /DataSource <{data_hex}> /ImageMatrix {matrix} >>"
+        );
+        let source = match rng.below(7) {
+            0 => format!(
+                "/d 1 dict def d /Width {width} put d /Height {height} put d /BitsPerComponent 8 put d /ColorSpace {color_space} put d /DataSource <{data_hex}> put d /ImageMatrix {matrix} put /d load image"
+            ),
+            1 => format!(
+                "1 dict dup /Width {width} put dup /Height {height} put dup /BitsPerComponent 8 put dup /ColorSpace {color_space} put dup /DataSource <{data_hex}> put dup /ImageMatrix {matrix} put image"
+            ),
+            2 => format!("{dict} dup /Width {width} put image"),
+            3 => format!("true {{ {dict} image }} if"),
+            4 => format!("2 {{ {dict} image }} repeat"),
+            5 => format!("/p {{ {dict} image }} def /p load exec /p load exec"),
+            _ => format!("1 1 2 {{ pop {dict} image }} for"),
+        };
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let (vm_commands, vm_host) = vm_state_with_fonts(&source, mode, &[]);
+            let (jit_commands, jit_host) = jit_state_with_fonts(&source, mode, &[]);
+            assert_eq!(
+                jit_commands.len(),
+                vm_commands.len(),
+                "case {case} mode {mode:?} command count\nsource: {source}"
+            );
+            for (index, (vm_command, jit_command)) in
+                vm_commands.iter().zip(jit_commands.iter()).enumerate()
+            {
+                assert_eq!(
+                    jit_command.0, vm_command.opcode,
+                    "case {case} mode {mode:?} command {index} opcode\nsource: {source}"
+                );
+                assert_eq!(
+                    jit_command.2.map(f32::to_bits),
+                    vm_command.args.map(f32::to_bits),
+                    "case {case} mode {mode:?} command {index} args\nsource: {source}"
+                );
+            }
+            for (register, (vm_value, jit_value)) in HostRegister::ALL
+                .iter()
+                .zip(vm_host.iter().zip(jit_host.iter()))
+            {
+                assert_eq!(
+                    jit_value.to_bits(),
+                    vm_value.to_bits(),
+                    "case {case} mode {mode:?} register {register:?}\nsource: {source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_large_font_width_tables() {
+    let mut rng = Rng(0x63b8_41d2_9f0a_7e5c);
+    for case in 0..8 {
+        let mode = if case % 2 == 0 {
+            VmMode::Type4
+        } else {
+            VmMode::PostScript
+        };
+        let fonts = if case < 4 {
+            let default_width = if case % 2 == 0 { 0.0 } else { 0.25 };
+            let mut widths = vec![default_width; 65_536];
+            for index in 0..widths.len() {
+                if (index + case) % 3 == 0 {
+                    widths[index] = (rng.below(7) as f32 - 2.0) * 0.25;
+                }
+            }
+            vec![(
+                1,
+                FontMetrics::new_with_code_bytes(widths, default_width, 2),
+            )]
+        } else {
+            let mut overrides = Vec::with_capacity(12_000);
+            for index in 0..12_000u32 {
+                let code = 0x0100 + index * 3 + rng.below(2) as u32;
+                let width = (rng.below(9) as f32 - 2.0) * 0.25;
+                overrides.push((code, width));
+            }
+            vec![(
+                1,
+                FontMetrics::new_with_code_bytes(vec![0.0; 256], 0.25, 2)
+                    .with_width_overrides(overrides),
+            )]
+        };
+        let mut bytes = Vec::new();
+        for _ in 0..8 {
+            let code = if case < 4 {
+                rng.below(65_536) as u16
+            } else {
+                (0x0100 + rng.below(12_000) as u32 * 3) as u16
+            };
+            bytes.extend_from_slice(&code.to_be_bytes());
+        }
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let source = format!("1 setfontid 10 setfontsize 1 0 0 1 5 6 settextmatrix <{hex}> show");
+        let (vm_commands, vm_host) = vm_state_with_fonts(&source, mode, &fonts);
+        let (jit_commands, jit_host) = jit_state_with_fonts(&source, mode, &fonts);
+        assert_eq!(
+            jit_commands.len(),
+            vm_commands.len(),
+            "case {case} mode {mode:?} command count\nsource: {source}"
+        );
+        for (index, (vm_command, jit_command)) in
+            vm_commands.iter().zip(jit_commands.iter()).enumerate()
+        {
+            assert_eq!(
+                jit_command.0, vm_command.opcode,
+                "case {case} mode {mode:?} command {index} opcode\nsource: {source}"
+            );
+            assert_eq!(
+                jit_command.2.map(f32::to_bits),
+                vm_command.args.map(f32::to_bits),
+                "case {case} mode {mode:?} command {index} args\nsource: {source}\nvm: {vm_command:?}\njit: {jit_command:?}"
+            );
+        }
+        for (register, (vm_value, jit_value)) in HostRegister::ALL
+            .iter()
+            .zip(vm_host.iter().zip(jit_host.iter()))
+        {
+            assert_eq!(
+                jit_value.to_bits(),
+                vm_value.to_bits(),
+                "case {case} mode {mode:?} register {register:?}\nsource: {source}"
+            );
+        }
+    }
+}
