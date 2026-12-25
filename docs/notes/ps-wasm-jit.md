@@ -289,10 +289,12 @@ Runtime `repeat`, `loop`, `for`, `forall` and `stopped` are supported through
 
 - `loop` is driven by an internal `LoopProc` helper with a runtime loop-depth
   and exit-target pair.  `exit` in a dynamically dispatched procedure sets the
-  innermost dynamic loop target and unwinds helper calls; the loop driver
-  clears the signal and breaks.  Nested dynamic loops target the innermost one,
-  matching the VM's `ExecFrame::Loop` truncation.  Exit outside any dynamic
-  loop is a Type 4 no-op and a PostScript `EVAL_ERROR_TYPE`.
+  exit target to the innermost dynamic loop depth; `LoopProc` and the inline
+  `for`/`forall` drivers consume a matching target, unwind their loop-depth
+  counter and leave the loop, matching the VM's `ExecFrame::Loop` / `For` /
+  `Forall` truncation.  Nested dynamic loops target the innermost one.  Exit
+  outside any dynamic loop is a Type 4 no-op and a PostScript
+  `EVAL_ERROR_TYPE`.
 - `for` runs with the same numeric current/step/limit conditions as the static
   path, pushing the current value before each body call.
 - `forall` snapshots the collection at loop start, matching the VM, so

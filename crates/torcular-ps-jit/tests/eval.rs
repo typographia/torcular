@@ -2291,6 +2291,32 @@ fn runtime_procedure_commands_match_vm_in_both_modes() {
 }
 
 #[test]
+fn exit_in_for_and_forall_matches_vm_in_both_modes() {
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_eq!(
+            eval_for_mode(
+                "{0 1 1 5 {dup 3 eq {pop exit} if add} for}",
+                1,
+                1,
+                &[0.0],
+                mode,
+            ),
+            vec![3.0]
+        );
+        assert_eq!(
+            eval_for_mode(
+                "{0 [1 2 3] {dup 2 eq {pop exit} if add} forall}",
+                1,
+                1,
+                &[0.0],
+                mode,
+            ),
+            vec![1.0]
+        );
+    }
+}
+
+#[test]
 fn runtime_procedure_failures_return_error_codes() {
     for mode in [VmMode::Type4, VmMode::PostScript] {
         let (status, _) =

@@ -565,8 +565,8 @@ codec-image masks/non-device colour spaces; conservative glyph-box
 approximation for
 text clipping modes 4-7 (shared with the page renderer); knockout/CMYK
 transparency groups and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
-coverage (the expanded suite has 5 documented ignored engine/reference gaps;
-negative-half `round` now matches Ghostscript's `floor(x + 0.5)`)
+coverage (the expanded suite has 4 documented ignored engine/reference gaps;
+negative-half `round` and `exit` inside `for`/`forall` now match Ghostscript)
 and the pre-existing Adobe PubSec encryption gate (now classified as
 `encryption-key-required` when references also fail without a key; CLI
 text/layout/render/xfa honor `--pubsec-key`).
