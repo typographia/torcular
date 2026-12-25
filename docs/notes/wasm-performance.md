@@ -604,3 +604,39 @@ Remaining page-175 display build cost is dominated by parsing the page's seven
 embedded Type1 programs (about 190 KB of PFA data) and the shared page-resource
 setup rather than glyph outline generation; the raster path is a secondary
 ~11-14 ms.
+
+## Lazy legacy-font parsing and content-addressed cache (2026-12-25)
+
+Cold page-175 display build was dominated by `Font::from_dict_with_search`
+parsing the seven embedded Type1 PFA programs (~190 KB) before the page ran.
+The legacy Type1/CFF program cells are now lazy `OnceLock`s: page setup and
+text-only/unused-font paths parse nothing, while encoding overlays, outline
+generation and `render_face` resolve the program on first use.  Parsed
+programs live in a bounded process-wide content-addressed cache keyed by
+`kind + raw length + FxHasher64 + FNV-1a64` over the raw font bytes (64
+entries / 4 MiB estimated, FIFO eviction); `clearCache("all")` and the new
+`clear_legacy_font_cache()` clear it.  The Type1 hot path uses a byte-based
+parser that avoids stet's repeated lossy full-header string conversions and
+extra decrypt copy, falling back to stet for non-UTF-8 headers/errors and
+verified field-for-field identical on bundled MM fixtures and all seven
+page-175 PFA programs.
+
+Native A/B on `hitchhikersguide.pdf` page 175 (interleaved 7 fresh-document
+pairs, dev profile with `DEBUG=0`, `prepare_page(175)`):
+
+- eager stet parse, no cache: median **58.15 ms**
+- lazy + fast parser, cache cleared per sample: median **49.48 ms** (-8.7 ms,
+  -14.9%)
+- lazy + fast parser, shared process cache: median **41.17 ms** (-17.0 ms,
+  -29.2%)
+
+Cold `page_fonts_with_search` setup dropped from ~37-45 ms to ~17-22 ms
+(only the two small fonts needing builtin encoding parse during setup), and
+first parse of the four large hikers fonts dropped from ~18.9 ms to ~9.1 ms.
+Browser cold jump on the integrated build (3 runs while the machine was
+heavily loaded, load average ~24): click-to-visible **38.3-52.5 ms**, text
+**51.6-66.6 ms**, `displayBuildMs` **24.4-35.1 ms**, `rasterMs`
+**11.0-13.6 ms**; scanned page 2 was **87.9 ms** visible with 83.6 ms raster.
+The browser run is load-noisy, so the native A/B above is the reliable
+measurement of this change; the next cold-page display-build cost is still
+page font/resource parsing under `clearCache("all")`.

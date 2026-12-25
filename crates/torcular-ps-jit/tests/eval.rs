@@ -2496,14 +2496,130 @@ fn showimageid_matches_vm_with_context_and_commands() {
     }
 }
 
+fn vm_image_specs(
+    source: &str,
+    mode: VmMode,
+    context: Option<&ContextRegisters>,
+) -> (Vm<()>, Vec<u32>) {
+    let tokens = parse_ps_program(source).expect("parse image VM source");
+    let program = compile_program(&tokens);
+    let mut vm = match mode {
+        VmMode::PostScript => Vm::<()>::default(),
+        VmMode::Type4 => Vm::new_type4(),
+    };
+    if let Some(context) = context {
+        for register in ContextRegister::ALL {
+            vm.write_context(register, context.read(register));
+        }
+    }
+    vm.push(Value::Number(0.0));
+    vm.push_compiled(program);
+    let outcome = vm.run().expect("run VM image source");
+    assert!(matches!(
+        outcome,
+        RunOutcome::Completed | RunOutcome::PageBoundary
+    ));
+    let ids = vm
+        .host_commands()
+        .iter()
+        .filter(|command| command.opcode == HostCommandOpcode::ShowImage as u16)
+        .map(|command| command.args[0] as u32)
+        .collect();
+    (vm, ids)
+}
+
 #[test]
-fn image_dictionary_operator_is_rejected_for_vm_fallback() {
-    let source = "<< /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image";
-    for mode in [VmMode::Type4, VmMode::PostScript] {
-        assert!(matches!(
-            compile_with_mode(source, 1, 1, MemoryMode::Owned, mode),
-            Err(Error::Unsupported(_))
-        ));
+fn image_dictionary_matches_vm_in_both_modes() {
+    let mut context = ContextRegisters::default();
+    context.write(ContextRegister::MatrixA, 2.0);
+    context.write(ContextRegister::MatrixB, 0.5);
+    context.write(ContextRegister::MatrixC, -0.25);
+    context.write(ContextRegister::MatrixD, 3.0);
+    context.write(ContextRegister::MatrixE, 14.0);
+    context.write(ContextRegister::MatrixF, -6.0);
+    let sources = [
+        "<< /Width 2 /Height 2 /BitsPerComponent 8 /DataSource (abcd) /ImageMatrix [1 2 3 4 5 6] >> image",
+        "<< /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (\\000\\100\\200\\377) /ColorSpace /DeviceGray >> image",
+        "<< /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceRGB /DataSource (\\377\\000\\000) /ImageMatrix [1 0 0 1 10 20] >> image",
+        "<< /Width 8 /Height 1 /ImageMask true /DataSource <80> /ImageMatrix [2 0 0 2 10 20] >> image",
+        "/im << /Width 2 /Height 2 /BitsPerComponent 8 /DataSource (abcd) /ImageMatrix [1 0 0 1 3 4] >> def im image",
+        "/im << /Width 2 /Height 2 /BitsPerComponent 8 /DataSource (abcd) /ImageMatrix [1 0 0 1 3 4] >> def /im load image",
+        "/p { << /Width 2 /Height 2 /BitsPerComponent 8 /DataSource (abcd) /ImageMatrix [1 0 0 1 3 4] >> image } def /p load exec",
+        "/p { << /Width 2 /Height 2 /BitsPerComponent 8 /DataSource (abcd) /ImageMatrix [1 0 0 1 3 4] >> image } def p",
+        "/im << /Width 2 /Height 2 /BitsPerComponent 8 /DataSource (abcd) /ImageMatrix [1 0 0 1 3 4] >> def /p { im image } def /p load exec",
+        "<< /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (a) /ImageMatrix [1 0 0 1 0 0] /Filter /DCTDecode >> image << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (b) /ImageMatrix [1 0 0 1 1 1] >> image",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts_and_context(source, mode, &[], Some(&context));
+            let tokens = parse_ps_program(source).expect("parse image source");
+            let program = compile_program(&tokens);
+            let compiled =
+                compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+                    .expect("compile image dictionary");
+            let (vm, show_ids) = vm_image_specs(source, mode, Some(&context));
+            assert_eq!(
+                compiled
+                    .images
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .collect::<Vec<_>>(),
+                show_ids,
+                "baked image ids mismatch for {mode:?}\nsource: {source}"
+            );
+            assert_eq!(compiled.images.len(), show_ids.len());
+            for (image_id, spec) in &compiled.images {
+                assert_eq!(
+                    vm.image_spec(*image_id),
+                    Some(spec),
+                    "image spec mismatch for id {image_id} in {mode:?}\nsource: {source}"
+                );
+            }
+        }
+    }
+
+    let source = "<< /Width 2 /Height 2 /BitsPerComponent 8 /DataSource (abcd) /ImageMatrix [1 2 3 4 5 6] >> image";
+    let tokens = parse_ps_program(source).expect("parse image page source");
+    let program = Arc::new(torcular_content::ps_ir::compile_tokens(&tokens));
+    let content = compile_page_content_with_mode_and_fonts(
+        Arc::clone(&program),
+        1,
+        1,
+        MemoryMode::Owned,
+        context,
+        VmMode::PostScript,
+        &[],
+    )
+    .expect("compile image page content");
+    assert_eq!(content.images().len(), 1);
+    let bytes = content.encode().expect("encode image page content");
+    let decoded = PageContent::decode(&bytes).expect("decode image page content");
+    assert_eq!(decoded.images(), content.images());
+    let restored = restore_page_content(&decoded).expect("restore image page content");
+    assert_eq!(restored.images, content.images());
+}
+
+#[test]
+fn unsupported_image_dictionaries_are_rejected_for_vm_fallback() {
+    let sources = [
+        "<< /Width 1 /Height 1 /BitsPerComponent 8 /DataSource 5 >> image",
+        "<< /ImageMask true /Width 8 /Height 1 /DataSource (x) /SMask (y) >> image",
+        "<< /Width 1 /Height 1 /BitsPerComponent 3 /DataSource (x) >> image",
+        "1 << /Width exch /Height 1 /BitsPerComponent 8 /DataSource (x) >> image",
+        "/d 1 dict def /d /Width 1 put /d /Height 1 put /d /BitsPerComponent 8 put /d /DataSource (x) put /d load image",
+        "/p { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } def /p load exec /p load exec",
+        "true { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } if",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert!(
+                matches!(
+                    compile_with_mode(source, 1, 1, MemoryMode::Owned, mode),
+                    Err(Error::Unsupported(_))
+                ),
+                "expected image rejection for {source} in {mode:?}"
+            );
+        }
     }
 }
 

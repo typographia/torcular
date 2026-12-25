@@ -1354,6 +1354,104 @@ fn vm_and_jit_agree_on_generated_showimageid_programs() {
 }
 
 #[test]
+fn vm_and_jit_agree_on_generated_image_dictionary_programs() {
+    let mut rng = Rng(0x51a4_9c7e_2f10_8b3d);
+    for case in 0..32 {
+        let image_mask = case % 5 == 0;
+        let (width, height, bits, components, data, matrix) = if image_mask {
+            let width = 8usize;
+            let height = 1 + rng.below(3);
+            let bytes: Vec<u8> = (0..height).map(|_| rng.below(256) as u8).collect();
+            let matrix = [
+                (rng.below(5) as i32 - 2) as f32 * 0.5,
+                (rng.below(5) as i32 - 2) as f32 * 0.25,
+                (rng.below(5) as i32 - 2) as f32 * 0.5,
+                (rng.below(5) as i32 - 2) as f32 * 0.25,
+                (rng.below(21) as i32 - 10) as f32,
+                (rng.below(21) as i32 - 10) as f32,
+            ];
+            (width, height, 1usize, 1usize, bytes, Some(matrix))
+        } else {
+            let bits = [1usize, 2, 4, 8][rng.below(4)];
+            let width = if bits < 8 { 8 } else { 1 + rng.below(4) };
+            let height = 1 + rng.below(4);
+            let components = if bits == 8 && rng.below(3) == 0 { 3 } else { 1 };
+            let bytes_per_row = (width * (components * bits) + 7) / 8;
+            let bytes: Vec<u8> = (0..bytes_per_row * height)
+                .map(|_| rng.below(256) as u8)
+                .collect();
+            let matrix = if rng.below(4) == 0 {
+                None
+            } else {
+                Some([
+                    (rng.below(5) as i32 - 2) as f32 * 0.5,
+                    (rng.below(5) as i32 - 2) as f32 * 0.25,
+                    (rng.below(5) as i32 - 2) as f32 * 0.5,
+                    (rng.below(5) as i32 - 2) as f32 * 0.25,
+                    (rng.below(21) as i32 - 10) as f32,
+                    (rng.below(21) as i32 - 10) as f32,
+                ])
+            };
+            (width, height, bits, components, bytes, matrix)
+        };
+        let data_hex: String = data.iter().map(|byte| format!("{byte:02x}")).collect();
+        let matrix_field = match matrix {
+            Some(matrix) => format!(
+                " /ImageMatrix [{} {} {} {} {} {}]",
+                matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]
+            ),
+            None => String::new(),
+        };
+        let source = if image_mask {
+            format!(
+                "<< /ImageMask true /Width {width} /Height {height} /DataSource <{data_hex}>{matrix_field} >> image"
+            )
+        } else {
+            let color_space = if components == 3 {
+                "/DeviceRGB"
+            } else {
+                "/DeviceGray"
+            };
+            format!(
+                "<< /Width {width} /Height {height} /BitsPerComponent {bits} /ColorSpace {color_space} /DataSource <{data_hex}>{matrix_field} >> image"
+            )
+        };
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let (vm_commands, vm_host) = vm_state_with_fonts(&source, mode, &[]);
+            let (jit_commands, jit_host) = jit_state_with_fonts(&source, mode, &[]);
+            assert_eq!(
+                jit_commands.len(),
+                vm_commands.len(),
+                "case {case} mode {mode:?} command count\nsource: {source}"
+            );
+            for (index, (vm_command, jit_command)) in
+                vm_commands.iter().zip(jit_commands.iter()).enumerate()
+            {
+                assert_eq!(
+                    jit_command.0, vm_command.opcode,
+                    "case {case} mode {mode:?} command {index} opcode\nsource: {source}"
+                );
+                assert_eq!(
+                    jit_command.2.map(f32::to_bits),
+                    vm_command.args.map(f32::to_bits),
+                    "case {case} mode {mode:?} command {index} args\nsource: {source}"
+                );
+            }
+            for (register, (vm_value, jit_value)) in HostRegister::ALL
+                .iter()
+                .zip(vm_host.iter().zip(jit_host.iter()))
+            {
+                assert_eq!(
+                    jit_value.to_bits(),
+                    vm_value.to_bits(),
+                    "case {case} mode {mode:?} register {register:?}\nsource: {source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn vm_and_jit_agree_on_nested_forall_snapshot_mutation() {
     let mut rng = Rng(0xabcd_1357_2468_900d);
     let values = [0.0f32, 1.0, -2.0, 3.5, -0.5, 2.25, -4.0, 0.75];

@@ -131,9 +131,16 @@ results.
       `SetTextMatrix` snapshot beyond the exact `ShowText` range), and `/W2` vertical
       origins/horizontal fallback widths are baked for vertical `show`;
       unknown font ids without baked metrics match the VM's single-byte
-      zero-width `show`/`setfont`; remaining JIT gaps are the `image`
-      dictionary operator, over-budget width tables and image/device
-      operators.
+      zero-width `show`/`setfont`.  Statically known PostScript `image`
+      dictionaries (literal or bound via `def`/`load`, including image masks,
+      filters, decode arrays and static `/ImageMatrix` values, plus sequential
+      top-level sites and procedures executed once) are now baked through the
+      shared VM image decoder and emit VM-identical `ShowImage` commands and
+      image tables in both `VmMode::Type4` and `VmMode::PostScript`; dynamic or
+      mutated dictionaries, images in conditionals/loops/re-executed
+      procedures, malformed dictionaries and the host rasterizer hook still
+      reject to VM.  Remaining JIT gaps are over-budget width tables, dynamic
+      runtime image dictionaries and remaining image/device operators.
 
 ## Phase 2 — PostScript graphics/device operators
 
@@ -443,8 +450,19 @@ the legacy `interp` path.
       per-glyph `SetTextMatrix` snapshots for wide shows, `group()` runs), and
       `ps_vm::display_list_from_page_content` converts VM path/paint host
       commands into `DrawOp::Path` with CTM-transformed micro-point segments,
-      fill/stroke colours/alphas, line/dash style and blend mode.  Text in
-      the display list remains an error/fallback; raw/DCT/JPX/CCITT/JBIG2
+      fill/stroke colours/alphas, line/dash style and blend mode.  `ShowText`
+      and `ShowTextWide` now convert too (embedded TrueType/OpenType/Type1/CFF
+      programs and unembedded standard-width fallback fonts, render modes
+      0-7, wide/per-glyph matrices, vertical metrics, fill/stroke patterns,
+      alpha/blend and active clip/group/soft-mask nesting), with the text
+      converter isolated in `ps_vm/output/text.rs`; text inside tiling-pattern
+      or soft-mask cell command lists still rejects to legacy fallback, and
+      clip-mode text (4-7) flushes at the next non-text host command because
+      the protocol has no `EndText` event, so multiple text objects separated
+      only by `SetTextMatrix` can differ from legacy.  `FontMetrics` also
+      lacks base-name/flags, CMap/CIDToGID and `/Differences` glyph-name data,
+      so composite non-Identity CMaps and Type1 Differences can fall back to
+      identity/built-in encoding.  Raw/DCT/JPX/CCITT/JBIG2
       images with coverage/range alpha metadata become `DrawOp::Image`, `sh`
       shadings become `DrawOp::Shading`, fill/stroke shading and tiling
       patterns become clipped `DrawOp::Shading`/`DrawOp::TilingPattern` ops
@@ -454,9 +472,10 @@ the legacy `interp` path.
       to the group, and every group frame restores the invocation mask, `q`/`Q`-scoped clip paths
       become `DrawOp::Clip`, and active soft masks wrap path/image/shading
       marks with `DrawOp::SoftMask` (path/image mask cells converted).  Page-level differential tests compare
-      VM `LayoutPage` text glyphs/positions/advances and VM path `DisplayList`
-      ops against the legacy `Interpreter` on simple PDF pages; broader
-      differential corpus and text in the display list remain open.
+      VM `LayoutPage` text glyphs/positions/advances and VM `DisplayList`
+      path/text ops against the legacy `Interpreter` on simple PDF pages;
+      broader differential corpus, nested-cell text and the remaining
+      protocol/font-metadata gaps remain open.
 - [ ] Keep legacy `interp` as semantic reference until corpus parity; add
       page-level differential tests.
 - [ ] Acceptance: PDF corpus raster/text gates pass with VM path; legacy
@@ -612,12 +631,14 @@ command-stream/register differential
 tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
-Open: JIT `image` dictionary operator and remaining image/device operators;
-vertical glyph variants and complex shaping (Canvas2D run batching and
-glyph-metric text clip boxes are in place); knockout/CMYK
-transparency groups and DisplayList/LayoutPage parity (VM text
-`LayoutPage` and path `DisplayList` output slices exist; remaining ops and
-differential tests are open); broader Ghostscript differential/fuzz
+Open: remaining JIT image/device operators (static literal/bound `image`
+dictionaries now bake; dynamic dictionaries and the rasterizer hook stay
+VM-only), over-budget width tables, vertical glyph variants and complex
+shaping (Canvas2D run batching and glyph-metric text clip boxes are in
+place); knockout/CMYK transparency groups and DisplayList/LayoutPage parity
+(VM text `LayoutPage` plus path/text `DisplayList` output slices exist; text
+inside tiling/soft-mask cells, clip-mode `EndText` boundaries and broader
+differential tests remain open); broader Ghostscript differential/fuzz
 coverage (the expanded suite has 2 documented ignored engine/reference gaps;
 dictionary `maxlength` capacity, `store` operand order, negative-half `round`
 and `exit` inside `for`/`forall` now match Ghostscript,
