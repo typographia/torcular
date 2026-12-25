@@ -625,7 +625,11 @@ Still open:
   `FONT_CODE_GLOBAL_BASE=9`, `DataCountSection`/`MemoryInit` and bulk-memory
   enabled); runtime `define_font` changes and host image-decoder/rasterizer
   hooks remain VM-only.  Statically known `image` dictionaries are baked;
-  runtime images in `repeat`/`loop`, dynamic-`exec` image dispatch, boolean
-  provenance after arbitrary stack ops in dynamic helpers, and the PostScript
-  file-table host interface remain gaps.
+  bounded `repeat`/`loop` runtime images (stack-neutral/static-exit bodies),
+  bounded literal-recursion image dispatch, same-spec dynamic-procedure image
+  dispatch and arbitrary-stack/container runtime booleans (NaN-boxed tag type
+  0) now match VM; mutated runtime image dictionaries, differing image specs
+  at one sequential id, state-mutating/unresolved dynamic repeat bodies, and
+  the PostScript file-table host interface remain gaps (all 16 file operators
+  reject at compile time).
 - Full Ghostscript/PostScript remains out of scope.

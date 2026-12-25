@@ -141,12 +141,16 @@ results.
       data-segment tables (`DataCountSection`/`MemoryInit`, scratch raised to
       2.75 MiB with `FONT_DATA_GLOBAL`/`IMAGE_COUNTER_GLOBAL`/
       `FONT_CODE_GLOBAL_BASE`), and boolean `setfont`/dynamic-procedure parity
-      is covered.  Images inside `repeat`/`loop`, dynamic-`exec` image
-      dispatch, runtime or mutated dictionaries, malformed dictionaries,
-      boolean provenance after arbitrary stack ops in dynamic helpers, the
-      host image-decoder/rasterizer hook and the PostScript file-table host
-      interface still reject to VM; remaining JIT gaps are those dynamic
-      runtime image/device forms and file-table host I/O.
+      is covered.  Runtime images inside bounded `repeat`/`loop` bodies with
+      stack-neutral state/static exits and bounded literal-recursion dispatch,
+      same-spec dynamic-procedure image dispatch, and runtime booleans carried
+      through arbitrary stack/container/procedure movement (NaN-boxed tag type
+      0, `UnboxNumber` helper) now match VM in both modes.  Mutated runtime
+      image dictionaries, differing image specs at the same sequential id,
+      state-mutating/unresolved dynamic repeat bodies, the host
+      image-decoder/rasterizer hook and PostScript file-table host I/O (all 16
+      file operators reject at compile time; no host file-table memory/import
+      channel exists) remain VM fallbacks.
 
 ## Phase 2 — PostScript graphics/device operators
 
@@ -435,7 +439,10 @@ the legacy `interp` path.
       visibility flags, `/Rect`/`/BBox`/`/Matrix`, `/AS` state, page rotation
       and OCG filtering.  Lab custom whitepoints and ICC/Cal profile
       conversion remain rejected/approximated; generated FreeText and widget
-      appearances (including Type3 `/DA` fonts) now lower.
+      appearances (including Type3 `/DA` fonts) now lower; knockout
+      form/page/annotation groups and DeviceCMYK groups (two ink passes, image
+      marks) are lowered, while ICCBased CMYK groups, CMYK shadings/masks,
+      nested CMYK groups and non-DeviceCMYK marks reject to legacy.
 - [ ] Full PDF content lowering to VM tokens/dictionaries (Ghostscript-style
       PDF interpreter model), including colour spaces, ExtGState, fonts,
       images and resource dictionaries on `dicts`.
@@ -443,7 +450,7 @@ the legacy `interp` path.
       slice (inline lowering with bounded recursion; annotation visibility,
       placement, state and resources), generated vector annotation
       appearances, and generated FreeText/widget appearances (including Type3
-      fonts).  Knockout/CMYK transparency groups remain out of scope; full VM
+      fonts), plus knockout and DeviceCMYK transparency groups.  Full VM
       execution frames without Rust recursion remain under the next bullet.
 - [ ] Resource scopes, graphics-state stack and Forms as VM execution frames
       (no Rust recursion).  Colour-space/ExtGState/Form lowering is inlined at
@@ -471,9 +478,13 @@ the legacy `interp` path.
       embedded CMap source→CID maps, CID→GID and identity/UTF-16/standard-CID
       flags (PSVC 21 / PSPS 18 / PSPC 20), covering unembedded substitute
       selection, Differences and composite CMaps/CIDToGID in the display-list
-      converter.  Non-text cell operations (groups/images/shadings inside
-      tiling or soft-mask cells) still reject to legacy fallback, as do
-      unregistered fonts; knockout/CMYK transparency groups remain open.
+      converter.  Tiling/soft-mask cells now also convert nested groups,
+      images, fill/stroke, shadings, tiling patterns, soft masks and CMYK
+      groups; unregistered fonts and the unsupported CMYK/ICC/shading/mask
+      combinations above still reject to legacy.  Knockout groups use
+      `BeginGroup` flag bit 3 and CMYK ink-pass groups flag bit 4 (append-only
+      args, no format-version change); `ps_vm/output/text.rs` and
+      `ps_vm/output.rs` stay under the lint file-size caps via helper modules.
       Raw/DCT/JPX/CCITT/JBIG2
       images with coverage/range alpha metadata become `DrawOp::Image`, `sh`
       shadings become `DrawOp::Shading`, fill/stroke shading and tiling
@@ -642,15 +653,15 @@ command-stream/register differential
 tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
-Open: remaining JIT runtime image/device forms (`repeat`/`loop` images,
-dynamic-`exec` image dispatch, runtime image dictionaries, host
-image-decoder/rasterizer hook, PostScript file-table host I/O, boolean
-provenance after arbitrary stack ops in dynamic helpers); vertical glyph
-variants and complex shaping (Canvas2D run batching and glyph-metric text clip
-boxes are in place); knockout/CMYK transparency groups and DisplayList/LayoutPage
-parity (VM text `LayoutPage`, top-level and cell text `DisplayList`, `EndText`
-boundaries and FontMetrics encoding metadata are in place; non-text cell ops
-and broader differential tests remain open); broader Ghostscript differential/fuzz
+Open: remaining JIT runtime image/device forms (mutated runtime image
+dictionaries, differing image specs at the same sequential id, state-mutating
+or unresolved dynamic repeat bodies, host image-decoder/rasterizer hook,
+PostScript file-table host I/O); vertical glyph variants and complex shaping
+(Canvas2D run batching and glyph-metric text clip boxes are in place);
+broader DisplayList/LayoutPage parity (VM text `LayoutPage`, top-level and cell
+text/non-text `DisplayList`, knockout + DeviceCMYK groups, `EndText` boundaries
+and FontMetrics metadata are in place; unsupported CMYK group combinations and
+broader differential tests remain open); broader Ghostscript differential/fuzz
 coverage (the expanded suite has 2 documented ignored engine/reference gaps;
 dictionary `maxlength` capacity, `store` operand order, negative-half `round`
 and `exit` inside `for`/`forall` now match Ghostscript,

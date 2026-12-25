@@ -1317,11 +1317,12 @@ fn tagged_heap_edge_cases() {
     );
 }
 
-fn vm_page_state_with_fonts_and_context(
+fn vm_page_state_with_fonts_and_context_input(
     source: &str,
     mode: VmMode,
     fonts: &[(u32, FontMetrics)],
     context: Option<&ContextRegisters>,
+    input: f32,
 ) -> (Vec<HostCommand>, Vec<f32>, Vec<f32>) {
     let tokens = parse_ps_program(source).expect("parse VM page source");
     let program = compile_program(&tokens);
@@ -1337,7 +1338,7 @@ fn vm_page_state_with_fonts_and_context(
     for (id, metrics) in fonts {
         vm.define_font(*id, metrics.clone());
     }
-    vm.push(Value::Number(0.0));
+    vm.push(Value::Number(input));
     vm.push_compiled(program);
     let outcome = vm.run().expect("run VM page program");
     assert!(
@@ -1463,14 +1464,24 @@ fn assert_page_state_matches_with_fonts_and_context(
     fonts: &[(u32, FontMetrics)],
     context: Option<&ContextRegisters>,
 ) {
+    assert_page_state_matches_input(source, mode, fonts, context, 0.0);
+}
+
+fn assert_page_state_matches_input(
+    source: &str,
+    mode: VmMode,
+    fonts: &[(u32, FontMetrics)],
+    context: Option<&ContextRegisters>,
+    input: f32,
+) {
     let tokens = parse_ps_program(source).expect("parse page source");
     let program = compile_program(&tokens);
     let compiled = compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, fonts)
         .expect("compile");
     let (vm_commands, vm_context, vm_host) =
-        vm_page_state_with_fonts_and_context(source, mode, fonts, context);
+        vm_page_state_with_fonts_and_context_input(source, mode, fonts, context, input);
     let (jit_commands, jit_context, jit_host) =
-        jit_page_state_with_context(&compiled, 1, 1, &[0.0], context);
+        jit_page_state_with_context(&compiled, 1, 1, &[input], context);
     assert_eq!(
         jit_commands.len(),
         vm_commands.len(),
@@ -2829,11 +2840,57 @@ fn postscript_file_operators_reject_without_host_file_table() {
         );
         assert!(compile_with_mode(source, 1, 1, MemoryMode::Owned, VmMode::Type4).is_ok());
     }
-    for source in ["(%stdout) (w) file", "currentfile"] {
-        for mode in [VmMode::Type4] {
-            assert_page_state_matches(source, mode);
+    // Every VM file operator is rejected in PostScript mode with the precise
+    // host-interface reason; Type 4 keeps the VM's safe no-op shape.
+    for operator in [
+        "file",
+        "closefile",
+        "read",
+        "readline",
+        "readstring",
+        "readhexstring",
+        "write",
+        "writestring",
+        "writehexstring",
+        "flushfile",
+        "fileposition",
+        "setfileposition",
+        "status",
+        "currentfile",
+        "deletefile",
+        "renamefile",
+    ] {
+        match compile_with_mode(operator, 1, 1, MemoryMode::Owned, VmMode::PostScript) {
+            Err(Error::Unsupported(message)) => {
+                assert!(
+                    message.contains(operator) && message.contains("file-table host interface"),
+                    "unexpected rejection message for {operator}: {message}"
+                );
+            }
+            other => panic!("expected PostScript file rejection for {operator}: {other:?}"),
         }
+        assert!(
+            compile_with_mode(operator, 1, 1, MemoryMode::Owned, VmMode::Type4).is_ok(),
+            "Type 4 file operator {operator} should compile"
+        );
+        assert_page_state_matches(operator, VmMode::Type4);
     }
+    for source in ["(%stdout) (w) file", "currentfile"] {
+        assert_page_state_matches(source, VmMode::Type4);
+    }
+    let program =
+        compile_program(&parse_ps_program("(%missing) (r) file").expect("parse file page source"));
+    assert!(matches!(
+        compile_page_content_with_mode(
+            program,
+            1,
+            1,
+            MemoryMode::Owned,
+            ContextRegisters::default(),
+            VmMode::PostScript,
+        ),
+        Err(Error::Unsupported(_))
+    ));
 }
 
 #[test]
@@ -2845,12 +2902,9 @@ fn unsupported_image_dictionaries_are_rejected_for_vm_fallback() {
         "/d 1 dict def /d /Width 1 put /d /Height 1 put /d /BitsPerComponent 8 put /d /DataSource (x) put /d load image",
         "1 dict dup /Width 3 index put dup /Height 1 put dup /BitsPerComponent 8 put dup /DataSource (x) put exch pop image",
         "dup 0 gt { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image } ifelse",
-        "dup { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } repeat",
-        "{ << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image exit } loop",
         "<< /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace [/Indexed /DeviceRGB 1 <000000FFFFFF>] /Filter /DCTDecode /DataSource <FFD8FFD9> /SMask << /Width 1 /Height 1 /DataSource <80> >> >> image",
         "dup image",
         "/p {/p load exec} def /p load exec << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image",
-        "/p { dup 0 gt { 1 sub /p load exec } { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } ifelse } def 1 /p load exec",
     ];
     for source in sources {
         for mode in [VmMode::Type4, VmMode::PostScript] {
@@ -2861,6 +2915,250 @@ fn unsupported_image_dictionaries_are_rejected_for_vm_fallback() {
                 ),
                 "expected image rejection for {source} in {mode:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn runtime_repeat_loop_and_dynamic_exec_images_match_vm() {
+    let image_dict = "<< /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >>";
+    let repeat_source = format!("dup {{ {image_dict} image }} repeat");
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        for input in [0.0f32, 1.0, 3.0] {
+            assert_page_state_matches_input(&repeat_source, mode, &[], None, input);
+        }
+        let tokens = parse_ps_program(&repeat_source).expect("parse repeat image source");
+        let program = compile_program(&tokens);
+        let compiled = compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+            .expect("compile repeat image source");
+        assert_eq!(
+            compiled.images.len(),
+            JIT_HOST_COMMAND_CAPACITY as usize,
+            "runtime repeat pre-bakes the full queue pattern in {mode:?}"
+        );
+        assert_eq!(
+            compiled
+                .images
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>(),
+            (1..=JIT_HOST_COMMAND_CAPACITY).collect::<Vec<_>>()
+        );
+        for input in [1.0f32, 3.0] {
+            let mut vm = match mode {
+                VmMode::PostScript => Vm::<()>::default(),
+                VmMode::Type4 => Vm::new_type4(),
+            };
+            vm.push(Value::Number(input));
+            vm.push_compiled(program.clone());
+            let outcome = vm.run().expect("run VM repeat image source");
+            assert!(matches!(
+                outcome,
+                RunOutcome::Completed | RunOutcome::PageBoundary
+            ));
+            let commands = vm.host_commands().to_vec();
+            assert!(!commands.is_empty());
+            for command in commands {
+                if command.opcode != HostCommandOpcode::ShowImage as u16 {
+                    continue;
+                }
+                let image_id = command.args[0] as u32;
+                let baked = compiled
+                    .images
+                    .iter()
+                    .find(|(candidate, _)| *candidate == image_id)
+                    .map(|(_, spec)| spec);
+                assert_eq!(
+                    baked,
+                    vm.image_spec(image_id),
+                    "runtime repeat image table mismatch for id {image_id} in {mode:?}"
+                );
+            }
+        }
+    }
+
+    let loop_source = format!("{{ {image_dict} image exit }} loop");
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches(&loop_source, mode);
+        let tokens = parse_ps_program(&loop_source).expect("parse loop image source");
+        let program = compile_program(&tokens);
+        let compiled = compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+            .expect("compile loop image source");
+        let (vm, show_ids) = vm_image_specs(&loop_source, mode, None);
+        assert_eq!(compiled.images.len(), 1);
+        assert_eq!(
+            compiled
+                .images
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>(),
+            show_ids
+        );
+        for (image_id, spec) in &compiled.images {
+            assert_eq!(vm.image_spec(*image_id), Some(spec));
+        }
+    }
+
+    let array_source = format!("[{{ {image_dict} image }} {{ {image_dict} image }}] exch get exec");
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        for input in [0.0f32, 1.0] {
+            assert_page_state_matches_input(&array_source, mode, &[], None, input);
+        }
+        let known_index = format!("[{{ {image_dict} image }} {{ {image_dict} image }}] 0 get exec");
+        assert_page_state_matches(&known_index, mode);
+        let tokens = parse_ps_program(&array_source).expect("parse dynamic exec image source");
+        let program = compile_program(&tokens);
+        let compiled = compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+            .expect("compile dynamic exec image source");
+        assert_eq!(compiled.images.len(), 1);
+        assert_eq!(compiled.images[0].0, 1);
+    }
+
+    let recursive_source =
+        format!(
+            "/p {{ dup 0 gt {{ 1 sub /p load exec }} {{ {image_dict} image }} ifelse }} def 1 /p load exec"
+        );
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches(&recursive_source, mode);
+        let tokens = parse_ps_program(&recursive_source).expect("parse recursive image source");
+        let program = compile_program(&tokens);
+        let compiled = compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+            .expect("compile recursive image source");
+        let (vm, show_ids) = vm_image_specs(&recursive_source, mode, None);
+        assert_eq!(compiled.images.len(), 1);
+        assert_eq!(
+            compiled
+                .images
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>(),
+            show_ids
+        );
+        for (image_id, spec) in &compiled.images {
+            assert_eq!(vm.image_spec(*image_id), Some(spec));
+        }
+    }
+}
+
+#[test]
+fn ambiguous_runtime_images_still_reject_to_vm() {
+    let differing = "[{ << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image }] exch get exec";
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        match compile_with_mode(differing, 1, 1, MemoryMode::Owned, mode) {
+            Err(Error::Unsupported(message)) => assert!(
+                message.contains("different image specs"),
+                "unexpected rejection message: {message}"
+            ),
+            other => panic!("expected dynamic dispatch rejection in {mode:?}: {other:?}"),
+        }
+    }
+    let mutated_repeat = "/i 0 def dup { /i i 1 add def << /Width i 1 add /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } repeat";
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        match compile_with_mode(mutated_repeat, 1, 1, MemoryMode::Owned, mode) {
+            Err(Error::Unsupported(message)) => assert!(
+                message.contains("runtime repeat body changes state"),
+                "unexpected rejection message: {message}"
+            ),
+            other => panic!("expected mutated repeat rejection in {mode:?}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn boolean_provenance_through_stack_containers_and_procedures_matches_vm() {
+    let fonts = show_fonts();
+    let setfont_sources = [
+        "/p { true dup pop setfont } def /p load exec",
+        "/p { false dup pop setfont } def /p load exec",
+        "/p { 7 true exch pop setfont } def /p load exec",
+        "/p { true 1 copy pop setfont } def /p load exec",
+        "/p { true 0 index setfont } def /p load exec",
+        "/p { 7 true 2 1 roll pop setfont } def /p load exec",
+        "/p { [true] 0 get setfont } def /p load exec",
+        "/p { [false] 0 get setfont } def /p load exec",
+        "/p { << /b true >> /b get setfont } def /p load exec",
+        "/p { /q { true } def /q load exec setfont } def /p load exec",
+        "/p { /a 1 array def /a load 0 true put /a load 0 get setfont } def /p load exec",
+    ];
+    for source in setfont_sources {
+        assert_page_state_matches_with_fonts(source, VmMode::Type4, &fonts);
+        let tokens = parse_ps_program(source).expect("parse dynamic boolean setfont source");
+        let program = compile_program(&tokens);
+        let mut vm = Vm::<()>::default();
+        for (id, metrics) in &fonts {
+            vm.define_font(*id, metrics.clone());
+        }
+        vm.push(Value::Number(0.0));
+        vm.push_compiled(program);
+        assert!(vm.run().is_err(), "expected VM error for {source}");
+        let status =
+            eval_status_with_fonts_for_mode(source, 1, 1, &[0.0], VmMode::PostScript, &fonts);
+        assert_eq!(
+            status, EVAL_ERROR_TYPE,
+            "unexpected JIT runtime error status for {source}"
+        );
+    }
+
+    let conditional_sources = [
+        "{ true dup pop { 3 setlinewidth } if }",
+        "{ false dup pop { 3 setlinewidth } { 5 setmiterlimit } ifelse }",
+        "/p { [true] 0 get { 3 setlinewidth } if } def /p load exec",
+        "/p { [false] 0 get { 3 setlinewidth } { 5 setmiterlimit } ifelse } def /p load exec",
+        "/p { << /b false >> /b get { 3 setlinewidth } { 5 setmiterlimit } ifelse } def /p load exec",
+        "/p { /q { true } def /q load exec { 2 setlinecap } if } def /p load exec",
+        "/p { 7 true 2 1 roll pop { 1 setlinewidth } if } def /p load exec",
+        "/p { true 1 copy pop { 4 setlinejoin } if } def /p load exec",
+        "/p { true 0 index { 2 setflat } if } def /p load exec",
+    ];
+    for source in conditional_sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+
+    assert_eq!(eval("{true}", 1, 1, &[0.0]), vec![1.0]);
+    assert_eq!(eval("{false}", 1, 1, &[0.0]), vec![0.0]);
+    assert_eq!(
+        eval("{true 2 add false 1 add}", 1, 2, &[0.0]),
+        vec![3.0, 1.0]
+    );
+}
+
+#[test]
+fn image_dictionary_boolean_fields_through_values_match_vm() {
+    let sources = [
+        "<< /Width 8 /Height 1 /ImageMask [true] 0 get /DataSource <80> >> image",
+        "/flags << /mask true >> def << /Width 8 /Height 1 /ImageMask flags /mask get /DataSource <80> >> image",
+        "/flag { true } def << /Width 8 /Height 1 /ImageMask flag /DataSource <80> >> image",
+        "<< /Width 8 /Height 1 /ImageMask false dup pop true exch pop /DataSource <80> >> image",
+        "/p { [true] 0 get } def << /Width 8 /Height 1 /ImageMask p /DataSource <80> >> image",
+        "/p { << /mask true >> /mask get } def << /Width 8 /Height 1 /ImageMask p /DataSource <80> >> image",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches(source, mode);
+            let tokens = parse_ps_program(source).expect("parse boolean image dictionary source");
+            let program = compile_program(&tokens);
+            let compiled =
+                compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+                    .expect("compile boolean image dictionary source");
+            let (vm, show_ids) = vm_image_specs(source, mode, None);
+            assert_eq!(
+                compiled
+                    .images
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .collect::<Vec<_>>(),
+                show_ids,
+                "boolean image ids mismatch for {mode:?}\nsource: {source}"
+            );
+            for (image_id, spec) in &compiled.images {
+                assert_eq!(
+                    vm.image_spec(*image_id),
+                    Some(spec),
+                    "boolean image spec mismatch for id {image_id} in {mode:?}\nsource: {source}"
+                );
+            }
         }
     }
 }

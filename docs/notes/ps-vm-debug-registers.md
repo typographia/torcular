@@ -74,12 +74,17 @@ them with `host_command_count()`/`host_commands()`/`take_host_commands()` /
 no arguments (Canvas2D replays fill then stroke from one path inside the same
 optional soft-mask layer).  Transparency groups use `begingroup`/`endgroup`
 operators: `BeginGroup` args are `[flags]` (bit 0 isolated, bit 1 isolated
-gray group, bit 2 mask-only inline form group), carry the invocation state
-snapshot, and `EndGroup` composites the group layer once with that style and
-the active soft mask; `/Group` content starts at alpha 1, Normal blend and no
-mask, while mask-only form groups keep per-mark alpha and composite at alpha
-1 with the invocation blend.  Knockout/CMYK groups and groups
-in tiling/soft-mask cells reject to fallback.
+gray group, bit 2 mask-only inline form group, bit 3 knockout, bit 4 CMYK ink
+pass), carry the invocation state snapshot, and `EndGroup` composites the
+group layer once with that style and the active soft mask; `/Group` content
+starts at alpha 1, Normal blend and no mask, while mask-only form groups keep
+per-mark alpha and composite at alpha 1 with the invocation blend.  Knockout
+form/page/annotation groups are supported (isolated and non-isolated);
+DeviceCMYK groups record two ink passes (`DrawOp::CmykGroup`) with image
+marks, while ICCBased CMYK groups, CMYK shadings/masks/nested CMYK groups and
+non-DeviceCMYK marks stay on legacy fallback.  Tiling/soft-mask cells replay
+nested groups, images, fill/stroke, shadings, tiling patterns, soft masks and
+CMYK groups.
 Tiling pattern selection commands carry `[pattern_id, matrix a..f, 1]` (the
 pattern tile is exposed to JS as cached `patternInfo(id)` with bounds, steps,
 command list and coloured flag; an uncoloured pattern reads its tint from the

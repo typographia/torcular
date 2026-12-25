@@ -444,8 +444,9 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   into one `fillText`/`strokeText` string after a `measureText` check against
   the VM advances (bounded horizontal scaling when shaping changes the run
   width, per-glyph fallback when widths diverge too far), while vertical
-  glyph variants and complex shaping, knockout/CMYK transparency groups and
-  `DisplayList`/`LayoutPage` parity are still open; the first output slices
+  glyph variants and complex shaping and broader `DisplayList`/`LayoutPage`
+  parity remain open (knockout and DeviceCMYK groups, cell text/non-text ops
+  and `EndText` boundaries have since landed); the first output slices
   provide `layout_page_from_page_content` (VM text commands into a grouped
   `LayoutPage` with text-map and WinAnsi/UTF-16BE/Shift-JIS/GBK decode and the
   full text-matrix linear part for rotated/scaled glyph styles/advances) and `display_list_from_page_content` (VM path/paint, image, `sh`, shading and

@@ -665,3 +665,24 @@ DCT staged/row-band IDCT remains unavailable through `jpeg-decoder` 0.3.2
 still atomic for JPEG/JPX/JBIG2/CCITT decode calls, though post-decode work and
 JBIG2 output emission stop early.  A single tiny-skia scan-conversion call and
 full-canvas soft/stencil/clip temporaries remain.
+
+## Bbox-cropped render layers and shading borrow (2026-12-25)
+
+`torcular-render` now bounds `Group`/`CmykGroup`/`SoftMask`/`StencilMask`
+recursively in device space, intersects with the active `DeviceClip`/canvas,
+renders cropped layers with an offset transform, composites only the
+destination region using matching tiny-skia masks/blends, and copies raw
+bytes back; regions covering >=90% of the canvas keep the full-canvas path.
+General/stroked clip masks crop to their path/stroke-band bounds; knockout
+children reuse marks/element/coverage buffers; sampled/mesh shading borrows
+the texture slice instead of cloning a 4 MiB pixmap per draw.  An A/B test
+switch proves byte-identical output across 11 new cases (120 render tests).
+
+Temporary release microbenchmarks (1600x1200 canvas, single small target):
+soft mask **32.14 -> 2.07 ms (15.6x)**, stencil mask **20.29 -> 1.82 ms
+(11.1x)**, group **21.92 -> 1.71 ms (12.8x)**, general clip **2.93 -> 2.64 ms
+(1.11x)**; sampled shading removes one 4 MiB texture clone (~0.145 ms/draw).
+Remaining: DCT staged/row-band IDCT (codec limitation), codec-internal
+cancellation, full-page temporaries for masks whose bbox is large, axial/radial
+shading pixmaps per draw, per-glyph FreeType RGBA buffers, per-draw tiling
+cells/tinted image clones, and unpooled small/stroke clip masks.

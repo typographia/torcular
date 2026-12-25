@@ -6839,6 +6839,7 @@ dependencies = [
 name = "torcular-content"
 version = "0.1.0"
 dependencies = [
+ "aes 0.8.4",
  "cms",
  "const-oid",
  "datamatrix",
@@ -6853,6 +6854,7 @@ dependencies = [
  "image 0.25.10",
  "indexmap",
  "jpeg-decoder",
+ "md-5 0.11.0",
  "p256",
  "p384",
  "pdf417",

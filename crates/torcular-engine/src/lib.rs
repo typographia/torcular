@@ -48,6 +48,11 @@ pub struct OpenOptions {
     pub password: Option<String>,
     /// PEM private key that unwraps a pubsec-encrypted document.
     pub pubsec_pem: Option<String>,
+    /// PEM or PKCS#12/PFX key bundle bytes that unwrap a pubsec-encrypted
+    /// document.  Takes precedence over `pubsec_pem`.
+    pub pubsec_key: Option<Vec<u8>>,
+    /// Password for a password-protected PKCS#12 key bundle.
+    pub pubsec_key_password: Option<String>,
 }
 
 /// One metadata write: `/Info` keys, an optional replacement XMP packet, and
@@ -81,8 +86,17 @@ impl Document {
     /// Open with options (a user password for encrypted documents).
     pub fn open_with(bytes: Vec<u8>, options: &OpenOptions) -> Result<Self, EngineError> {
         let file = PdfFile::from_bytes(bytes);
-        let parsed = match options.pubsec_pem.as_deref() {
-            Some(pem) => torcular_content::unlock_pubsec(&file, pem)
+        let parsed = match options
+            .pubsec_key
+            .as_deref()
+            .or(options.pubsec_pem.as_deref().map(str::as_bytes))
+        {
+            Some(bundle) => {
+                torcular_content::pubsec::unlock_pubsec_with_password(
+                    &file,
+                    bundle,
+                    options.pubsec_key_password.as_deref(),
+                )
                 .and_then(|key| {
                     file.document_with_pubsec_key(key)
                         .map_err(|error| error.to_string())
@@ -91,7 +105,8 @@ impl Document {
                     EngineError::new(ErrorKind::Encryption)
                         .with_context("open pubsec")
                         .with_detail(error)
-                })?,
+                })?
+            }
             None => file
                 .document_with_password(options.password.as_deref())
                 .map_err(|error| {
@@ -591,12 +606,25 @@ fn open_with_pubsec_key_keeps_the_decrypted_graph() {
     let bytes = std::fs::read(root.join("pubsec_s5_compliant.pdf")).expect("fixture");
     let pem = std::fs::read_to_string(root.join("recipient.pem")).expect("key");
     let document = Document::open_with(
-        bytes,
-        &OpenOptions { password: None, pubsec_pem: Some(pem) },
+        bytes.clone(),
+        &OpenOptions { pubsec_pem: Some(pem), ..OpenOptions::default() },
     )
     .expect("open pubsec");
     let graph = document.graph().expect("graph");
     assert!(!graph.is_encrypted(), "the opened graph must be decrypted");
+    assert_eq!(document.page_count(), 1);
+
+    let pfx = std::fs::read(root.join("recipient-modern.pfx")).expect("pfx");
+    let document = Document::open_with(
+        bytes,
+        &OpenOptions {
+            pubsec_key: Some(pfx),
+            pubsec_key_password: Some("testpass".to_string()),
+            ..OpenOptions::default()
+        },
+    )
+    .expect("open pubsec with PKCS#12");
+    assert!(!document.graph().expect("graph").is_encrypted());
     assert_eq!(document.page_count(), 1);
 }
 
