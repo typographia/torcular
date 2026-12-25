@@ -566,7 +566,7 @@ imageDecoder hook plus mask-stencil tinting, axial/radial gradient and raster
 shading fills/strokes plus `sh` current-clip painting, replicated tiling
 pattern fills/strokes, alpha/luminosity soft-mask layers with `/BC`/transfer
 tables, blend-mode mapping and text render modes 0-7 (clip modes persist as
-conservative glyph boxes across following marks in page, tile and mask layers);
+glyph boxes from host text metrics or the em fallback across following marks in page, tile and mask layers);
 viewer `?ps=1` page-jump render path with `createPsPagePipeline` prefetch/
 priority scheduling, per-page worker-raster fallback for unsupported pages,
 and `psMetrics()` latency/fallback harness; `tools/bench-ps-page-jump.mjs`
@@ -578,10 +578,8 @@ tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
 Open: JIT `image` dictionary operator and remaining image/device operators;
-vertical glyph variants and complex shaping (Canvas2D run batching is in
-place); conservative glyph-box
-approximation for
-text clipping modes 4-7 (shared with the page renderer); knockout/CMYK
+vertical glyph variants and complex shaping (Canvas2D run batching and
+glyph-metric text clip boxes are in place); knockout/CMYK
 transparency groups and DisplayList/LayoutPage parity; broader Ghostscript differential/fuzz
 coverage (the expanded suite has 2 documented ignored engine/reference gaps;
 dictionary `maxlength` capacity, `store` operand order, negative-half `round`
