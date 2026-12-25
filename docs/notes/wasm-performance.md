@@ -557,12 +557,21 @@ Changes behind it:
   `Interpreter::finish_display_list()`; it no longer builds the translation
   `LayoutPage` line/run grouping (and disables the per-glyph paint side
   table), while the display list itself is unchanged.
-- **Sidebar thumbnails no longer starve a jump.**  Thumbnail prefetch waits
-  for pending page renders and resumes on idle; current-page text/link
-  layers use priority 1 instead of 15, so they are not delayed behind
-  speculative prefetch pages.
+- **Sidebar thumbnails are on demand.**  The eager all-page thumbnail sweep
+  (`prefetchAllThumbnails`/`requestThumbnail`) is deleted; the intersection
+  observer requests only visible thumbnails.  Current-page text/link layers
+  use priority 1 instead of 15, so they are not delayed behind any
+  speculative sidebar work.
+Scanned-document open (331-page, 25 MB, 1600x2336 1-bit page images):
+before the on-demand thumbnail change the PS page-content fetch waited
+`20.5 s` behind the 331-thumbnail sweep (click-to-page `20.6 s`); after it
+the same cold jump is `~0.25 s` (`fetch 81 ms`, restore 36 ms, render 87 ms)
+and the worker raster path is `~84 ms`.  The first page paints while the
+sidebar remains lazy.
+
 - **Fewer copies.**  The WebGL page handoff draws the GPU canvas directly
   (the `createImageBitmap` full-page copy remains only as a driver fallback),
   WebGPU passes the returned `Uint8Array` to `writeTexture` without another
   array copy, and thumbnail/preview paths wrap the existing bytes instead of
-  copying them into `Uint8ClampedArray`.
+  copying them into `Uint8ClampedArray`.  The unused eager thumbnail-prefetch
+  helpers and their scheduler state were removed.
