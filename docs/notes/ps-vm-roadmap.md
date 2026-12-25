@@ -429,10 +429,12 @@ the legacy `interp` path.
       `ps_vm::display_list_from_page_content` converts VM path/paint host
       commands into `DrawOp::Path` with CTM-transformed micro-point segments,
       fill/stroke colours/alphas, line/dash style and blend mode.  Text in
-      the display list, images, shadings, patterns and soft masks remain
-      errors/fallback; path-only isolated/gray groups are wrapped in
-      `DrawOp::Group`, `q`/`Q`-scoped clip paths become `DrawOp::Clip`, and
-      page-level differential tests against the legacy path remain open.
+      the display list, shadings, patterns and soft masks remain
+      errors/fallback; raw/DCT/JPX/CCITT/JBIG2 images with coverage/range alpha
+      metadata become `DrawOp::Image`, path-only isolated/gray groups are
+      wrapped in `DrawOp::Group`, `q`/`Q`-scoped clip paths become
+      `DrawOp::Clip`, and page-level differential tests against the legacy
+      path remain open.
 - [ ] Keep legacy `interp` as semantic reference until corpus parity; add
       page-level differential tests.
 - [ ] Acceptance: PDF corpus raster/text gates pass with VM path; legacy
