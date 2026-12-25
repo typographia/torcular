@@ -308,7 +308,9 @@ host protocol.
       fonts lower inline too (nested Type3 scopes depth-capped).
 - [x] Transparency groups: form and annotation appearance `/Group << /S
       /Transparency >>` parses `/I` isolation, `/K` knockout and `/CS`
-      component class.  Page-level forms emit `BeginGroup=44`/`EndGroup=45`;
+      component class.  Named `/CS` resources resolve through the form or
+      annotation appearance `/Resources` map, and page group `/CS` falls back
+      to the page `/Resources /ColorSpace` dictionary.  Page-level forms emit `BeginGroup=44`/`EndGroup=45`;
       group content resets to alpha 1, Normal blend and no soft mask, Canvas2D
       paints the group into an offscreen layer and composites it once with the
       invocation alpha/blend (applying an active soft mask to the group result
