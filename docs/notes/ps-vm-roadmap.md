@@ -184,7 +184,9 @@ host protocol.
       `ImageRasterizer` into raw RGBA `ImageSpec`s (form-scoped raw resources
       included); the web `pageContent` bridge uses `CpuImageRasterizer`, so
       Canvas2D renders DCT/JPX/CCITT/JBIG2 and SMask-backed images without a
-      JS decoder.
+      JS decoder.  Rasterizer-decoded `/ImageMask` stencils (XObject, inline and
+      PS `image` dictionaries) keep `ImageFilter::Mask = 5` 8-bit coverage
+      instead of collapsing to raw RGBA, preserving fill-colour tinting.
 - [x] Non-rasterizer image pipeline: XObject and inline raw images support
       BitsPerComponent 1/2/4/8/16 (MSB-first packing, row padding, `/Decode`,
       device/Indexed/Lab/Separation/DeviceN conversion); multi-component
