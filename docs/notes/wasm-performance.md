@@ -528,3 +528,41 @@ TORCULAR_BENCH_BINDINGS=target/wasm-bench-node \
 Keep the harness in sync with the browser: if a new hot path is added to
 `worker.js`, add its Rust entry point to `tools/bench-wasm.mjs` so the
 baseline keeps covering it.
+
+## Render profiling and page-jump latency (2026-12-26)
+
+`worker.js` now reports a `profile` on every completed page render:
+
+- `window.torcularViewer.renderProfile()` returns the last click-to-raster
+  profile.  `renderMs` is the time until the page bitmap is visible,
+  `textMs` is the later selectable-text-layer time, `timing` splits the
+  worker queue wait from the active render, and `profile` carries the Rust
+  breakdown.
+- The wasm `TorcularDocument.renderProfile()` /
+  `resetRenderProfile()` expose cumulative and last-call
+  `displayBuildMs`, `displayMs`, `rasterMs`, `copyMs`, `totalMs` and
+  pixels/bytes.  Reset it before a jump to isolate that page.
+- The headless harness prints the same split for the worker path:
+  `tools/bench-ps-page-jump.mjs --pdf FILE --target 175`.
+
+Measured on `hitchhikersguide.pdf` page 175 (211 pages, headless Chrome,
+canvas2d worker path; 3 runs): click-to-visible ~100.6 ms before these
+changes, ~48.8-63.0 ms after; selectable text ~65-69 ms; display-list build
+~30-36 ms and raster ~11-12 ms per page.  The page is cold (viewer caches
+cleared) so the display-list build is included.
+
+Changes behind it:
+
+- **Display-list-only pages skip layout grouping.**  The raster path uses
+  `Interpreter::finish_display_list()`; it no longer builds the translation
+  `LayoutPage` line/run grouping (and disables the per-glyph paint side
+  table), while the display list itself is unchanged.
+- **Sidebar thumbnails no longer starve a jump.**  Thumbnail prefetch waits
+  for pending page renders and resumes on idle; current-page text/link
+  layers use priority 1 instead of 15, so they are not delayed behind
+  speculative prefetch pages.
+- **Fewer copies.**  The WebGL page handoff draws the GPU canvas directly
+  (the `createImageBitmap` full-page copy remains only as a driver fallback),
+  WebGPU passes the returned `Uint8Array` to `writeTexture` without another
+  array copy, and thumbnail/preview paths wrap the existing bytes instead of
+  copying them into `Uint8ClampedArray`.

@@ -531,20 +531,36 @@ async function measureWorkerJump(cdp, options, target) {
     const viewer = window.torcularViewer;
     viewer.releaseAllPages();
     viewer.clearCache('all');
+    viewer.resetRenderProfile?.();
     await new Promise((resolve) => setTimeout(resolve, 150));
     const start = performance.now();
     viewer.goToPage(${target});
     const deadline = start + ${options.timeoutMs};
     while (performance.now() < deadline) {
       const pageEl = document.querySelector('.page[data-page="${target}"]');
+      const profile = viewer.renderProfile?.() ?? null;
       if (pageEl && pageEl.dataset.rendered === '1') {
-        return { elapsedMs: performance.now() - start };
+        const visibleMs = performance.now() - start;
+        // Text arrives from the same worker queue after the raster; wait a
+        // short bounded window so the report separates readable bitmap time
+        // from selectable-text time without hanging on a page with no text.
+        const textDeadline = performance.now() + 750;
+        while (performance.now() < textDeadline) {
+          const latest = viewer.renderProfile?.() ?? null;
+          if (latest?.textAt) break;
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        return { elapsedMs: visibleMs, profile: viewer.renderProfile?.() ?? profile };
       }
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
     throw new Error('timeout waiting for worker jump to page ${target}');
   })()`);
-  return { page: target, wallMs: Number(elapsed.elapsedMs.toFixed(3)) };
+  return {
+    page: target,
+    wallMs: Number(elapsed.elapsedMs.toFixed(3)),
+    profile: elapsed.profile || null,
+  };
 }
 
 async function main() {
@@ -672,8 +688,14 @@ async function main() {
         );
       }
       if (report.worker) {
+        const wp = report.worker.cold.profile;
         console.log(
-          `Worker raster cold jump page ${report.worker.cold.page}: wall ${fmt(report.worker.cold.wallMs)}`,
+          `Worker raster cold jump page ${report.worker.cold.page}: wall ${fmt(report.worker.cold.wallMs)}` +
+            (wp
+              ? ` | visible ${fmt(wp.renderMs)} | text ${wp.textMs == null ? 'n/a' : fmt(wp.textMs)} | ` +
+                `display ${fmt(wp.profile?.lastDisplayMs ?? 0)} raster ${fmt(wp.profile?.lastRasterMs ?? 0)} ` +
+                `copy ${fmt(wp.profile?.lastCopyMs ?? 0)} queue ${fmt(wp.timing?.queueWaitMs ?? 0)}`
+              : ''),
         );
       }
       console.log('Errors: none');
