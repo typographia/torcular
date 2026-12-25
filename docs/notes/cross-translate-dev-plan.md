@@ -6,7 +6,9 @@
 > 本计划把 roadmap M4「Translation write-back」（docs/04-roadmap.md:225-242）操作化为可执行的切片序列。
 > 依据：[[cross-translate-reader-requirements]]（缺口 P0-P3）、[[cross-layout-head-sota]]（PP-DocLayoutV3）、retain-pdf 方法论（cross-pdf-translate-toolchain.md）。
 >
-> **路线决定**：A = 内容流手术（主）；C = 原位替换（精修，已有）；B = DisplayList 仅作 QA 渲染；不做 OCR 内置；VLM bbox 不做字形级 overlay；PDF→Typst 是另一条产品线，不混入本分支。
+> **路线决定**：A = 内容流手术（主）；C = 原位替换（精修，已有）；B = DisplayList 仅作 QA 渲染；不做 OCR 内置——OCR 跑在 GPU 上，由外部模块提供，wasm 场景通过 host 回调注入；引擎只消费 `LayoutAnalysis`（regions/lines）契约；VLM bbox 不做字形级 overlay；PDF→Typst 是另一条产品线，不混入本分支。
+>
+> **布局识别**：PP-DocLayoutV3 已合入原生 CLI `torcular layout-head`（feature `layout-head`，模型归档于 `../models/doclayoutv3.onnx` + `doclayoutv3.yml`）；原 ort-head 沙盒已删除。OCR 模型不在引擎仓库。
 
 ## 0. 原则
 

@@ -15,17 +15,31 @@ if [ "${1:-}" = "--bundle" ]; then
     cargo build -p torcular-web --target wasm32-unknown-unknown --release
     out=target/wasm-bindgen-check
     rm -rf "$out"
-    wasm-bindgen --target web --out-dir "$out" \
+    wasm-bindgen --target web --keep-lld-exports --out-dir "$out" \
         target/wasm32-unknown-unknown/release/torcular_web.wasm
     test -s "$out/torcular_web.js"
     test -s "$out/torcular_web_bg.wasm"
     # wasm-bindgen leaves the module at cargo's release size; -Oz removes
     # unused helpers and shrinks the browser download.  Exports are preserved,
     # so the generated JS keeps working.
+    #
+    # The workspace builds wasm with +simd128 (see .cargo/config.toml), and
+    # `strip = true` removes the target_features custom section, so binaryen
+    # cannot infer the module's features.  Enable the ones the wasm core
+    # actually emits; otherwise validation fails on v128/bulk-memory ops.
     if command -v wasm-opt >/dev/null 2>&1; then
-        wasm-opt -Oz "$out/torcular_web_bg.wasm" -o "$out/torcular_web_bg.wasm.opt"
+        level=${TORCULAR_WASM_OPT_LEVEL:--Oz}
+        wasm-opt \
+            --enable-simd \
+            --enable-bulk-memory \
+            --enable-nontrapping-float-to-int \
+            --enable-mutable-globals \
+            --enable-sign-ext \
+            --enable-multivalue \
+            --enable-reference-types \
+            "$level" "$out/torcular_web_bg.wasm" -o "$out/torcular_web_bg.wasm.opt"
         mv "$out/torcular_web_bg.wasm.opt" "$out/torcular_web_bg.wasm"
-        echo "wasm-opt: $(du -h "$out/torcular_web_bg.wasm" | cut -f1)"
+        echo "wasm-opt ($level): $(du -h "$out/torcular_web_bg.wasm" | cut -f1)"
     fi
     echo "wasm bundle: $out"
 fi

@@ -79,11 +79,23 @@
   DisplayList 的 `display-adapter` 已把非文本 op 投到 Image/Drawing/Background
   region；`torcular-write` 的 `docmodel_overlay` 已能消费 TransDoc + UnitPlacement
   并走 surgical writer；`Placeholder.offset` 保留字符位置，overlay 会把 target
-  placeholder 按 offset 拼回文本。UnitPlacement 仍由调用方提供，typeset 自动转换
-  待做。2026-12-05：`layout::doc_ir` 已从 core 默认构建移出
-  （`translation-doc-ir` feature；write/cli 显式 opt in）。物理迁移到独立
-  translate crate 仍待做：builder 还依赖 layout 的私有 dedup/join helper，需先
-  公开或搬移，且 write/cli 的 Cargo pin 要一起切。
+  placeholder 按 offset 拼回文本。`TypesetRegion -> UnitPlacement` 已有自动转换
+  （typeset feature `placement`）；write 按 line placement 逐行出 overlay。
+  2026-12-06：translation DocIr 已移除。最终的模型分层：
+  - `torcular-docmodel::source`（always on）：`SourceLine/SourceRun/SourceWord/
+    SourceGlyph/SourceStyleSpan`、`SourceParagraph`、`SourcePage`、行构建器
+    `build_source_paragraphs`、`protected_spans`、`grid_from_rules_and_text`、
+    以及单元格分割 `apply_cell_grids_tracked`。这里只有“事实”，没有译文状态。
+  - Trans 层：`TransUnit` 承载 text/target/kind/size/rect/cell slot/word slot/
+    line_anchored/vertical；`TransDoc` 承载 grids、pairs、continuation 链接，
+    并拥有 `translate`/`import_targets`/`split_cell_units`/
+    `link_cross_page_continuations`/`push_overflow_continuation`。
+  - write/cli 不再构造 `DocIr/SemPage/Paragraph`：页面 pass 产出 `SourcePage`，
+    单元格分割直接产出 unit，排版/译文/报告全部读 Trans 层。
+  `translation-doc-ir` feature 与 legacy 类型（`DocIr/Paragraph/SegText/
+  ParagraphStatus`）已删除；`PageRules` 作为表格规则提取留在 layout core。
+  docmodel legacy 测试套件随模块删除；覆盖由 `torcular-write` 的 220 项
+  端到端用例与 `source` 相关单测承担。
 - M4 region 排版内核 PoC：Started — `crates/torcular-typeset` 用 Prelum
   `break_lines` + `HList::packed` + `visit_positions`，输入 region/style/items，
   输出 PlacedGlyph/PlacedLine/overflow；Natural 默认、Faithful 与分层验收待做。

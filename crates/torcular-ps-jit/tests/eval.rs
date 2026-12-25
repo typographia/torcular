@@ -1,0 +1,2857 @@
+use std::sync::Arc;
+
+use torcular_content::ps_vm::{
+    compile_program, parse_ps_program, CodespaceRange, ContextRegister, ContextRegisters,
+    FontMetrics, HostCommand, HostCommandOpcode, HostRegister, JitPageState, PageContent,
+    PageTarget, RunOutcome, Value, Vm, VmMode,
+};
+use torcular_ps_jit::{
+    compile, compile_ir, compile_ir_for_mode, compile_ir_for_mode_with_fonts,
+    compile_ir_instrumented, compile_ir_with_compile_options, compile_page_content,
+    compile_page_content_with_fonts, compile_page_content_with_mode,
+    compile_page_content_with_mode_and_fonts, compile_with, compile_with_mode,
+    compile_with_mode_and_fonts, context_register_addr, gstate_depth_addr, host_command_addr,
+    host_command_count_addr, host_register_addr, page_count_addr, parse, restore_page_content,
+    sample_count_addr, sample_period_addr, sample_ring_addr, sample_ring_count_addr,
+    text_presence_addr, CompileOptions, Compiled, Error, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
+    EVAL_ERROR_RECURSION_DEPTH, EVAL_ERROR_TYPE, EVAL_ERROR_UNDEFINED, INPUT_OFFSET,
+    JIT_HOST_COMMAND_CAPACITY, OUTPUT_OFFSET, SCRATCH_BYTES,
+};
+
+fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
+    let mut linker = wasmi::Linker::new(engine);
+    linker.func_wrap("env", "sin", |x: f32| x.sin()).unwrap();
+    linker.func_wrap("env", "cos", |x: f32| x.cos()).unwrap();
+    linker.func_wrap("env", "ln", |x: f32| x.ln()).unwrap();
+    linker.func_wrap("env", "log", |x: f32| x.log10()).unwrap();
+    linker.func_wrap("env", "exp", |x: f32| x.exp()).unwrap();
+    linker
+        .func_wrap("env", "atan2", |y: f32, x: f32| y.atan2(x))
+        .unwrap();
+    linker
+        .func_wrap("env", "pow", |a: f32, b: f32| a.powf(b))
+        .unwrap();
+    linker
+}
+
+fn eval(source: &str, inputs: usize, outputs: usize, data: &[f32]) -> Vec<f32> {
+    assert_eq!(data.len() % inputs, 0);
+    let compiled = compile(source, inputs, outputs).expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .expect("write inputs");
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+        )
+        .expect("eval call"),
+        0
+    );
+    let mut output_bytes = vec![0u8; count as usize * outputs * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
+        .expect("read outputs");
+    output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect()
+}
+
+fn eval_compiled(
+    compiled: &torcular_ps_jit::Compiled,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+) -> Vec<f32> {
+    assert_eq!(data.len() % inputs, 0);
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .expect("write inputs");
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+        )
+        .expect("eval call"),
+        0
+    );
+    let mut output_bytes = vec![0u8; count as usize * outputs * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
+        .expect("read outputs");
+    output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect()
+}
+
+#[test]
+fn identity_and_batch_layout() {
+    assert_eq!(
+        eval("{}", 2, 2, &[1.0, 2.0, 3.0, 4.0]),
+        vec![1.0, 2.0, 3.0, 4.0]
+    );
+}
+
+#[test]
+fn arithmetic_and_dup() {
+    assert_eq!(eval("{dup mul}", 1, 1, &[-2.0, 3.0]), vec![4.0, 9.0]);
+    assert_eq!(
+        eval("{1 index 2 mul exch 1 index add}", 2, 1, &[3.0, 4.0]),
+        vec![10.0]
+    );
+}
+
+#[test]
+fn branches_merge_by_shape_not_value() {
+    assert_eq!(
+        eval("{dup 0 lt {pop 0} {pop 1} ifelse}", 1, 1, &[-1.0, 0.0, 2.0]),
+        vec![0.0, 1.0, 1.0]
+    );
+    assert_eq!(
+        eval("{dup 0 lt {neg} if}", 1, 1, &[-2.0, 3.0]),
+        vec![2.0, 3.0]
+    );
+}
+
+#[test]
+fn index_copy_and_roll() {
+    assert_eq!(eval("{1 copy}", 1, 2, &[7.0]), vec![7.0, 7.0]);
+    assert_eq!(
+        eval("{2 copy}", 2, 4, &[0.0, 7.0]),
+        vec![0.0, 7.0, 0.0, 7.0]
+    );
+    assert_eq!(eval("{1 2 3 3 1 roll}", 1, 3, &[9.0]), vec![3.0, 1.0, 2.0]);
+    assert_eq!(eval("{0 index}", 1, 2, &[7.0]), vec![7.0, 7.0]);
+    assert_eq!(eval("{mod}", 2, 1, &[5.0, -3.0]), vec![2.0]);
+    assert_eq!(eval("{mod}", 2, 1, &[-5.0, 3.0]), vec![1.0]);
+}
+
+#[test]
+fn repeat_and_math_imports() {
+    assert_eq!(eval("{3 {2 mul} repeat}", 1, 1, &[1.0]), vec![8.0]);
+    assert_eq!(eval("{sin}", 1, 1, &[90.0]), vec![1.0]);
+    let atan = eval("{atan 360 div}", 2, 1, &[1.0, 1.0]);
+    assert!((atan[0] - 0.125).abs() < 1e-6, "{atan:?}");
+    assert_eq!(eval("{exp}", 2, 1, &[2.0, 3.0]), vec![8.0]);
+    assert_eq!(eval("{mod}", 2, 1, &[-5.0, 3.0]), vec![1.0]);
+    assert_eq!(eval("{round}", 1, 1, &[-2.5, 2.5]), vec![-2.0, 3.0]);
+    assert_eq!(eval("{sqrt}", 1, 1, &[-4.0, 9.0]), vec![0.0, 3.0]);
+    assert_eq!(eval("{not}", 1, 1, &[0.0, 2.0]), vec![1.0, 0.0]);
+    assert_eq!(eval("{idiv}", 2, 1, &[5.0, 2.0]), vec![2.0]);
+    assert_eq!(eval("{1 2 3}", 1, 2, &[9.0]), vec![2.0, 3.0]);
+    assert_eq!(eval("{pop}", 1, 2, &[9.0]), vec![0.0, 0.0]);
+}
+
+#[test]
+fn jit_consumes_the_shared_binary_ir() {
+    let tokens = parse("{dup mul}").expect("parse");
+    let program = torcular_content::ps_ir::compile_tokens(&tokens);
+    let bytes = program.encode().expect("encode");
+    let decoded = torcular_content::ps_ir::PsProgram::decode(&bytes).expect("decode");
+    let compiled = compile_ir(&decoded, 1, 1).expect("compile IR");
+    assert!(!compiled.pc_map.is_empty());
+
+    let with_spans = compile_with("{dup mul}", 1, 1, MemoryMode::Owned).expect("compile");
+    assert!(!with_spans.pc_map.is_empty());
+    assert!(with_spans.pc_map.iter().any(|entry| entry.source.is_some()));
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &3.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    let mut output = [0u8; 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output)
+        .unwrap();
+    assert_eq!(f32::from_le_bytes(output), 9.0);
+}
+
+#[test]
+fn unsupported_programs_are_rejected() {
+    assert!(matches!(
+        compile("{(abc) setfont}", 1, 1),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(matches!(
+        compile("{1 2 3 image}", 1, 1),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(compile("{1 2 3 3 1 roll}", 0, 3).is_err());
+    let mut deep = String::from("{");
+    for _ in 0..9000 {
+        deep.push_str("dup ");
+    }
+    deep.push('}');
+    assert!(matches!(compile(&deep, 1, 1), Err(Error::Unsupported(_))));
+}
+
+#[test]
+fn imported_memory_and_scratch_pointer() {
+    let source = "{dup mul}";
+    let compiled = compile_with(source, 1, 1, MemoryMode::Imported).expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let memory = wasmi::Memory::new(&mut store, wasmi::MemoryType::new(4, None)).unwrap();
+    let mut linker = host_linker(&engine);
+    linker.define("env", "memory", memory).unwrap();
+    // The module exports the imported memory too, under memory index 0.
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let scratch = 1024u32;
+    let input = 65536u32;
+    let output = 65536u32 + 128;
+    let mut bytes = Vec::new();
+    for value in [3.0f32, -4.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory.write(&mut store, input as usize, &bytes).unwrap();
+    let memory = instance
+        .get_memory(&store, "memory")
+        .expect("memory export");
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(&mut store, (scratch as i32, input as i32, output as i32, 2),)
+            .expect("eval"),
+        0
+    );
+    let mut out = [0u8; 8];
+    memory.read(&store, output as usize, &mut out).unwrap();
+    let values: Vec<f32> = out
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    assert_eq!(values, vec![9.0, 16.0]);
+}
+
+#[test]
+fn runtime_repeat_and_stack_edge_semantics() {
+    assert_eq!(eval("{ {2 mul} repeat }", 2, 1, &[5.0, 3.0]), vec![40.0]);
+    assert_eq!(eval("{ {2 mul} repeat }", 2, 1, &[5.0, 0.0]), vec![5.0]);
+    assert_eq!(eval("{ {2 mul} repeat }", 2, 1, &[5.0, -2.0]), vec![5.0]);
+    assert_eq!(eval("{ {2 mul} repeat }", 2, 1, &[5.0, 2.9]), vec![20.0]);
+    assert_eq!(
+        eval("{round}", 1, 1, &[8_388_609.0, -8_388_609.0, 2.5, -2.5]),
+        vec![8_388_609.0, -8_388_609.0, 3.0, -2.0]
+    );
+    assert_eq!(eval("{1.9 copy}", 1, 2, &[7.0]), vec![7.0, 7.0]);
+    assert_eq!(eval("{-1 copy}", 1, 1, &[7.0]), vec![7.0]);
+    assert_eq!(eval("{5 copy}", 1, 1, &[7.0]), vec![7.0]);
+    assert_eq!(eval("{-1 index}", 1, 2, &[7.0]), vec![7.0, 7.0]);
+    assert_eq!(eval("{5 index}", 1, 1, &[7.0]), vec![7.0]);
+    assert_eq!(eval("{2 5 roll}", 2, 2, &[7.0, 8.0]), vec![8.0, 7.0]);
+    assert_eq!(eval("{3 1 roll}", 2, 2, &[7.0, 8.0]), vec![7.0, 8.0]);
+    assert_eq!(
+        eval("{roll}", 5, 3, &[7.0, 8.0, 9.0, 3.0, 1.0]),
+        vec![9.0, 7.0, 8.0]
+    );
+    assert_eq!(
+        eval("{roll}", 5, 3, &[7.0, 8.0, 9.0, 3.0, -1.0]),
+        vec![8.0, 9.0, 7.0]
+    );
+    assert_eq!(
+        eval("{roll}", 5, 3, &[7.0, 8.0, 9.0, 5.0, 1.0]),
+        vec![7.0, 8.0, 9.0]
+    );
+    assert_eq!(
+        eval("{roll}", 5, 3, &[7.0, 8.0, 9.0, 0.0, 1.0]),
+        vec![7.0, 8.0, 9.0]
+    );
+    assert_eq!(eval("{2 {dup} repeat}", 1, 3, &[5.0]), vec![5.0, 5.0, 5.0]);
+    assert_eq!(eval("{0 {dup} repeat}", 1, 1, &[5.0]), vec![5.0]);
+    assert_eq!(
+        eval("{copy}", 3, 4, &[7.0, 8.0, 2.0]),
+        vec![7.0, 8.0, 7.0, 8.0]
+    );
+    assert_eq!(eval("{copy}", 3, 2, &[7.0, 8.0, 0.0]), vec![7.0, 8.0]);
+    assert_eq!(eval("{copy}", 3, 2, &[7.0, 8.0, 5.0]), vec![7.0, 8.0]);
+    assert_eq!(eval("{index}", 3, 3, &[7.0, 8.0, 1.0]), vec![7.0, 8.0, 7.0]);
+    assert_eq!(eval("{index}", 3, 2, &[7.0, 8.0, 5.0]), vec![7.0, 8.0]);
+    assert_eq!(
+        eval("{copy add add}", 3, 2, &[7.0, 8.0, 2.0]),
+        vec![7.0, 23.0]
+    );
+    assert_eq!(
+        eval("{copy exch pop}", 3, 3, &[7.0, 8.0, 2.0]),
+        vec![7.0, 8.0, 8.0]
+    );
+    assert_eq!(eval("{copy clear 5}", 3, 1, &[7.0, 8.0, 2.0]), vec![5.0]);
+    assert_eq!(eval("{dup 0 gt {dup} if}", 1, 2, &[5.0]), vec![5.0, 5.0]);
+    assert_eq!(eval("{dup 0 gt {dup} if}", 1, 2, &[0.0]), vec![0.0, 0.0]);
+    assert_eq!(
+        eval("{dup 0 gt {dup} {pop 2 3 add} ifelse}", 1, 2, &[5.0]),
+        vec![5.0, 5.0]
+    );
+    assert_eq!(
+        eval("{dup 0 gt {dup} {pop 2 3 add} ifelse}", 1, 2, &[-1.0]),
+        vec![5.0, 0.0]
+    );
+    assert_eq!(
+        eval("{ {dup} repeat }", 2, 3, &[5.0, 2.0]),
+        vec![5.0, 5.0, 5.0]
+    );
+    assert_eq!(eval("{ {dup} repeat }", 2, 1, &[5.0, 0.0]), vec![5.0]);
+    assert_eq!(
+        eval("{1 add dup 3 ge {exit} if} loop", 1, 1, &[0.0]),
+        vec![3.0]
+    );
+    assert_eq!(eval("{1 2 add} stopped", 1, 2, &[9.0]), vec![3.0, 0.0]);
+    assert_eq!(eval("{pop 0 1 1 4 {add} for}", 1, 1, &[99.0]), vec![10.0]);
+    assert_eq!(eval("{ {add} forall }", 2, 1, &[7.0, 8.0]), vec![7.0]);
+    assert_eq!(eval("{7 8 counttomark}", 1, 1, &[5.0]), vec![3.0]);
+    assert_eq!(
+        eval("{mark 7 8 cleartomark 9}", 1, 2, &[5.0]),
+        vec![5.0, 9.0]
+    );
+}
+
+#[test]
+fn jit_page_content_roundtrip_and_recompile() {
+    let tokens = parse("{dup mul 1 add}").expect("parse");
+    let program = Arc::new(torcular_content::ps_ir::compile_tokens(&tokens));
+    let mut context = ContextRegisters::default();
+    context.write(ContextRegister::PageIndex, 3.0);
+    context.write(ContextRegister::PageWidth, 612.0);
+    context.write(ContextRegister::FillAlpha, 0.25);
+
+    let content = compile_page_content(
+        Arc::clone(&program),
+        1,
+        1,
+        MemoryMode::Owned,
+        context.clone(),
+    )
+    .expect("compile page content");
+    assert_eq!(content.target(), PageTarget::Jit);
+    assert_eq!(content.mode(), VmMode::Type4);
+    assert!(content.is_minimal());
+    assert_eq!(content.program_digest(), program.digest());
+    assert_eq!(content.context(), &context);
+    let bytes = content.encode().expect("encode content");
+    let decoded = PageContent::decode(&bytes).expect("decode content");
+    assert_eq!(decoded.target(), PageTarget::Jit);
+    assert_eq!(decoded.program_digest(), program.digest());
+    assert_eq!(decoded.context(), &context);
+    assert!(decoded.jit_state().unwrap().compiled_wasm().is_some());
+    let restored = restore_page_content(&decoded).expect("restore compiled");
+    assert_eq!(eval_compiled(&restored, 1, 1, &[3.0]), vec![10.0]);
+
+    let lazy = PageContent::from_jit(
+        Arc::clone(&program),
+        context.clone(),
+        JitPageState::new(1, 1, false, None).expect("jit state"),
+    );
+    let lazy_bytes = lazy.encode().expect("encode lazy");
+    let lazy_decoded = PageContent::decode(&lazy_bytes).expect("decode lazy");
+    assert!(lazy_decoded.jit_state().unwrap().compiled_wasm().is_none());
+    let recompiled = restore_page_content(&lazy_decoded).expect("recompile");
+    assert_eq!(eval_compiled(&recompiled, 1, 1, &[4.0]), vec![17.0]);
+}
+
+#[test]
+fn gsave_grestore_and_showpage_use_numeric_host_state() {
+    let compiled =
+        compile("{dup 1 eq {gsave 1 showpage} {grestore 2} ifelse}", 1, 1).expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let scratch = 0u32;
+    memory
+        .write(
+            &mut store,
+            host_register_addr(scratch, torcular_content::ps_vm::HostRegister::TextSize) as usize,
+            &12.0f32.to_le_bytes(),
+        )
+        .unwrap();
+    memory
+        .write(
+            &mut store,
+            context_register_addr(scratch, ContextRegister::LineWidth) as usize,
+            &2.5f32.to_le_bytes(),
+        )
+        .unwrap();
+
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    let mut input = Vec::new();
+    for value in [1.0f32, 0.0] {
+        input.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input)
+        .unwrap();
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (scratch as i32, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 2)
+        )
+        .unwrap(),
+        0
+    );
+    let mut out = [0u8; 8];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut out)
+        .unwrap();
+    assert_eq!(
+        out.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes))
+            .collect::<Vec<_>>(),
+        vec![1.0, 2.0],
+        "showpage stops the first sample; the second pops the gsave entry"
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, page_count_addr(scratch) as usize, &mut word)
+        .unwrap();
+    assert_eq!(u32::from_le_bytes(word), 0);
+    memory
+        .read(&store, gstate_depth_addr(scratch) as usize, &mut word)
+        .unwrap();
+    assert_eq!(u32::from_le_bytes(word), 0);
+
+    let mut value = [0u8; 4];
+    memory
+        .read(
+            &store,
+            host_register_addr(scratch, torcular_content::ps_vm::HostRegister::TextSize) as usize,
+            &mut value,
+        )
+        .unwrap();
+    assert_eq!(f32::from_le_bytes(value), 12.0);
+    memory
+        .read(
+            &store,
+            context_register_addr(scratch, ContextRegister::LineWidth) as usize,
+            &mut value,
+        )
+        .unwrap();
+    assert_eq!(f32::from_le_bytes(value), 2.5);
+}
+
+#[test]
+fn graphics_state_operators_and_grestore_update_linear_memory() {
+    let compiled = compile(
+        "{0.5 setgray 3 setlinewidth 2 setlinecap true setstrokeadjust gsave 1 0 0 setrgbcolor 9 setlinewidth 0 setlinecap false setstrokeadjust grestore 1}",
+        1,
+        1,
+    )
+    .expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &7.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    let read = |store: &wasmi::Store<()>, address: u32| {
+        let mut bytes = [0u8; 4];
+        memory.read(store, address as usize, &mut bytes).unwrap();
+        f32::from_le_bytes(bytes)
+    };
+    use torcular_content::ps_vm::HostRegister;
+    assert_eq!(
+        read(&store, context_register_addr(0, ContextRegister::FillRed)),
+        0.5
+    );
+    assert_eq!(
+        read(&store, context_register_addr(0, ContextRegister::FillGreen)),
+        0.5
+    );
+    assert_eq!(
+        read(&store, context_register_addr(0, ContextRegister::FillBlue)),
+        0.5
+    );
+    assert_eq!(
+        read(&store, context_register_addr(0, ContextRegister::LineWidth)),
+        3.0
+    );
+    assert_eq!(
+        read(&store, host_register_addr(0, HostRegister::LineCap)),
+        2.0
+    );
+    assert_eq!(
+        read(&store, host_register_addr(0, HostRegister::StrokeAdjust)),
+        1.0
+    );
+}
+
+#[test]
+fn path_operators_queue_host_commands_and_update_path_registers() {
+    let compiled = compile(
+        "{1 2 moveto 3 4 lineto 5 6 7 8 9 10 curveto closepath 0 0 10 20 rect fill stroke clip}",
+        1,
+        1,
+    )
+    .expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &7.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    assert_eq!(u32::from_le_bytes(word), 8);
+    let expected = [
+        ("moveto", 2),
+        ("lineto", 2),
+        ("curveto", 6),
+        ("closepath", 0),
+        ("rect", 4),
+        ("fill", 0),
+        ("stroke", 0),
+        ("clip", 0),
+    ];
+    for (index, (name, argc)) in expected.iter().enumerate() {
+        let base = host_command_addr(0, index as u32) as usize;
+        let mut header = [0u8; 4];
+        memory.read(&store, base, &mut header).unwrap();
+        let header = u32::from_le_bytes(header);
+        let opcode = (header & 0xffff) as u16;
+        let count = (header >> 16) as u16;
+        assert_eq!(
+            torcular_content::ps_vm::HostCommandOpcode::from_u16(opcode)
+                .map(torcular_content::ps_vm::HostCommandOpcode::name),
+            Some(*name)
+        );
+        assert_eq!(count, *argc as u16);
+    }
+    let mut value = [0u8; 4];
+    memory
+        .read(
+            &store,
+            host_register_addr(0, torcular_content::ps_vm::HostRegister::PathX) as usize,
+            &mut value,
+        )
+        .unwrap();
+    assert_eq!(f32::from_le_bytes(value), 0.0);
+    memory
+        .read(
+            &store,
+            host_register_addr(0, torcular_content::ps_vm::HostRegister::PathY) as usize,
+            &mut value,
+        )
+        .unwrap();
+    assert_eq!(f32::from_le_bytes(value), 0.0);
+}
+
+#[test]
+fn current_state_queries_match_assignments() {
+    assert_eq!(
+        eval("{3 setlinewidth currentlinewidth}", 1, 1, &[0.0]),
+        vec![3.0]
+    );
+    assert_eq!(
+        eval("{2 setlinecap currentlinecap}", 1, 1, &[0.0]),
+        vec![2.0]
+    );
+    assert_eq!(
+        eval(
+            "{0.25 0.5 0.75 setrgbcolor currentrgbcolor add add}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.5]
+    );
+    assert_eq!(
+        eval("{1 2 moveto currentpoint add}", 1, 1, &[0.0]),
+        vec![3.0]
+    );
+    assert_eq!(
+        eval("{1 0 0 setrgbcolor currentrgbcolor}", 1, 3, &[9.0]),
+        vec![1.0, 0.0, 0.0]
+    );
+    let cmyk = eval(
+        "{0.1 0.2 0.3 0.4 setcmykcolor currentcmykcolor add add add}",
+        1,
+        1,
+        &[0.0],
+    );
+    assert!((cmyk[0] - 1.0).abs() < 1e-6, "{cmyk:?}");
+}
+
+#[test]
+fn bind_matches_type4_edge_cases() {
+    assert_eq!(eval("{1 bind 2}", 1, 1, &[9.0]), vec![2.0]);
+    assert_eq!(eval("{mark bind 3}", 1, 1, &[9.0]), vec![3.0]);
+    assert_eq!(eval("{{dup mul} bind exec}", 1, 1, &[9.0]), vec![81.0]);
+    assert_eq!(eval("{bind 3}", 1, 1, &[9.0]), vec![3.0]);
+}
+
+#[test]
+fn jit_path_and_state_stream_matches_the_vm() {
+    let source = "{0.5 setgray 3 setlinewidth 2 setlinecap 1 setlinejoin 4 setflat true setstrokeadjust false setoverprint newpath 1 2 moveto 3 4 lineto 5 6 7 8 9 10 curveto closepath 0 0 10 20 rect fill stroke clip}";
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let mut vm = Vm::<()>::new_type4();
+    vm.push(Value::Number(7.0));
+    vm.push_compiled(program.clone());
+    assert_eq!(vm.run().expect("run"), RunOutcome::Completed);
+    let vm_commands: Vec<(u16, Vec<f32>)> = vm
+        .host_commands()
+        .iter()
+        .map(|command| (command.opcode, command.args.to_vec()))
+        .collect();
+
+    let compiled = compile_ir(&program, 1, 1).expect("compile IR");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &7.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    assert_eq!(u32::from_le_bytes(word), vm_commands.len() as u32);
+    for (index, (opcode, args)) in vm_commands.iter().enumerate() {
+        let base = host_command_addr(0, index as u32) as usize;
+        memory.read(&store, base, &mut word).unwrap();
+        let header = u32::from_le_bytes(word);
+        assert_eq!((header & 0xffff) as u16, *opcode);
+        let argc = (header >> 16) as usize;
+        let mut jit_args = Vec::new();
+        for argument in 0..argc {
+            let mut bytes = [0u8; 4];
+            memory
+                .read(&store, base + 4 + argument * 4, &mut bytes)
+                .unwrap();
+            jit_args.push(f32::from_le_bytes(bytes));
+        }
+        assert_eq!(jit_args, args[..argc], "command {index}");
+    }
+    let read = |address: u32| {
+        let mut bytes = [0u8; 4];
+        memory.read(&store, address as usize, &mut bytes).unwrap();
+        f32::from_le_bytes(bytes)
+    };
+    for register in [
+        ContextRegister::LineWidth,
+        ContextRegister::FillRed,
+        ContextRegister::FillGreen,
+        ContextRegister::FillBlue,
+    ] {
+        assert_eq!(
+            read(context_register_addr(0, register)),
+            vm.read_context(register),
+            "context {register:?}"
+        );
+    }
+    for register in [
+        HostRegister::LineCap,
+        HostRegister::LineJoin,
+        HostRegister::Flatness,
+        HostRegister::StrokeAdjust,
+        HostRegister::Overprint,
+        HostRegister::PathX,
+        HostRegister::PathY,
+        HostRegister::PathSubpathCount,
+    ] {
+        assert_eq!(
+            read(host_register_addr(0, register)),
+            vm.read_host(register),
+            "host {register:?}"
+        );
+    }
+}
+
+#[test]
+fn text_and_cmyk_state_matches_the_vm() {
+    let source = "{0.25 setfillgray 1 0 0 setstrokergbcolor 0.1 0.2 0.3 0.4 setfillcmykcolor 5 setcharspacing 6 setwordspacing 90 sethorizontalscale 1 2 3 4 5 6 settextmatrix}";
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let mut vm = Vm::<()>::new_type4();
+    vm.push(Value::Number(7.0));
+    vm.push_compiled(program.clone());
+    assert_eq!(vm.run().expect("run"), RunOutcome::Completed);
+
+    let compiled = compile_ir(&program, 1, 1).expect("compile IR");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &7.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    for register in [
+        HostRegister::FillCyan,
+        HostRegister::FillMagenta,
+        HostRegister::FillYellow,
+        HostRegister::FillBlack,
+        HostRegister::FillColorSpace,
+        HostRegister::StrokeColorSpace,
+        HostRegister::TextCharSpacing,
+        HostRegister::TextWordSpacing,
+        HostRegister::TextHorizontalScale,
+        HostRegister::TextMatrixA,
+        HostRegister::TextMatrixF,
+    ] {
+        let mut bytes = [0u8; 4];
+        memory
+            .read(&store, host_register_addr(0, register) as usize, &mut bytes)
+            .unwrap();
+        assert_eq!(
+            f32::from_le_bytes(bytes),
+            vm.read_host(register),
+            "host {register:?}"
+        );
+    }
+}
+
+#[test]
+fn concat_and_currentmatrix_match_the_vm_stream() {
+    let source = "{2 0 0 2 1 2 concat 1 0 0 1 3 4 concat currentmatrix}";
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let mut vm = Vm::<()>::new_type4();
+    vm.write_context(ContextRegister::MatrixA, 1.0);
+    vm.write_context(ContextRegister::MatrixD, 1.0);
+    vm.push(Value::Number(0.0));
+    vm.push_compiled(program.clone());
+    assert_eq!(vm.run().expect("run"), RunOutcome::Completed);
+    let vm_numbers: Vec<f32> = vm
+        .operands()
+        .iter()
+        .filter_map(Value::as_number)
+        .skip(1)
+        .collect();
+    assert_eq!(vm_numbers, vec![2.0, 0.0, 0.0, 2.0, 7.0, 10.0]);
+
+    let compiled = compile_ir(&program, 1, 6).expect("compile IR");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &0.0f32.to_le_bytes())
+        .unwrap();
+    for register in [ContextRegister::MatrixA, ContextRegister::MatrixD] {
+        memory
+            .write(
+                &mut store,
+                context_register_addr(0, register) as usize,
+                &1.0f32.to_le_bytes(),
+            )
+            .unwrap();
+    }
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    let mut output = [0u8; 6 * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output)
+        .unwrap();
+    let values: Vec<f32> = output
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect();
+    assert_eq!(values, vec![2.0, 0.0, 0.0, 2.0, 7.0, 10.0]);
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    assert_eq!(u32::from_le_bytes(word), 2);
+    let mut header = [0u8; 4];
+    memory
+        .read(&store, host_command_addr(0, 0) as usize, &mut header)
+        .unwrap();
+    assert_eq!(
+        u32::from_le_bytes(header) & 0xffff,
+        torcular_content::ps_vm::HostCommandOpcode::Concat as u32
+    );
+}
+
+#[test]
+fn instrumented_jit_records_a_pc_sample_ring() {
+    let program = Arc::new(torcular_content::ps_ir::compile_tokens(
+        &parse("{1 2 add 3 mul}").expect("parse"),
+    ));
+    let compiled = compile_ir_instrumented(&program, 1, 1, MemoryMode::Owned).expect("compile");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &0.0f32.to_le_bytes())
+        .unwrap();
+    memory
+        .write(
+            &mut store,
+            sample_period_addr(0) as usize,
+            &1u32.to_le_bytes(),
+        )
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1)
+        )
+        .unwrap(),
+        0
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, sample_count_addr(0) as usize, &mut word)
+        .unwrap();
+    assert!(u32::from_le_bytes(word) > 0);
+    memory
+        .read(&store, sample_ring_count_addr(0) as usize, &mut word)
+        .unwrap();
+    let samples = u32::from_le_bytes(word);
+    assert!(samples > 0);
+    let mut indices = Vec::new();
+    for index in 0..samples.min(8) {
+        memory
+            .read(&store, sample_ring_addr(0, index) as usize, &mut word)
+            .unwrap();
+        indices.push(u32::from_le_bytes(word));
+    }
+    assert!(indices
+        .iter()
+        .all(|index| (*index as usize) < compiled.pc_map.len()));
+}
+
+#[test]
+fn tagged_names_strings_dicts_arrays_and_save_restore() {
+    // Literal names and strings.
+    assert_eq!(eval("{/x 5 def /x load}", 1, 1, &[0.0]), vec![5.0]);
+    assert_eq!(
+        eval("{/x 1 def /x 2 store /x load}", 1, 1, &[0.0]),
+        vec![2.0]
+    );
+    assert_eq!(eval("{(abc) length}", 1, 1, &[0.0]), vec![3.0]);
+    assert_eq!(eval("{/hello length}", 1, 1, &[0.0]), vec![5.0]);
+    assert_eq!(eval("{(abc) 0 get}", 1, 1, &[0.0]), vec![97.0]);
+    // Arrays and dictionaries (containers are fetched with `load`, since
+    // executable names are still rejected).
+    assert_eq!(
+        eval("{[10 20 30] dup 1 get exch 0 get add}", 1, 1, &[0.0]),
+        vec![30.0]
+    );
+    assert_eq!(
+        eval("{<< /a 4 /b 5 >> dup /a get exch /b get add}", 1, 1, &[0.0]),
+        vec![9.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /a 3 put /d load /a get}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![3.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /a 3 put /d load /a known}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /a 3 put /d load /a undef /d load /a known}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![0.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /a 1 put /d load maxlength}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.0]
+    );
+    assert_eq!(eval("{3 dict maxlength}", 1, 1, &[0.0]), vec![3.0]);
+    assert_eq!(eval("{<< >> maxlength}", 1, 1, &[0.0]), vec![0.0]);
+    assert_eq!(
+        eval(
+            "{/d 3 dict def /d load /a 1 put /d load maxlength}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![3.0]
+    );
+    assert_eq!(
+        eval(
+            "{1 dict begin countdictstack end countdictstack}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![3.0, 2.0]
+    );
+    assert_eq!(
+        eval("{1 dict begin cleardictstack countdictstack}", 1, 1, &[0.0]),
+        vec![2.0]
+    );
+    assert_eq!(
+        eval("{/a 1 def /a where pop pop 4}", 1, 1, &[0.0]),
+        vec![4.0]
+    );
+    assert_eq!(eval("{/missing where pop 5}", 1, 1, &[0.0]), vec![5.0]);
+    // Shared and cyclic containers.
+    assert_eq!(
+        eval(
+            "{/a 2 array def /b /a load def /b load 0 7 put /a load 0 get}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![7.0]
+    );
+    assert_eq!(
+        eval(
+            "{/a 1 array def /a load 0 /a load put /a load 0 get 0 get length}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /self /d load put /d load /self get /self get /x known}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![0.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /self /d load put /d load /self get /self get /self known}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/s (abc) def /s load 1 90 put /s load 1 get}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![90.0]
+    );
+    // save/restore reverts dictionary/array/string mutations and the dict stack.
+    assert_eq!(
+        eval(
+            "{/a 1 def save /a 9 store /a load exch restore /a load}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![9.0, 1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/a 2 array def /a load 0 5 put save /a load 0 9 put /a load 0 get exch restore /a load 0 get}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![9.0, 5.0]
+    );
+    assert_eq!(
+        eval(
+            "{/s (abc) def save /s load 0 65 put /s load 0 get exch restore /s load 0 get}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![65.0, 97.0]
+    );
+    assert_eq!(
+        eval(
+            "{/a 1 def /d 1 dict def save /d load begin /z 3 def end restore /d load /z known /a load}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![0.0, 1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/d 1 dict def save /d load begin end restore countdictstack}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![2.0]
+    );
+}
+
+#[test]
+fn imported_memory_supplied_scratch_keeps_heap_relative_and_resets_per_sample() {
+    let compiled = compile_with("{/x 5 def /x load}", 1, 1, MemoryMode::Imported)
+        .expect("compile imported data program");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let scratch = 4096u32;
+    let scratch_end = scratch + SCRATCH_BYTES;
+    let input = scratch_end + 64;
+    let output = input + 16;
+    let pages = (output + 64).div_ceil(65536);
+    let memory = wasmi::Memory::new(&mut store, wasmi::MemoryType::new(pages, None)).unwrap();
+    let mut linker = host_linker(&engine);
+    linker.define("env", "memory", memory).unwrap();
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let guard = [0xABu8; 16];
+    memory
+        .write(&mut store, (scratch - guard.len() as u32) as usize, &guard)
+        .unwrap();
+    memory
+        .write(&mut store, scratch_end as usize, &guard)
+        .unwrap();
+    memory
+        .write(&mut store, input as usize, &0.0f32.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(&mut store, (scratch as i32, input as i32, output as i32, 2))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        memory.size(&store),
+        u64::from(pages),
+        "the JIT must not grow host memory"
+    );
+    let mut before = [0u8; 16];
+    memory
+        .read(&store, (scratch - guard.len() as u32) as usize, &mut before)
+        .unwrap();
+    assert_eq!(before, guard);
+    let mut after = [0u8; 16];
+    memory
+        .read(&store, scratch_end as usize, &mut after)
+        .unwrap();
+    assert_eq!(after, guard, "heap writes must stay inside SCRATCH_BYTES");
+    let mut output_bytes = [0u8; 8];
+    memory
+        .read(&store, output as usize, &mut output_bytes)
+        .unwrap();
+    let values: Vec<f32> = output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect();
+    assert_eq!(values, vec![5.0, 5.0]);
+}
+
+#[test]
+fn tagged_heap_edge_cases() {
+    // Indirect name values still report their character length.
+    assert_eq!(
+        eval("{/n /abc def /n load length}", 1, 1, &[0.0]),
+        vec![3.0]
+    );
+    // `where` yields a usable dictionary on the found branch.
+    assert_eq!(
+        eval("{/a 1 def /a where pop /a known}", 1, 1, &[0.0]),
+        vec![1.0]
+    );
+    assert_eq!(
+        eval("{/a 1 def currentdict /a known}", 1, 1, &[0.0]),
+        vec![1.0]
+    );
+    // Nested saves restore to the requested frame.
+    assert_eq!(
+        eval(
+            "{/a 1 def save /a 2 store save /a 3 store restore /a load exch restore /a load}",
+            1,
+            2,
+            &[0.0]
+        ),
+        vec![2.0, 1.0]
+    );
+    // restore also accepts the numeric save id (first save in a sample is 1).
+    assert_eq!(
+        eval(
+            "{/a 1 def save pop /a 2 store 1 restore /a load}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![1.0]
+    );
+    // Per-sample reset: each sample starts with a fresh heap and dictionary.
+    assert_eq!(
+        eval(
+            "{/a 1 array def /a load 0 /a load put /a load 0 get 0 get length}",
+            1,
+            1,
+            &[0.0, 0.0]
+        ),
+        vec![1.0, 1.0]
+    );
+}
+
+fn vm_page_state_with_fonts_and_context(
+    source: &str,
+    mode: VmMode,
+    fonts: &[(u32, FontMetrics)],
+    context: Option<&ContextRegisters>,
+) -> (Vec<HostCommand>, Vec<f32>, Vec<f32>) {
+    let tokens = parse_ps_program(source).expect("parse VM page source");
+    let program = compile_program(&tokens);
+    let mut vm = match mode {
+        VmMode::PostScript => Vm::<()>::default(),
+        VmMode::Type4 => Vm::new_type4(),
+    };
+    if let Some(context) = context {
+        for register in ContextRegister::ALL {
+            vm.write_context(register, context.read(register));
+        }
+    }
+    for (id, metrics) in fonts {
+        vm.define_font(*id, metrics.clone());
+    }
+    vm.push(Value::Number(0.0));
+    vm.push_compiled(program);
+    let outcome = vm.run().expect("run VM page program");
+    assert!(
+        matches!(outcome, RunOutcome::Completed | RunOutcome::PageBoundary),
+        "unexpected VM outcome {outcome:?}"
+    );
+    let commands = vm.host_commands().to_vec();
+    let context = ContextRegister::ALL
+        .iter()
+        .map(|register| vm.read_context(*register))
+        .collect();
+    let host = HostRegister::ALL
+        .iter()
+        .map(|register| vm.read_host(*register))
+        .collect();
+    (commands, context, host)
+}
+
+fn jit_page_state(
+    compiled: &Compiled,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+) -> (Vec<(u16, u16, [f32; 8])>, Vec<f32>, Vec<f32>) {
+    jit_page_state_with_context(compiled, inputs, outputs, data, None)
+}
+
+fn jit_page_state_with_context(
+    compiled: &Compiled,
+    inputs: usize,
+    _outputs: usize,
+    data: &[f32],
+    context: Option<&ContextRegisters>,
+) -> (Vec<(u16, u16, [f32; 8])>, Vec<f32>, Vec<f32>) {
+    assert_eq!(data.len() % inputs, 0);
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let default_context = ContextRegisters::default();
+    let context = context.unwrap_or(&default_context);
+    for register in ContextRegister::ALL {
+        memory
+            .write(
+                &mut store,
+                context_register_addr(0, register) as usize,
+                &context.read(register).to_le_bytes(),
+            )
+            .unwrap();
+    }
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .unwrap();
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count)
+        )
+        .unwrap(),
+        0
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    let command_count = u32::from_le_bytes(word);
+    let mut commands = Vec::new();
+    for index in 0..command_count {
+        let base = host_command_addr(0, index) as usize;
+        memory.read(&store, base, &mut word).unwrap();
+        let header = u32::from_le_bytes(word);
+        let opcode = (header & 0xffff) as u16;
+        let argc = (header >> 16) as u16;
+        let mut args = [0.0f32; 8];
+        for (slot, value) in args.iter_mut().enumerate() {
+            let mut bytes = [0u8; 4];
+            memory
+                .read(&store, base + 4 + slot * 4, &mut bytes)
+                .unwrap();
+            *value = f32::from_le_bytes(bytes);
+        }
+        commands.push((opcode, argc, args));
+    }
+    let read = |store: &wasmi::Store<()>, address: u32| {
+        let mut bytes = [0u8; 4];
+        memory.read(store, address as usize, &mut bytes).unwrap();
+        f32::from_le_bytes(bytes)
+    };
+    let context = ContextRegister::ALL
+        .iter()
+        .map(|register| read(&store, context_register_addr(0, *register)))
+        .collect();
+    let host = HostRegister::ALL
+        .iter()
+        .map(|register| read(&store, host_register_addr(0, *register)))
+        .collect();
+    (commands, context, host)
+}
+
+fn assert_page_state_matches(source: &str, mode: VmMode) {
+    assert_page_state_matches_with_fonts(source, mode, &[]);
+}
+
+fn assert_page_state_matches_with_fonts(source: &str, mode: VmMode, fonts: &[(u32, FontMetrics)]) {
+    assert_page_state_matches_with_fonts_and_context(source, mode, fonts, None);
+}
+
+fn assert_page_state_matches_with_fonts_and_context(
+    source: &str,
+    mode: VmMode,
+    fonts: &[(u32, FontMetrics)],
+    context: Option<&ContextRegisters>,
+) {
+    let tokens = parse_ps_program(source).expect("parse page source");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, fonts)
+        .expect("compile");
+    let (vm_commands, vm_context, vm_host) =
+        vm_page_state_with_fonts_and_context(source, mode, fonts, context);
+    let (jit_commands, jit_context, jit_host) =
+        jit_page_state_with_context(&compiled, 1, 1, &[0.0], context);
+    assert_eq!(
+        jit_commands.len(),
+        vm_commands.len(),
+        "command count mismatch for {mode:?}\nsource: {source}\nvm: {vm_commands:?}\njit: {jit_commands:?}"
+    );
+    for (index, (vm_command, jit_command)) in
+        vm_commands.iter().zip(jit_commands.iter()).enumerate()
+    {
+        let (jit_op, jit_argc, jit_args) = jit_command;
+        assert_eq!(
+            *jit_op, vm_command.opcode,
+            "opcode mismatch at command {index} for {mode:?}\nsource: {source}\nvm: {vm_commands:?}\njit: {jit_commands:?}"
+        );
+        assert!(
+            (*jit_argc as usize) <= 8,
+            "invalid JIT argc at command {index}"
+        );
+        assert_eq!(
+            jit_args.map(f32::to_bits),
+            vm_command.args.map(f32::to_bits),
+            "args mismatch at command {index} ({}) for {mode:?}\nsource: {source}",
+            vm_command.opcode_name().unwrap_or("?")
+        );
+    }
+    assert_eq!(jit_context.len(), vm_context.len());
+    for (register, (vm_value, jit_value)) in ContextRegister::ALL
+        .iter()
+        .zip(vm_context.iter().zip(jit_context.iter()))
+    {
+        assert_eq!(
+            jit_value.to_bits(),
+            vm_value.to_bits(),
+            "context {register:?} mismatch for {mode:?}\nsource: {source}"
+        );
+    }
+    for (register, (vm_value, jit_value)) in HostRegister::ALL
+        .iter()
+        .zip(vm_host.iter().zip(jit_host.iter()))
+    {
+        assert_eq!(
+            jit_value.to_bits(),
+            vm_value.to_bits(),
+            "host {register:?} mismatch for {mode:?}\nsource: {source}"
+        );
+    }
+}
+
+#[test]
+fn postscript_state_command_stream_matches_vm() {
+    let source = "0.5 setgray 3 setlinewidth 2 setlinecap 1 setlinejoin 4 setflat \
+5 setmiterlimit true setstrokeadjust false setoverprint [1 /x 2 3 4 5 6 7] 1.5 setdash \
+0.25 setfillgray 1 0 0 setstrokergbcolor 0.1 0.2 0.3 0.4 setfillcmykcolor \
+gsave 9 setlinewidth 1 0 0 setrgbcolor 0.2 0.3 0.4 setcmykcolor grestore \
+newpath 1 2 moveto 3 4 lineto 5 6 7 8 9 10 curveto closepath 0 0 10 20 rect \
+fill stroke clip";
+    assert_page_state_matches(source, VmMode::PostScript);
+
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_for_mode(&program, 1, 1, MemoryMode::Owned, VmMode::PostScript)
+        .expect("compile PostScript");
+    let (commands, _, _) = jit_page_state(&compiled, 1, 1, &[0.0]);
+    let opcodes: Vec<u16> = commands.iter().map(|(opcode, _, _)| *opcode).collect();
+    for expected in [
+        HostCommandOpcode::SaveState,
+        HostCommandOpcode::RestoreState,
+        HostCommandOpcode::SetFillColorSpace,
+        HostCommandOpcode::SetStrokeColorSpace,
+        HostCommandOpcode::SetFillColor,
+        HostCommandOpcode::SetStrokeColor,
+        HostCommandOpcode::SetLineWidth,
+        HostCommandOpcode::SetLineCap,
+        HostCommandOpcode::SetLineJoin,
+        HostCommandOpcode::SetMiterLimit,
+        HostCommandOpcode::SetDash,
+        HostCommandOpcode::SetFlat,
+        HostCommandOpcode::SetStrokeAdjust,
+        HostCommandOpcode::SetOverprint,
+    ] {
+        assert!(
+            opcodes.contains(&(expected as u16)),
+            "missing {} in {opcodes:?}",
+            expected.name()
+        );
+    }
+    // Paint colour commands carry five args (space + up to four components).
+    let color = commands
+        .iter()
+        .find(|(opcode, _, _)| *opcode == HostCommandOpcode::SetStrokeColor as u16)
+        .expect("stroke colour command");
+    assert_eq!(color.1, 5);
+    let dash = commands
+        .iter()
+        .find(|(opcode, _, _)| *opcode == HostCommandOpcode::SetDash as u16)
+        .expect("setdash command");
+    assert_eq!(dash.1, 8);
+    assert_eq!(dash.2[0], 1.5);
+    assert_eq!(dash.2[1], 6.0);
+    assert_eq!(dash.2[2..8], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+}
+
+#[test]
+fn type4_mode_suppresses_state_commands_but_matches_vm() {
+    let source = "0.5 setgray 3 setlinewidth 2 setlinecap 1 setlinejoin 4 setflat \
+true setstrokeadjust false setoverprint [1 2] 0.5 setdash 0.25 setfillgray \
+1 0 0 setstrokergbcolor 0.1 0.2 0.3 0.4 setfillcmykcolor \
+gsave 9 setlinewidth 1 0 0 setrgbcolor grestore newpath 1 2 moveto 3 4 lineto \
+fill stroke clip";
+    assert_page_state_matches(source, VmMode::Type4);
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_for_mode(&program, 1, 1, MemoryMode::Owned, VmMode::Type4)
+        .expect("compile Type4");
+    let (commands, _, _) = jit_page_state(&compiled, 1, 1, &[0.0]);
+    for (opcode, _, _) in &commands {
+        for forbidden in [
+            HostCommandOpcode::SaveState,
+            HostCommandOpcode::RestoreState,
+            HostCommandOpcode::SetFillColorSpace,
+            HostCommandOpcode::SetStrokeColorSpace,
+            HostCommandOpcode::SetFillColor,
+            HostCommandOpcode::SetStrokeColor,
+            HostCommandOpcode::SetLineWidth,
+            HostCommandOpcode::SetLineCap,
+            HostCommandOpcode::SetLineJoin,
+            HostCommandOpcode::SetMiterLimit,
+            HostCommandOpcode::SetDash,
+            HostCommandOpcode::SetFlat,
+            HostCommandOpcode::SetStrokeAdjust,
+            HostCommandOpcode::SetOverprint,
+        ] {
+            assert_ne!(
+                *opcode,
+                forbidden as u16,
+                "Type4 stream unexpectedly contained {}",
+                forbidden.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn fidelity_state_ops_match_vm_in_both_modes() {
+    let sources = [
+        "0.25 setfillalpha 0.75 setstrokealpha 1 setblendmode 2 settextrendermode \
+currentfillalpha currentstrokealpha currentblendmode currenttextrendermode",
+        "/Multiply setblendmode currentblendmode",
+        "(Screen) setblendmode currentblendmode",
+        "/m /Overlay def /m load setblendmode currentblendmode",
+        "/m (HardLight) def /m load setblendmode currentblendmode",
+        "(ColorBurn) 0 get pop /m (ColorBurn) def /m load setblendmode currentblendmode",
+        "-2.5 setblendmode currentblendmode 0.5 setblendmode currentblendmode",
+        "gsave 0.25 setfillalpha 0.5 setstrokealpha /Lighten setblendmode 4 settextrendermode \
+grestore currentfillalpha currentstrokealpha currentblendmode currenttextrendermode",
+        "/p { 0.2 setfillalpha /Darken setblendmode } def /p load exec \
+currentfillalpha currentblendmode",
+        "1.5 setfillalpha -3 settextrendermode currentfillalpha currenttextrendermode",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches(source, mode);
+        }
+    }
+}
+
+#[test]
+fn group_pattern_and_shading_ops_match_vm_in_both_modes() {
+    let sources = [
+        "0 0 10 20 rect fillstroke eofillstroke",
+        "1 2 3 4 5 6 7 setfillpattern 8 9 10 11 12 13 14 setstrokepattern",
+        "-2.5 1 2 3 4 5 6 setfillpattern 1.5 2 3 4 5 6 7 setstrokepattern",
+        "1 begingroup 0.5 setlinewidth 7 endgroup",
+        "1.9 begingroup -3.7 begingroup 255 endgroup endgroup",
+        "1 setsoftmask clearsoftmask",
+        "-2.5 setsoftmask 3.7 setsoftmask clearsoftmask",
+        "2 0 0 2 10 20 concat 1 showshading",
+        "-2.5 0 0 1 5 6 concat 7 showshading 0.5 setlinewidth 2 showshading",
+        "1e20 begingroup 1e20 1 2 3 4 5 6 setfillpattern 1e20 setsoftmask 1e20 showshading",
+        "1e-45 begingroup 1e-45 1 2 3 4 5 6 setfillpattern 1e-45 setsoftmask 1e-45 showshading",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches(source, mode);
+        }
+    }
+}
+
+#[test]
+fn command_queue_capacity_is_enforced_at_compile_time() {
+    let capacity = JIT_HOST_COMMAND_CAPACITY as usize;
+    let over_state = format!("{}1", "0 setlinewidth ".repeat(capacity + 1));
+    assert!(matches!(
+        compile_with_mode(&over_state, 1, 1, MemoryMode::Owned, VmMode::PostScript),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(compile_with_mode(&over_state, 1, 1, MemoryMode::Owned, VmMode::Type4).is_ok());
+
+    let exact_state = format!("{}1", "0 setlinewidth ".repeat(capacity));
+    let compiled = compile_with_mode(&exact_state, 1, 1, MemoryMode::Owned, VmMode::PostScript)
+        .expect("exactly capacity commands fit");
+    let (commands, _, _) = jit_page_state(&compiled, 1, 1, &[0.0]);
+    assert_eq!(commands.len(), capacity);
+
+    let over_path = format!("{}1", "newpath ".repeat(capacity + 1));
+    assert!(matches!(
+        compile_with_mode(&over_path, 1, 1, MemoryMode::Owned, VmMode::PostScript),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(matches!(
+        compile_with_mode(&over_path, 1, 1, MemoryMode::Owned, VmMode::Type4),
+        Err(Error::Unsupported(_))
+    ));
+
+    let loop_state = format!("{} {{gsave grestore}} repeat", capacity);
+    assert!(matches!(
+        compile_with_mode(&loop_state, 1, 1, MemoryMode::Owned, VmMode::PostScript),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(compile_with_mode(&loop_state, 1, 1, MemoryMode::Owned, VmMode::Type4).is_ok());
+}
+
+#[test]
+fn compile_options_and_page_content_preserve_postscript_protocol() {
+    let options = CompileOptions::postscript(MemoryMode::Owned);
+    assert_eq!(options.mode, VmMode::PostScript);
+    let tokens =
+        parse_ps_program("{3 setlinewidth 0.5 0 0 setrgbcolor gsave 1 setlinecap grestore}")
+            .expect("parse");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_with_compile_options(&program, 1, 1, options).expect("compile");
+    let (commands, _, _) = jit_page_state(&compiled, 1, 1, &[0.0]);
+    assert!(commands
+        .iter()
+        .any(|(opcode, _, _)| *opcode == HostCommandOpcode::SaveState as u16));
+
+    let content = compile_page_content_with_mode(
+        program,
+        1,
+        1,
+        MemoryMode::Owned,
+        ContextRegisters::default(),
+        VmMode::PostScript,
+    )
+    .expect("compile page content");
+    assert_eq!(content.mode(), VmMode::PostScript);
+    let restored = restore_page_content(&content).expect("restore page content");
+    let (restored_commands, _, _) = jit_page_state(&restored, 1, 1, &[0.0]);
+    assert_eq!(restored_commands.len(), commands.len());
+    assert_eq!(
+        restored_commands
+            .iter()
+            .map(|(opcode, _, _)| *opcode)
+            .collect::<Vec<_>>(),
+        commands
+            .iter()
+            .map(|(opcode, _, _)| *opcode)
+            .collect::<Vec<_>>()
+    );
+
+    let decoded = PageContent::decode(&content.encode().expect("encode")).expect("decode");
+    assert_eq!(decoded.mode(), VmMode::PostScript);
+    let lazy = PageContent::from_jit_with_mode(
+        decoded.program().clone(),
+        decoded.context().clone(),
+        JitPageState::new(1, 1, false, None).expect("lazy JIT state"),
+        VmMode::PostScript,
+    );
+    let recompiled = restore_page_content(&lazy).expect("recompile lazy page content");
+    let (lazy_commands, _, _) = jit_page_state(&recompiled, 1, 1, &[0.0]);
+    assert_eq!(lazy_commands, restored_commands);
+}
+
+#[test]
+fn showpage_command_argument_matches_vm() {
+    let source = "{newpath 1 2 moveto 3 4 lineto stroke showpage}";
+    assert_page_state_matches(source, VmMode::PostScript);
+    assert_page_state_matches(source, VmMode::Type4);
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    for mode in [VmMode::PostScript, VmMode::Type4] {
+        let compiled =
+            compile_ir_for_mode(&program, 1, 1, MemoryMode::Owned, mode).expect("compile showpage");
+        let (commands, _, _) = jit_page_state(&compiled, 1, 1, &[0.0]);
+        let showpage = commands
+            .iter()
+            .find(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowPage as u16)
+            .expect("showpage command");
+        assert_eq!(showpage.2[0], 1.0);
+    }
+}
+
+#[test]
+fn show_matches_vm_for_baked_encodings_and_modes() {
+    let mut one_widths = vec![0.0f32; 256];
+    one_widths[b' ' as usize] = 0.25;
+    one_widths[b'A' as usize] = 0.5;
+    one_widths[b'B' as usize] = 1.0;
+    let one = FontMetrics::new(one_widths, 0.0);
+
+    let mut two_widths = vec![0.0f32; 65_536];
+    two_widths[0x0102] = 0.25;
+    two_widths[0x0041] = 0.5;
+    two_widths[0x0020] = 0.75;
+    let two = FontMetrics::new_with_code_bytes(two_widths, 0.0, 2);
+
+    let mut sjis_widths = vec![0.0f32; 65_536];
+    sjis_widths[0x82a0] = 0.75;
+    sjis_widths[0x0041] = 0.5;
+    sjis_widths[0x0020] = 0.25;
+    let sjis = FontMetrics::new_with_encoding(sjis_widths, 0.0, 3, false);
+
+    let mut gbk_widths = vec![0.0f32; 65_536];
+    gbk_widths[0xb0a1] = 0.25;
+    gbk_widths[0x0042] = 0.5;
+    let gbk = FontMetrics::new_with_encoding(gbk_widths, 0.0, 4, false);
+
+    let mut vertical_widths = vec![0.0f32; 65_536];
+    vertical_widths[1] = -1.0;
+    vertical_widths[0x0020] = 0.5;
+    let vertical = FontMetrics::new_with_encoding(vertical_widths, 0.0, 2, true);
+
+    let fonts = vec![(1, one), (2, two), (3, sjis), (4, gbk), (5, vertical)];
+    let sources = [
+        "(AB) show",
+        "1 setfontid 12 setfontsize (A B) show",
+        "1 setfontid 12 setfontsize 2 setcharspacing 3 setwordspacing 80 sethorizontalscale (A B) show",
+        "2 setfontid 10 setfontsize (\\001\\002\\000A) show",
+        "2 setfontid 10 setfontsize 100 setwordspacing (\\000\\040) show",
+        "3 setfontid 10 setfontsize (\\202\\240A) show",
+        "4 setfontid 10 setfontsize (\\260\\241B) show",
+        "5 setfontid 10 setfontsize 1 0 1 0 10 20 settextmatrix (\\000\\001) show",
+        "5 setfontid 10 setfontsize 2 setcharspacing 3 setwordspacing 80 sethorizontalscale 1 0 1 0 10 20 settextmatrix (\\000\\040\\000\\001) show",
+        "1 setfontid 10 setfontsize 1 2 3 4 5 6 settextmatrix gsave 20 setfontsize 5 setcharspacing 90 sethorizontalscale 0 0 1 0 7 8 settextmatrix 2 setfontid (\\001\\002) show grestore (AB) show",
+        "0 setfontid 0 setfontsize 0 sethorizontalscale (A) show",
+        "9 setfontid 10 setfontsize (AB) show",
+        "1 setfontid 10 setfontsize (AB) /show exec",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+}
+
+#[test]
+fn runtime_procedure_show_matches_vm_with_fonts() {
+    let mut widths = vec![0.0f32; 256];
+    widths[b'A' as usize] = 0.5;
+    widths[b' ' as usize] = 0.25;
+    let fonts = vec![(7, FontMetrics::new(widths, 0.0))];
+    let sources = [
+        "{/p { 7 setfontid 10 setfontsize (A A) show } def /p load exec}",
+        "{/p { 7 setfontid 10 setfontsize 2 setcharspacing (A) show } def /p load exec}",
+        "{/p { 7 setfontid 10 setfontsize gsave 2 setcharspacing (A A) show grestore (A) show } def /p load exec}",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+}
+
+#[test]
+fn jit_page_content_restores_fonts_for_show() {
+    let source = "{7 setfontid 10 setfontsize 2 setcharspacing 3 setwordspacing 80 sethorizontalscale 1 0 0 1 5 6 settextmatrix gsave 7 setfontsize 2 0 0 2 1 2 concat (A B) show grestore (AB) show}";
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let mut widths = vec![0.0f32; 256];
+    widths[b'A' as usize] = 0.5;
+    widths[b'B' as usize] = 1.0;
+    widths[b' ' as usize] = 0.25;
+    let fonts = vec![(7, FontMetrics::new(widths, 0.0))];
+    assert_page_state_matches_with_fonts(source, VmMode::PostScript, &fonts);
+
+    let content = compile_page_content_with_mode_and_fonts(
+        Arc::clone(&program),
+        1,
+        1,
+        MemoryMode::Owned,
+        ContextRegisters::default(),
+        VmMode::PostScript,
+        &fonts,
+    )
+    .expect("compile JIT page content with fonts");
+    assert_eq!(content.fonts(), fonts.as_slice());
+    let decoded = PageContent::decode(&content.encode().expect("encode")).expect("decode");
+    assert_eq!(decoded.fonts(), fonts.as_slice());
+    let restored = restore_page_content(&decoded).expect("restore content");
+    let direct = compile_ir_for_mode_with_fonts(
+        &program,
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::PostScript,
+        &fonts,
+    )
+    .expect("compile direct");
+    assert_eq!(
+        jit_page_state(&restored, 1, 1, &[0.0]),
+        jit_page_state(&direct, 1, 1, &[0.0])
+    );
+
+    let lazy = PageContent::from_jit_with_mode(
+        Arc::clone(&program),
+        ContextRegisters::default(),
+        JitPageState::new(1, 1, false, None).expect("lazy state"),
+        VmMode::PostScript,
+    )
+    .with_fonts(fonts.clone());
+    let lazy_decoded =
+        PageContent::decode(&lazy.encode().expect("encode lazy")).expect("decode lazy");
+    let lazy_restored = restore_page_content(&lazy_decoded).expect("restore lazy content");
+    assert_eq!(
+        jit_page_state(&lazy_restored, 1, 1, &[0.0]),
+        jit_page_state(&direct, 1, 1, &[0.0])
+    );
+
+    let page_type4 = compile_page_content_with_fonts(
+        Arc::clone(&program),
+        1,
+        1,
+        MemoryMode::Owned,
+        ContextRegisters::default(),
+        &fonts,
+    )
+    .expect("compile Type4 page content with fonts");
+    assert_eq!(page_type4.mode(), VmMode::Type4);
+    let restored_type4 = restore_page_content(&page_type4).expect("restore Type4 content");
+    assert_eq!(restored_type4.memory, MemoryMode::Owned);
+}
+
+#[test]
+fn show_rejects_unbakeable_font_tables() {
+    let source = "{1 setfontid 10 setfontsize (A) show}";
+    let mut bad_shape = FontMetrics::new(vec![0.0; 256], 0.0);
+    bad_shape.code_bytes = 5;
+    assert!(matches!(
+        compile_with_mode_and_fonts(
+            source,
+            1,
+            1,
+            MemoryMode::Owned,
+            VmMode::PostScript,
+            &[(1, bad_shape)],
+        ),
+        Err(Error::Unsupported(_))
+    ));
+
+    let mut dense = vec![0.0f32; 65_536];
+    for (index, width) in dense.iter_mut().enumerate() {
+        *width = if index % 2 == 0 { 1.0 } else { 2.0 };
+    }
+    let huge = FontMetrics::new_with_code_bytes(dense, 0.0, 2);
+    assert!(matches!(
+        compile_with_mode_and_fonts(
+            source,
+            1,
+            1,
+            MemoryMode::Owned,
+            VmMode::PostScript,
+            &[(1, huge)],
+        ),
+        Err(Error::Unsupported(_))
+    ));
+
+    assert!(
+        compile_with_mode("{1 2 setfont}", 1, 1, MemoryMode::Owned, VmMode::PostScript).is_ok()
+    );
+    assert!(compile_with_mode_and_fonts(
+        "{1 2 /setfont exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::PostScript,
+        &[],
+    )
+    .is_ok());
+}
+
+#[test]
+fn show_and_setfont_match_vm_for_unknown_fonts_without_baked_metrics() {
+    let sources = [
+        "10 setfontsize (AB) show",
+        "1 setfontid 12 setfontsize (A B) show",
+        "2 setfont 10 setfontsize (AB) show",
+        "<< /FontId 2 /CodeBytes 2 >> setfont 10 setfontsize (\\001\\002) show",
+        "1 setfontid 10 setfontsize 2 setcharspacing 3 setwordspacing 80 sethorizontalscale (A B) show",
+        "gsave 1 setfontid 10 setfontsize (A) show grestore (B) show",
+        "1 setfontid 10 setfontsize 1 2 3 4 5 6 settextmatrix (AB) show",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &[]);
+        }
+    }
+}
+
+#[test]
+fn runtime_procedure_values_and_dynamic_exec() {
+    assert_eq!(
+        eval("{/p {dup mul} def /p load exec}", 1, 1, &[9.0]),
+        vec![81.0]
+    );
+    assert_eq!(eval("{[{2 mul}] 0 get exec}", 1, 1, &[9.0]), vec![18.0]);
+    assert_eq!(
+        eval(
+            "{/d 1 dict def /d load /fn {1 2 add} put /d load /fn get exec}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![3.0]
+    );
+    assert_eq!(eval("{{2 mul} dup pop exec}", 1, 1, &[9.0]), vec![18.0]);
+    assert_eq!(
+        eval("{/p {10 add} def dup 0 gt /p load if}", 1, 1, &[5.0, -1.0]),
+        vec![15.0, -1.0]
+    );
+    assert_eq!(
+        eval(
+            "{/p {10 add} def /q {20 add} def dup 0 gt /p load /q load ifelse}",
+            1,
+            1,
+            &[5.0, -1.0]
+        ),
+        vec![15.0, 19.0]
+    );
+    assert_eq!(
+        eval(
+            "{/fact { dup 1 le { pop 1 } { dup 1 sub /fact load exec mul } ifelse } def 5 /fact load exec}",
+            1,
+            1,
+            &[0.0]
+        ),
+        vec![120.0]
+    );
+}
+
+fn eval_for_mode(
+    source: &str,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+    mode: VmMode,
+) -> Vec<f32> {
+    assert_eq!(data.len() % inputs, 0);
+    let compiled =
+        compile_with_mode(source, inputs, outputs, MemoryMode::Owned, mode).expect("compile mode");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .unwrap();
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count)
+        )
+        .unwrap(),
+        0
+    );
+    let mut output_bytes = vec![0u8; count as usize * outputs * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
+        .unwrap();
+    output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect()
+}
+
+fn vm_outputs_for_mode(
+    source: &str,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+    mode: VmMode,
+) -> Vec<f32> {
+    assert_eq!(data.len() % inputs, 0);
+    let tokens = parse_ps_program(source).expect("parse VM source");
+    let program = compile_program(&tokens);
+    let mut out = Vec::new();
+    for row in data.chunks_exact(inputs) {
+        let mut vm = match mode {
+            VmMode::PostScript => Vm::<()>::default(),
+            VmMode::Type4 => Vm::new_type4(),
+        };
+        for value in row {
+            vm.push(Value::Number(*value));
+        }
+        vm.push_compiled(program.clone());
+        let outcome = vm.run().expect("run VM source");
+        assert!(matches!(
+            outcome,
+            RunOutcome::Completed | RunOutcome::PageBoundary
+        ));
+        let numbers: Vec<f32> = vm.operands().iter().filter_map(Value::as_number).collect();
+        let skip = numbers.len().saturating_sub(outputs);
+        let mut row_out = numbers[skip..].to_vec();
+        row_out.resize(outputs, 0.0);
+        out.extend(row_out);
+    }
+    out
+}
+
+#[test]
+fn runtime_procedure_values_match_vm_in_both_modes() {
+    let output_cases: &[(&str, usize, usize, &[f32])] = &[
+        ("{/p {dup mul} def /p load exec}", 1, 1, &[9.0, -4.0]),
+        ("{[{2 mul}] 0 get exec}", 1, 1, &[9.0, -4.0]),
+        (
+            "{/d 1 dict def /d load /fn {1 2 add} put /d load /fn get exec}",
+            1,
+            1,
+            &[0.0, 5.0],
+        ),
+        ("{{2 mul} dup pop exec}", 1, 1, &[9.0, -2.0]),
+        (
+            "{/p {3 add} def /p load bind exec}",
+            1,
+            1,
+            &[4.0, -2.0],
+        ),
+        (
+            "{/p {10 add} def dup 0 gt /p load if}",
+            1,
+            1,
+            &[5.0, -1.0],
+        ),
+        (
+            "{/p {10 add} def /q {20 add} def dup 0 gt /p load /q load ifelse}",
+            1,
+            1,
+            &[5.0, -1.0],
+        ),
+        (
+            "{/a 1 array def /a load 0 {3 mul} put save /a load 0 5 put restore /a load 0 get exec}",
+            1,
+            1,
+            &[7.0, -2.0],
+        ),
+        (
+            "{/a 2 array def /a load 0 /a load put /a load 1 {4 mul} put /a load 1 get exec}",
+            1,
+            1,
+            &[6.0, 3.0],
+        ),
+        (
+            "{/p {3 {2 mul} repeat} def /p load exec}",
+            1,
+            1,
+            &[2.0, -1.0],
+        ),
+        (
+            "{/p { dup 0 gt { 1 sub } { exit } ifelse } def /p load loop}",
+            1,
+            1,
+            &[5.0, 0.0, -1.0],
+        ),
+        (
+            "{/p {2 mul} def 1 1 3 /p load for}",
+            1,
+            3,
+            &[0.0],
+        ),
+        ("{/p {1 2 add} def /p load stopped}", 1, 2, &[0.0]),
+        (
+            "{/p {2 mul} def [1 2 3] /p load forall}",
+            1,
+            3,
+            &[0.0],
+        ),
+        ("{/p {1 add} def (AB) /p load forall}", 1, 2, &[0.0]),
+        (
+            "{/p { exch pop } def << /b 2 /a 1 /c 3 >> /p load forall}",
+            1,
+            3,
+            &[0.0],
+        ),
+        (
+            "{/a [1 2 3] def /p { dup 1 eq { /a load 2 99 put } if 10 mul } def /a load /p load forall}",
+            1,
+            3,
+            &[0.0],
+        ),
+        (
+            "{/s (abc) def /p { dup 65 eq { /s load 2 90 put } if } def /s load /p load forall}",
+            1,
+            3,
+            &[0.0],
+        ),
+        (
+            "{/d << /a 1 /b 2 /c 3 >> def /p { dup 1 eq { /d load /c 99 put } if exch pop } def /d load /p load forall}",
+            1,
+            3,
+            &[0.0],
+        ),
+        (
+            "{/inner [1 2] def /outer [/inner load] def /p { 0 99 put } def /outer load /p load forall /inner load 0 get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/inner [1 2] def /outer [/inner load /inner load] def /p { 0 99 put } def /outer load /p load forall /inner load 0 get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/inner << /x 1 >> def /outer [/inner load] def /p { /x 5 put } def /outer load /p load forall /inner load /x get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/inner << /x 1 >> def /outer << /k /inner load >> def /p { /x 5 put pop } def /outer load /p load forall /inner load /x get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/inner (ab) def /outer [/inner load] def /p { 0 90 put } def /outer load /p load forall /inner load 0 get}",
+            1,
+            1,
+            &[0.0],
+        ),
+        (
+            "{/p {1 add} def /q {2 mul} def /p load /q load exch pop exec}",
+            1,
+            1,
+            &[5.0, 3.0],
+        ),
+        ("{[{7 add}] 0 get}", 1, 1, &[3.0, 4.0]),
+        (
+            "{/fact { dup 1 le { pop 1 } { dup 1 sub /fact load exec mul } ifelse } def /fact load exec}",
+            1,
+            1,
+            &[5.0, 1.0, 0.0, 3.0],
+        ),
+    ];
+    for &(source, inputs, outputs, data) in output_cases {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let expected = vm_outputs_for_mode(source, inputs, outputs, data, mode);
+            let actual = eval_for_mode(source, inputs, outputs, data, mode);
+            assert_eq!(
+                actual.len(),
+                expected.len(),
+                "source {source} mode {mode:?}"
+            );
+            for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+                let same = if left.is_nan() && right.is_nan() {
+                    true
+                } else {
+                    left == right
+                };
+                assert!(
+                    same,
+                    "source {source} mode {mode:?} output {index}: vm={left:?} jit={right:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn runtime_procedure_support_and_precise_rejections() {
+    // Runtime procedure helpers can carry host state commands in page mode.
+    assert!(compile_with_mode(
+        "{/p {1 setlinewidth} def /p load exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::PostScript,
+    )
+    .is_ok());
+    assert!(compile_with_mode(
+        "{/p {1 setlinewidth} def /p load exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::Type4,
+    )
+    .is_ok());
+    // Runtime repeat is supported in dynamically dispatched helpers.
+    assert!(compile_with_mode(
+        "{/p {3 {2 mul} repeat} def /p load exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::Type4,
+    )
+    .is_ok());
+    // Operators that cannot be baked remain precise compile-time rejections
+    // when reachable from runtime dispatch.
+    assert!(compile_with_mode(
+        "{/p { (abc) show } def /p load exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::Type4,
+    )
+    .is_ok());
+    for source in ["{/p { << >> image } def /p load exec}"] {
+        assert!(
+            matches!(
+                compile_with_mode(source, 1, 1, MemoryMode::Owned, VmMode::Type4),
+                Err(Error::Unsupported(_))
+            ),
+            "expected rejection for {source}"
+        );
+    }
+    // Dynamic setfont in a runtime procedure now compiles.
+    assert!(compile_with_mode(
+        "{/p { 1 2 setfont } def /p load exec}",
+        1,
+        1,
+        MemoryMode::Owned,
+        VmMode::Type4
+    )
+    .is_ok());
+    // Executable dynamic names now compile and resolve at runtime.
+    assert!(compile_with_mode("{ xyz }", 1, 1, MemoryMode::Owned, VmMode::PostScript).is_ok());
+}
+
+fn eval_status_for_mode(
+    source: &str,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+    mode: VmMode,
+) -> (i32, Vec<f32>) {
+    assert_eq!(data.len() % inputs, 0);
+    let compiled = compile_with_mode(source, inputs, outputs, MemoryMode::Owned, mode)
+        .expect("compile status source");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .unwrap();
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    let status = eval
+        .call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+        )
+        .unwrap();
+    let mut output_bytes = vec![0u8; count as usize * outputs * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
+        .unwrap();
+    let values = output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect();
+    (status, values)
+}
+
+#[test]
+fn runtime_procedure_commands_match_vm_in_both_modes() {
+    let sources = [
+        "{/p {3 setlinewidth 1 0 0 setrgbcolor 10 20 moveto 30 40 lineto stroke newpath 0 0 10 10 rect fill} def /p load exec 7 setlinecap}",
+        "{/p {gsave 2 setlinewidth 0.25 setgray 0.1 0.2 0.3 0.4 setfillcmykcolor 1 0 0 setstrokergbcolor [1 2 3] 0.5 setdash grestore} def /p load exec}",
+        "{/p {0.5 setfillgray 0.25 setstrokegray 0.1 0.2 0.3 setfillrgbcolor 0.4 0.5 0.6 setstrokergbcolor 0.1 0.2 0.3 0.4 setfillcmykcolor 0.4 0.3 0.2 0.1 setstrokecmykcolor 1 setlinejoin 2 setmiterlimit 3 setflat true setstrokeadjust false setoverprint} def /p load exec}",
+        "{/p {newpath 1 2 moveto 3 4 lineto 5 6 7 8 9 10 curveto closepath 0 0 4 5 rect fill eofill stroke clip eoclip} def /p load exec}",
+        "{/p {2 0 0 2 1 2 concat} def /p load exec}",
+        "{/p {newpath 1 2 moveto 3 4 lineto stroke showpage} def /p load exec}",
+        "{/a {2 setlinewidth} def /b {3 setlinecap} def true /a load /b load ifelse}",
+        "{/p {3 {1 setlinewidth} repeat} def /p load exec}",
+        "{/p {true {2 setlinewidth} {3 setlinecap} ifelse} def /p load exec}",
+        "{/p {dup 0 gt {1 sub 2 setlinewidth} {exit} ifelse} def 4 /p load loop}",
+        "{/p {2 setlinewidth} def 1 1 3 /p load for}",
+        "{/p {2 setlinewidth pop} def [1 2 3] /p load forall}",
+        "{/p {2 setlinewidth} def /p load stopped}",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches(source, mode);
+        }
+    }
+}
+
+#[test]
+fn exit_in_for_and_forall_matches_vm_in_both_modes() {
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_eq!(
+            eval_for_mode(
+                "{0 1 1 5 {dup 3 eq {pop exit} if add} for}",
+                1,
+                1,
+                &[0.0],
+                mode,
+            ),
+            vec![3.0]
+        );
+        assert_eq!(
+            eval_for_mode(
+                "{0 [1 2 3] {dup 2 eq {pop exit} if add} forall}",
+                1,
+                1,
+                &[0.0],
+                mode,
+            ),
+            vec![1.0]
+        );
+    }
+}
+
+#[test]
+fn runtime_procedure_failures_return_error_codes() {
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        let (status, _) =
+            eval_status_for_mode("{/p { /p load exec } def /p load exec}", 1, 1, &[0.0], mode);
+        assert_eq!(status, EVAL_ERROR_RECURSION_DEPTH, "mode {mode:?}");
+    }
+    let (status, _) = eval_status_for_mode(
+        "{/p {100 {1 setlinewidth} repeat} def /p load exec}",
+        1,
+        1,
+        &[0.0],
+        VmMode::PostScript,
+    );
+    assert_eq!(status, EVAL_ERROR_COMMAND_QUEUE);
+
+    let (status, _) =
+        eval_status_for_mode("{/x 5 def /x load exec}", 1, 1, &[0.0], VmMode::PostScript);
+    assert_eq!(status, EVAL_ERROR_TYPE);
+    let (status, _) = eval_status_for_mode("{/x 5 def /x load exec}", 1, 1, &[0.0], VmMode::Type4);
+    assert_eq!(status, 0);
+    let (status, _) = eval_status_for_mode(
+        "{/p {exit} def /p load exec}",
+        1,
+        1,
+        &[0.0],
+        VmMode::PostScript,
+    );
+    assert_eq!(status, EVAL_ERROR_TYPE);
+    let (status, _) =
+        eval_status_for_mode("{/p {exit} def /p load exec}", 1, 1, &[0.0], VmMode::Type4);
+    assert_eq!(status, 0);
+
+    let (status, _) = eval_status_for_mode("{ xyz }", 1, 1, &[0.0], VmMode::PostScript);
+    assert_eq!(status, EVAL_ERROR_UNDEFINED);
+    let (status, _) = eval_status_for_mode("{ xyz }", 1, 1, &[0.0], VmMode::Type4);
+    assert_eq!(status, 0);
+    let (status, _) = eval_status_for_mode(
+        "{/n /xyz def /n load exec}",
+        1,
+        1,
+        &[0.0],
+        VmMode::PostScript,
+    );
+    assert_eq!(status, EVAL_ERROR_UNDEFINED);
+    let (status, _) = eval_status_for_mode("{ /xyz load }", 1, 1, &[0.0], VmMode::PostScript);
+    assert_eq!(status, EVAL_ERROR_UNDEFINED);
+
+    // Cyclic container snapshots exceed the depth bound deterministically.
+    let (status, _) = eval_status_for_mode(
+        "{/a 1 array def /a load 0 /a load put /p {pop} def /a load /p load forall}",
+        1,
+        1,
+        &[0.0],
+        VmMode::Type4,
+    );
+    assert_eq!(status, EVAL_ERROR_RECURSION_DEPTH);
+}
+
+#[test]
+fn dynamic_names_and_operator_aliases_match_vm_in_both_modes() {
+    let cases: &[(&str, usize, usize, &[f32])] = &[
+        ("{/foo {1 2 add} def foo}", 1, 1, &[0.0]),
+        ("{/foo 5 def foo}", 1, 1, &[0.0]),
+        ("{/n /foo def /foo 7 def /n load exec}", 1, 1, &[0.0]),
+        (
+            "{/n /bar def /bar {3 mul} def /n load exec}",
+            1,
+            1,
+            &[4.0, -2.0],
+        ),
+        ("{/n /foo def /foo 6 def /n load load}", 1, 1, &[0.0]),
+        ("{/p {foo} def /foo 4 def /p load exec}", 1, 1, &[0.0]),
+        ("{/foo /bar def /bar 9 def foo exec}", 1, 1, &[0.0]),
+        ("{2 3 /add exec}", 1, 1, &[0.0]),
+        ("{/n /add def 2 3 /n load exec}", 1, 1, &[0.0]),
+        ("{5 /dup exec}", 1, 2, &[0.0]),
+    ];
+    for &(source, inputs, outputs, data) in cases {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let expected = vm_outputs_for_mode(source, inputs, outputs, data, mode);
+            let actual = eval_for_mode(source, inputs, outputs, data, mode);
+            assert_eq!(
+                actual.len(),
+                expected.len(),
+                "source {source} mode {mode:?}"
+            );
+            for (index, (left, right)) in expected.iter().zip(actual.iter()).enumerate() {
+                assert_eq!(
+                    left.to_bits(),
+                    right.to_bits(),
+                    "source {source} mode {mode:?} output {index}: vm={left:?} jit={right:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn showimageid_matches_vm_with_context_and_commands() {
+    let mut context = ContextRegisters::default();
+    context.write(ContextRegister::MatrixA, 2.5);
+    context.write(ContextRegister::MatrixB, 0.25);
+    context.write(ContextRegister::MatrixC, -0.5);
+    context.write(ContextRegister::MatrixD, 3.0);
+    context.write(ContextRegister::MatrixE, 12.0);
+    context.write(ContextRegister::MatrixF, -4.0);
+    let sources = [
+        "7 showimageid",
+        "1 2 3 4 5 6 concat 9 showimageid",
+        "0.5 2 1.5 3 10 20 concat 9.9 showimageid",
+        "/p { 7 showimageid } def /p load exec",
+        "/p { 2 0 0 2 5 6 concat 7 showimageid } def /p load exec",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts_and_context(source, mode, &[], Some(&context));
+        }
+    }
+
+    let source = "7 showimageid";
+    let tokens = parse_ps_program(source).expect("parse showimageid");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_for_mode(&program, 1, 1, MemoryMode::Owned, VmMode::PostScript)
+        .expect("compile showimageid");
+    let (commands, _, _) = jit_page_state_with_context(&compiled, 1, 1, &[0.0], Some(&context));
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].0, HostCommandOpcode::ShowImage as u16);
+    assert_eq!(commands[0].1, 8);
+    assert_eq!(
+        commands[0].2.map(f32::to_bits),
+        [7.0f32, 2.5, 0.25, -0.5, 3.0, 12.0, -4.0, 0.0,].map(f32::to_bits)
+    );
+
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        let (status, _) = eval_status_for_mode("{7 /showimageid exec}", 1, 1, &[0.0], mode);
+        let expected = match mode {
+            VmMode::Type4 => 0,
+            VmMode::PostScript => EVAL_ERROR_UNDEFINED,
+        };
+        assert_eq!(status, expected, "literal exec in {mode:?}");
+    }
+}
+
+#[test]
+fn image_dictionary_operator_is_rejected_for_vm_fallback() {
+    let source = "<< /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image";
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert!(matches!(
+            compile_with_mode(source, 1, 1, MemoryMode::Owned, mode),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}
+
+#[test]
+fn setfont_matches_vm_for_baked_fonts_and_shapes() {
+    let mut widths = vec![0.0f32; 256];
+    widths[b' ' as usize] = 0.25;
+    widths[b'A' as usize] = 0.5;
+    widths[b'B' as usize] = 1.0;
+    let fonts = vec![(1, FontMetrics::new_with_code_bytes(widths, 7.0, 1))];
+    let sources = [
+        "1 setfont 10 setfontsize (AB) show",
+        "1.9 setfont 10 setfontsize (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1.9 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 2 >> setfont (\\001\\002) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 2 >> setfont (\\001\\002) show << /FontId 1 /CodeBytes 1 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 2.9 >> setfont (\\001\\002) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeLength 2 >> setfont (\\001\\002) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 1 /CodeLength 2 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 3 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId /x >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /Other 1 >> setfont (AB) show",
+        "1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 2 >> setfont gsave 5 setfontsize (\\001\\002) show grestore (\\001\\002) show",
+        "/p { (\\001\\002) show } def 1 setfontid 10 setfontsize << /FontId 1 /CodeBytes 2 >> setfont /p load exec",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+}
+
+#[test]
+fn setfont_matches_vm_for_unbaked_unknown_fonts_and_rejects_invalid_operands() {
+    let fonts = vec![(1, FontMetrics::new_with_code_bytes(vec![0.0; 256], 0.0, 1))];
+    for source in [
+        "2 setfont",
+        "<< /FontId 2 >> setfont",
+        "<< /FontId 2 /CodeBytes 2 >> setfont",
+    ] {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+    for source in ["/x setfont", "(abc) setfont", "[1] setfont"] {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert!(
+                matches!(
+                    compile_with_mode_and_fonts(source, 1, 1, MemoryMode::Owned, mode, &fonts,),
+                    Err(Error::Unsupported(_))
+                ),
+                "expected setfont rejection for {source} in {mode:?}"
+            );
+        }
+    }
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert!(compile_with_mode("1 setfont", 1, 1, MemoryMode::Owned, mode).is_ok());
+    }
+}
+
+fn show_fonts() -> Vec<(u32, FontMetrics)> {
+    let mut one_widths = vec![0.0f32; 256];
+    one_widths[b' ' as usize] = 0.25;
+    one_widths[b'A' as usize] = 0.5;
+    one_widths[b'B' as usize] = 1.0;
+    let one = FontMetrics::new_with_code_bytes(one_widths, 7.0, 1);
+
+    let mut two_widths = vec![0.0f32; 65_536];
+    two_widths[0x0102] = 0.25;
+    two_widths[0x0041] = 0.5;
+    two_widths[0x0042] = 1.0;
+    two_widths[0x0020] = 0.75;
+    let two = FontMetrics::new_with_code_bytes(two_widths, 0.0, 2);
+
+    let mut sjis_widths = vec![0.0f32; 65_536];
+    sjis_widths[0x82a0] = 0.75;
+    sjis_widths[0x0041] = 0.5;
+    sjis_widths[0x0020] = 0.25;
+    let sjis = FontMetrics::new_with_encoding(sjis_widths, 0.0, 3, false);
+
+    let mut gbk_widths = vec![0.0f32; 65_536];
+    gbk_widths[0xb0a1] = 0.25;
+    gbk_widths[0x0042] = 0.5;
+    let gbk = FontMetrics::new_with_encoding(gbk_widths, 0.0, 4, false);
+
+    let mut vertical_widths = vec![0.0f32; 65_536];
+    vertical_widths[1] = -1.0;
+    vertical_widths[0x0020] = 0.5;
+    let vertical = FontMetrics::new_with_encoding(vertical_widths, 0.0, 2, true);
+
+    vec![(1, one), (2, two), (3, sjis), (4, gbk), (5, vertical)]
+}
+
+#[test]
+fn codespace_ranges_match_vm() {
+    let widths = vec![0.0f32; 256];
+    let metrics = FontMetrics::new_with_code_bytes(widths, 0.25, 1)
+        .with_width_overrides(vec![(0x41, 0.5), (0x81a0, 0.75), (0x42, 0.4)])
+        .with_codespaces(vec![
+            CodespaceRange::new(0x20, 0x7e, 1),
+            CodespaceRange::new(0x8100, 0x81ff, 2),
+        ]);
+    let fonts = vec![(1, metrics)];
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches_with_fonts(
+            "1 setfontid 10 setfontsize 1 0 0 1 0 0 settextmatrix (A\\201\\240B) show",
+            mode,
+            &fonts,
+        );
+        assert_page_state_matches_with_fonts(
+            "1 setfontid 10 setfontsize 1 0 0 1 0 0 settextmatrix (\\201\\240) show",
+            mode,
+            &fonts,
+        );
+    }
+}
+
+#[test]
+fn vertical_origins_match_vm() {
+    let widths = vec![0.0f32; 256];
+    let metrics = FontMetrics::new_with_encoding(widths, 0.5, 1, true).with_vertical_origins(
+        vec![(0x41, 0.3, 0.8)],
+        0.9,
+        0.4,
+        vec![(0x42, 0.6)],
+    );
+    let fonts = vec![(1, metrics)];
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches_with_fonts(
+            "1 setfontid 10 setfontsize 1 0 1 0 10 20 settextmatrix (AB) show",
+            mode,
+            &fonts,
+        );
+    }
+}
+
+#[test]
+fn sparse_width_overrides_match_vm() {
+    let widths = vec![0.6f32, 0.1, 0.2, 0.4];
+    let metrics = FontMetrics::new_with_code_bytes(widths, 0.5, 1).with_width_overrides(vec![
+        (2, 0.9),
+        (10, 0.3),
+        (100, 0.8),
+    ]);
+    let fonts = vec![(1, metrics)];
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches_with_fonts(
+            "1 setfontid 10 setfontsize 1 0 0 1 0 0 settextmatrix (\\001\\002\\012\\144) show",
+            mode,
+            &fonts,
+        );
+    }
+}
+
+#[test]
+fn runtime_setfont_matches_vm_for_numeric_dict_and_shapes() {
+    let fonts = show_fonts();
+    let sources = [
+        "1 0 add setfont 10 setfontsize (AB) show",
+        "4 2 sub setfont 10 setfontsize (\\001\\002\\000A) show",
+        "3 0 add setfont 10 setfontsize (\\202\\240A) show",
+        "4 0 add setfont 10 setfontsize (\\260\\241B) show",
+        "5 0 add setfont 10 setfontsize 1 0 1 0 10 20 settextmatrix (\\000\\001) show",
+        "5 0 add setfont 10 setfontsize 2 setcharspacing 3 setwordspacing 80 sethorizontalscale 1 0 1 0 10 20 settextmatrix (\\000\\040\\000\\001) show",
+        "1 0 add 1 copy pop setfont 10 setfontsize (AB) show",
+        "1 0 add 0 index setfont 10 setfontsize (AB) show",
+        "/d << /FontId 1 /CodeBytes 2 >> def /d load setfont 10 setfontsize (\\001\\002) show",
+        "/d << /FontId 2 /CodeBytes 1 >> def /d load setfont 10 setfontsize (AB) show",
+        "/d << /FontId 2 /CodeLength 1 >> def /d load setfont 10 setfontsize (AB) show",
+        "/d << /FontId 2 /CodeBytes 1 /CodeLength 2 >> def /d load setfont 10 setfontsize (AB) show",
+        "2 setfontid 10 setfontsize /d << /FontId 2 /CodeBytes 3 /CodeLength 2 >> def /d load setfont (\\001\\002\\000A) show",
+        "2 setfontid 10 setfontsize /d << /FontId 2 /CodeBytes /x /CodeLength 1 >> def /d load setfont (\\001\\002\\000A) show",
+        "1 setfontid 10 setfontsize /d << /CodeBytes 2 >> def /d load setfont (AB) show",
+        "1 setfontid 10 setfontsize /d << /FontId /x /CodeBytes 2 >> def /d load setfont (AB) show",
+        "[<< /FontId 1 /CodeBytes 2 >>] 0 get setfont 10 setfontsize (\\001\\002) show",
+        "1 dict begin /FontId 1 def /CodeBytes 2 def currentdict end setfont 10 setfontsize (\\001\\002) show",
+        "1 2 /setfont exec 10 setfontsize (\\001\\002) show",
+        "9 0 add setfont 10 setfontsize (AB) show",
+        "0 5 sub setfont 10 setfontsize (AB) show",
+        "/d << /FontId 9 /CodeBytes 2 >> def /d load setfont 10 setfontsize (AB) show",
+        "/d << /FontId 2 /CodeBytes 2 >> def gsave 5 setfontsize /d load setfont 10 setfontsize (\\001\\002) show grestore (\\001\\002) show",
+        "gsave /d << /FontId 2 /CodeBytes 1 >> def /d load setfont 10 setfontsize (AB) show grestore 10 setfontsize (AB) show",
+        "2 setfontid 10 setfontsize gsave /d << /FontId 2 /CodeBytes 1 >> def /d load setfont 15 setfontsize (AB) show grestore (AB) show",
+        "/f 2 def /f load setfont 10 setfontsize (\\001\\002\\000A) show",
+        "/p { 1 setfont } def /p load exec 10 setfontsize (AB) show",
+        "1 2 add setfont 10 setfontsize (\\001\\002\\000A) show",
+        "<< /FontId 2 index >> setfont",
+        "<< /FontId 1 /CodeBytes 4 index >> setfont",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+}
+
+#[test]
+fn runtime_setfont_in_dynamic_procedures_and_loops_matches_vm() {
+    let fonts = show_fonts();
+    let sources = [
+        "{/p {1 setfont 10 setfontsize (AB) show} def /p load exec}",
+        "{/p {<< /FontId 1 /CodeBytes 2 >> setfont 10 setfontsize (\\001\\002) show} def /p load exec}",
+        "{/p {/d << /FontId 2 /CodeLength 1 >> def /d load setfont 10 setfontsize (AB) show} def /p load exec}",
+        "{/p {1 2 /setfont exec 10 setfontsize (\\001\\002) show} def /p load exec}",
+        "{/p {5 setfont 10 setfontsize 1 0 1 0 10 20 settextmatrix (\\000\\001) show} def /p load exec}",
+        "{/p {1 0 add {dup pop 1 setfont} repeat 10 setfontsize (AB) show} def /p load exec}",
+        "{/p {2 setfontid 10 setfontsize gsave /d << /FontId 2 /CodeBytes 1 >> def /d load setfont 15 setfontsize (AB) show grestore (AB) show} def /p load exec}",
+        "{/p {/d << /FontId 9 /CodeBytes 2 >> def /d load setfont 10 setfontsize (AB) show} def /p load exec}",
+    ];
+    for source in sources {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_page_state_matches_with_fonts(source, mode, &fonts);
+        }
+    }
+}
+
+fn eval_status_with_fonts_for_mode(
+    source: &str,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+    mode: VmMode,
+    fonts: &[(u32, FontMetrics)],
+) -> i32 {
+    let tokens = parse_ps_program(source).expect("parse");
+    let program = compile_program(&tokens);
+    let compiled =
+        compile_ir_for_mode_with_fonts(&program, inputs, outputs, MemoryMode::Owned, mode, fonts)
+            .expect("compile status source with fonts");
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .expect("write inputs");
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    eval.call(
+        &mut store,
+        (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+    )
+    .expect("eval call")
+}
+
+#[test]
+fn runtime_setfont_error_cases_match_vm_semantics() {
+    let fonts = show_fonts();
+    // Type 4 ignores a dynamically supplied non-number/non-dict operand.
+    for source in [
+        "/x (abc) def 1 setfontid 10 setfontsize /x load setfont (AB) show",
+        "/x /name def 1 setfontid 10 setfontsize /x load setfont (AB) show",
+        "/p {pop setfont} def /p load exec",
+        "/x (abc) def /p {/x load setfont} def /p load stopped",
+        "/p {pop setfont} def /p load stopped",
+    ] {
+        assert_page_state_matches_with_fonts(source, VmMode::Type4, &fonts);
+    }
+    for source in [
+        "/x (abc) def /p {/x load setfont} def /p load stopped",
+        "/p {pop setfont} def /p load stopped",
+    ] {
+        assert_page_state_matches_with_fonts(source, VmMode::PostScript, &fonts);
+    }
+    // PostScript mode reports a runtime type error for the same invalid operands.
+    for source in [
+        "/x (abc) def /x load setfont",
+        "/x /name def /x load setfont",
+        "/p {pop setfont} def /p load exec",
+    ] {
+        let tokens = parse_ps_program(source).expect("parse");
+        let program = compile_program(&tokens);
+        let mut vm = Vm::<()>::default();
+        for (id, metrics) in &fonts {
+            vm.define_font(*id, metrics.clone());
+        }
+        vm.push(Value::Number(0.0));
+        vm.push_compiled(program);
+        assert!(vm.run().is_err(), "expected VM error for {source}");
+        let status =
+            eval_status_with_fonts_for_mode(source, 1, 1, &[0.0], VmMode::PostScript, &fonts);
+        assert_eq!(
+            status, EVAL_ERROR_TYPE,
+            "unexpected JIT runtime error status for {source}"
+        );
+    }
+}
+
+#[test]
+fn runtime_setfont_marks_and_grestore_restores_text_presence() {
+    let fonts = show_fonts();
+    let presence_after = |source: &str| -> u32 {
+        let tokens = parse_ps_program(source).expect("parse");
+        let program = compile_program(&tokens);
+        let compiled = compile_ir_for_mode_with_fonts(
+            &program,
+            1,
+            1,
+            MemoryMode::Owned,
+            VmMode::PostScript,
+            &fonts,
+        )
+        .expect("compile presence source");
+        let engine = wasmi::Engine::default();
+        let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+        let mut store = wasmi::Store::new(&engine, ());
+        let linker = host_linker(&engine);
+        let instance = linker
+            .instantiate_and_start(&mut store, &module)
+            .expect("instantiate");
+        let memory = instance.get_memory(&store, "memory").expect("memory");
+        memory
+            .write(&mut store, INPUT_OFFSET as usize, &0.0f32.to_le_bytes())
+            .expect("write input");
+        let eval = instance
+            .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+            .expect("eval export");
+        assert_eq!(
+            eval.call(
+                &mut store,
+                (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1),
+            )
+            .expect("eval call"),
+            0
+        );
+        let mut bytes = [0u8; 4];
+        memory
+            .read(&store, text_presence_addr(0) as usize, &mut bytes)
+            .expect("read presence");
+        u32::from_le_bytes(bytes)
+    };
+    assert_eq!(
+        presence_after("/d << /FontId 2 >> def /d load setfont"),
+        1u32 << HostRegister::TextFont.index()
+    );
+    assert_eq!(
+        presence_after("/d << /FontId 2 >> def gsave /d load setfont grestore"),
+        0
+    );
+}

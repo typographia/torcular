@@ -1,6 +1,7 @@
 # Torcular performance — measured hot paths
 
-> See also: [[TODO]], [[production-gap-vs-pdfjs]]
+> See also: [[TODO]], [[production-gap-vs-pdfjs]], [[wasm-performance]] (the
+> wasm/browser baseline: `tools/bench-wasm.sh`)
 
 A first profiling pass on the read/render pipeline (2026-11-14).  The goals
 were to remove accidental work rather than change the rendering model: every
@@ -1556,6 +1557,196 @@ reusing one operand vector across pages, were within measurement noise; both
 were reverted.  Replacing the name terminator scan, hex-pair decoding and the
 `space` fast path with table-driven variants was neutral or slower and was
 reverted as well.
+
+### 105. Clip masks only over the clip region
+
+`DrawOp::Clip` allocated a full-page `tiny_skia::Mask` per clip, filled the
+clip path into it and, for a nested clip, allocated a second full-page mask
+and combined the two entry by entry.  A figure assembled from thousands of
+cell clips is therefore O(clips x page area): the page 5 of `10228056.pdf`
+has 25,548 clips (12,304 `clip -> clip -> image` cells) and spent 3.20 s in
+`draw_ops` alone, 2.4 s of it in mask allocation, zeroing and combining.
+
+tiny-skia requires a `Mask` to have exactly the pixmap's size, so a smaller
+mask is not expressible.  The renderer now detects a clip whose subtree is
+exactly one normal-blend paint (`single_normal_leaf`, Path with both fill and
+stroke excluded, groups/soft masks/StencilMask excluded).  For such a clip
+`(paint * mask) over backdrop` equals `masked paint over backdrop`, so the
+subtree can be rendered into a pixmap sized to the clip bounds and composited
+back with SourceOver; SourceOver is associative, so the two are the same
+layer.  An integral rectangular clip needs no mask at all, and a rectangle
+covering the canvas is a no-op clip.
+
+Measured on `10228056.pdf` page 5 (native, serial, same pixels):
+
+| | before | after |
+|---|---:|---:|
+| `draw_ops` | 3,202 ms | 894 ms |
+| whole render (serial) | 1.83 s | 1.25 s |
+| wasm render (SIMD, page 5) | 5.85 s | 2.38 s |
+| wasm render vs scalar baseline | 17.4 s | 2.38 s (7.3x) |
+
+Pixel parity: the page differs from the previous renderer by MAE 0.000091,
+max channel 5, no pixel above 8 (crop-edge rounding); seven other documents
+tested are byte-identical.  Text-layer JSON is unchanged on all of them.
+
+### 106. Image cache hits are O(1)
+
+The decoded-image cache is an LRU: `HashMap<ImageCacheKey, Entry>` plus a
+`VecDeque<Key>` order.  A hit did `order.retain(|k| *k != key)` and then
+`push_back`, i.e. walked the whole cache for every reused image.  That is
+quadratic for a page with thousands of images: `10228056.pdf` page 5 has
+12,304 images, so zooming (a new dpi invalidates the raster cache and
+re-walks the display list) spent seconds in the cache bookkeeping alone.
+
+Hits no longer rewrite the order; eviction is insertion-order (FIFO), which is
+enough for a bounded performance cache.  A stale entry still removes its key
+from the order, which is rare.  Pixels are unchanged.
+
+Wasm, 96 dpi then re-render at 110/120/130/96 dpi:
+
+| `10228056` page 5 | before | after |
+|---|---:|---:|
+| first 96 dpi render | 2.5 s | 2.45 s |
+| 110 dpi re-render | 3.54 s | 0.47 s |
+| 120 dpi re-render | 3.83 s | 0.47 s |
+| 130 dpi re-render | 3.91 s | 0.52 s |
+| back to 96 dpi | 3.46 s | 0.41 s |
+
+Typical pages gain 5-10% on zoom (`2303.17568`: 102 ms -> 88 ms at 120 dpi);
+the cost was invisible when a page had few distinct images.
+
+### 107. sRGB OutputIntent images skip the per-pixel transform
+
+`10228056.pdf` declares an sRGB /OutputIntent, so every DeviceRGB image
+carried an `IccTransform` and `decode_image_rgba` ran the full
+TRC -> colorant matrix -> D50 -> sRGB encode chain for each pixel.  Its page 5
+holds 3.6M image pixels; the chain was ~1.4 s of the 1.88 s raster.
+
+`IccTransform::with_matrix` now round-trips a 16x16x16 grid once at profile
+construction; when every value comes back within one 8-bit step the shaper
+*is* the output space, and `apply_with_policy` returns the input bytes
+directly.  That is the correct answer for an sRGB OutputIntent (the document
+says its device RGB is sRGB), not an approximation.  Non-sRGB profiles keep
+the full path.
+
+| `10228056.pdf` page 5 | before | after |
+|---|---:|---:|
+| native serial render | 1.38 s | 0.94 s |
+| wasm raster (display list prepared) | 1.88 s | 0.76 s |
+| wasm first render incl. display build | 2.3 s | 1.2 s |
+
+Pixels are identical (max channel diff 0) on `10228056`, `1710.02187`,
+`125944523` and `2303.17568`; the sRGB round trip was already exact for these
+inputs.
+
+### 108. Stretch weight tables are cached
+
+`pdfium_stretch` rebuilt its 16.16 weight table with f64 area math for every
+image placement.  Documents commonly place one image size many times (a grid
+of cells, a repeated logo), so the tables are now keyed by
+`(dest_len, src_len, interpolate)` in a bounded (512-entry) thread-local cache.
+
+On a synthetic 12,000-placement workload with 48 distinct destination sizes
+the stretch pass drops 136 ms -> 72 ms (1.9x).  `10228056` page 5 varies every
+cell's size, so it stays within noise there (zoom re-render 470 -> 445 ms);
+the win is on layouts that repeat a size.  Pixels are unchanged.
+
+### 109. Rejected: deferring the `W` clip-path clone
+
+Every `W`/`W*` cloned `self.path` so the clip segments survived the paint that
+may follow.  `W n` (the common case) then moved those segments into the frame
+and threw the original away, so the clone looked pure waste.  Storing only the
+delta and resolving at `n` was implemented and measured: `n` must then take
+`self.path`, which loses the buffer `clear()` normally reuses, so every
+subsequent path regrows from zero and the moved Vec keeps its doubling slack.
+On `10228056` page 5 the display list grew 41.3 -> 45.3 MB and the wasm
+display build went 414 -> 454-475 ms.  Reverted.
+
+A real fix would clone into an exact-capacity buffer while keeping the path
+buffer reusable (e.g. swap with a recycled `Vec` and shrink the result), but
+the clone itself is not the measured bottleneck.
+
+### 110. Clip paths are stored in compact f32 coordinates
+
+A clip path is rendering-only: it is never written back, and the rasteriser
+converts every point to `f32` page points before building the tiny-skia path.
+It was stored as the same `PathSegment` the layout/writer use, i.e. `i64`
+micro-points (`Point` = 16 bytes; a `CubicTo` segment = 56 bytes).
+
+`PathSegment` is now generic over its point type (`PathSegment<P = Point>`,
+so existing users are unchanged), and `DrawOp::Clip` holds a `ClipPath` of
+`PathSegment<ClipPoint>` where `ClipPoint` is two `f32`s.  The conversion is
+the exact `x as f32 / 1e6` the renderer already did, so pixels are identical;
+only the stored width halves (a `MoveTo`/`LineTo` 24 -> 12 bytes, a `CubicTo`
+56 -> 28).
+
+On `10228056` page 5:
+
+| | before | after |
+|---|---:|---:|
+| display list (estimated) | 41.3 MB | 36.2 MB |
+| wasm memory after render | 90.3 MB | 85.5 MB |
+| native peak RSS | 93 MB | 87-88 MB |
+| display build (wasm) | ~414 ms | ~385 ms |
+
+Pixels are byte-identical on the checked pages and across the four test
+documents.  Stronger quantisation (e.g. 1/8-pt `i16` offsets) was rejected:
+at 1/8 pt a clip edge can move by a visible fraction of a device pixel at 300+
+dpi, while `f32` is exactly what the rasteriser consumes anyway.
+
+### 111. Fill-only glyph raster cache (the wasm outline path)
+
+`freetype-text` is a C dependency, so the wasm build draws fill-only text as
+outline `DrawOp::Path`s.  `glyph_run_shifts` already snaps each bitmap-path
+glyph origin to an integer device pixel, which means the glyph's raster
+relative to that origin is the same wherever the glyph appears at the same
+scale, rotation and colour.
+
+`GlyphSnap` now carries `shape`, a hash of the outline normalised to its
+origin, computed once when the display list is recorded.  The renderer keeps a
+bounded (8 MB) thread-local cache keyed by `(shape, transform linear, fill
+colour)`; a miss rasterises the glyph into a pixmap sized to its device
+bounds, a hit blits it with `draw_pixmap` at the snapped origin (the parent
+clip mask is applied on the blit).  Stroke glyphs, non-Normal blends,
+text above 50 device px and hand-built snaps (`shape == 0`) keep the direct
+path.
+
+On the wasm build: `1710.02187` + `gpt-llm-latest` mean page render 103 ms ->
+87 ms (-16%).  Colour is quantised through the cached premultiplied pixmap, so
+antialiased text edges can differ from the direct path by 1-2 8-bit steps
+(~0.02-0.16% of bytes on the checked pages); geometry and text extraction are
+unchanged.
+
+### 112. Shared normalised glyph outlines (`DrawOp::GlyphPath`)
+
+The wasm build has no FreeType, so fill-only text was materialised as one
+`DrawOp::Path` with a fresh outline `Vec<PathSegment>` per glyph occurrence.
+On `1710.02187` page 1 that is 3,996 glyphs and **5.39 MB** of display list for
+one text page; pdfium (bitmap glyph ops referencing a shared face) and pdf.js
+(operator lists referencing fonts) store glyph geometry once, not per
+occurrence.
+
+Fill-only glyphs (mode 0, no pattern/shading) now emit
+`DrawOp::GlyphPath { outline: Arc<GlyphOutline>, origin, fill, blend, glyph }`.
+The outline is normalised to the glyph origin in compact f32 page points and
+interned per interpreter by `(font Arc, code, code length, glyph_to_user
+linear bits, font size, h-scale, rise)`.  The renderer builds the tiny-skia
+path from the relative outline and places it at `origin`; glyph-run snapping
+translates `origin`, and the raster cache works unchanged (the relative
+geometry is exactly what the cache keys on).  SVG, GPU, docmodel, XFA path
+collectors and region/rule detection learned the new variant; stroked or
+patterned text keeps `Path`.
+
+| wasm display list | before | after |
+|---|---:|---:|
+| `1710.02187` page 1 (3,996 glyphs) | 5.39 MB | **0.79 MB** |
+| `gpt-llm-latest` page 1 | 1.52 MB | **0.69 MB** |
+| `10228056` page 5 | 37.3 MB | **32.3 MB** |
+
+`1710` page 1: display build 128 -> 95 ms, raster 165 -> 157 ms, zoom
+re-render 160 -> 148 ms.  Pixels differ from the previous build by at most one
+8-bit step (f32 normalisation rounding); text geometry is unchanged.
 
 ## Remaining opportunities
 

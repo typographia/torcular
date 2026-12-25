@@ -6,6 +6,13 @@ comparison is line-level and ignores rotated lines and ActualText pages, which
 are covered by T0/T1 instead.
 
     tools/text-corpus.py --corpus ../refs/engines/pdfium/testing/resources --limit 50
+
+Adobe.PubSec public-key fixtures use TORCULAR_PUBSEC_KEY when set (a PEM
+bundle containing the recipient certificate and RSA private key).  When it is
+unset the checked-in fixture key is tried.  A fixture that still reports an
+Adobe.PubSec key requirement is skipped as `encryption-key-required` only when
+the pdf.js reference also cannot open it without a key.  Symmetric security
+handler failures stay failures.
 """
 
 from __future__ import annotations
@@ -106,6 +113,35 @@ def has_redaction_annotations(path: Path) -> bool:
         return False
 
 
+def pubsec_key_path() -> str | None:
+    """Recipient key PEM, preferring TORCULAR_PUBSEC_KEY over the fixture."""
+    key = os.environ.get("TORCULAR_PUBSEC_KEY", "").strip()
+    if not key:
+        default = (
+            SCRIPT_DIR.parent
+            / "crates/torcular-content/tests/fixtures/pubsec/recipient.pem"
+        )
+        if default.is_file():
+            key = str(default)
+    return key or None
+
+
+def is_pubsec_pdf(path: Path) -> bool:
+    """True when the encryption dictionary names Adobe.PubSec."""
+    try:
+        return b"/Adobe.PubSec" in path.read_bytes()
+    except OSError:
+        return False
+
+
+def pubsec_key_args(pdf: Path) -> list[str]:
+    """Key arguments only for Adobe.PubSec fixtures (other encryptions differ)."""
+    key = pubsec_key_path()
+    if key and is_pubsec_pdf(pdf):
+        return ["--pubsec-key", key]
+    return []
+
+
 def run(command: list[str], memory: str = "1G") -> subprocess.CompletedProcess:
     # Each child runs in its own cgroup scope.  Torcular (the reader and its
     # tests) is capped at 1G so a memory leak cannot take the system down;
@@ -126,7 +162,10 @@ def run(command: list[str], memory: str = "1G") -> subprocess.CompletedProcess:
             "MemorySwapMax=0",
             *command,
         ]
-    result = subprocess.run(command, capture_output=True)
+    try:
+        result = subprocess.run(command, capture_output=True)
+    except OSError as error:
+        return subprocess.CompletedProcess(command, 127, "", str(error))
     return subprocess.CompletedProcess(
         command,
         result.returncode,
@@ -136,15 +175,29 @@ def run(command: list[str], memory: str = "1G") -> subprocess.CompletedProcess:
 
 
 def classify_error(stderr: str) -> str:
-    """Why Torcular could not load a page, for the skip summary."""
+    """Why Torcular could not load a page, for the skip summary.
+
+    Only `Adobe.PubSec` is a documented recipient-key skip.  Any other
+    security-handler failure is `encryption-unsupported` and stays a
+    correctness failure (symmetric handlers must load).
+    """
     text = (stderr or "").lower()
     if "unsupported security handler" in text:
+        if "adobe.pubsec" in text:
+            return "encryption-key-required"
         return "encryption-unsupported"
+    if "no /recipients entry matches" in text or "pem bundle has" in text:
+        return "encryption-key-invalid"
     if "password is required" in text:
         return "encryption-password"
     if "no catalog" in text or "damaged" in text:
         return "damaged"
     return "error"
+
+
+def reference_opened(result: subprocess.CompletedProcess) -> bool:
+    """True when the pdf.js reference loaded the fixture without a key."""
+    return result.returncode == 0 and bool(result.stdout.strip())
 
 
 def reference_has_text(payload: str) -> bool:
@@ -164,7 +217,7 @@ def reference_has_text(payload: str) -> bool:
     return False
 
 
-def is_dynamic_xfa(torcular: Path, pdf: Path) -> bool:
+def is_dynamic_xfa(torcular: Path, pdf: Path, extra_args: list[str] | None = None) -> bool:
     """True when torcular xfa reports a dynamic XFA packet set.
 
     pdf.js getTextContent() only exposes the placeholder page for dynamic
@@ -172,7 +225,10 @@ def is_dynamic_xfa(torcular: Path, pdf: Path) -> bool:
     different text models, so T2 skips these pages (the XFA page gate and
     the XFA layout tests cover them).
     """
-    probe = run([str(torcular), "xfa", str(pdf)], memory="1G")
+    probe = run(
+        [str(torcular), "xfa", str(pdf), *(extra_args or [])],
+        memory="1G",
+    )
     return probe.returncode == 0 and "XFA packets (dynamic)" in probe.stdout
 
 
@@ -192,6 +248,11 @@ def main() -> int:
     redaction_skips = []
     skip_kinds: dict[str, int] = {}
     skip_list: list[tuple[Path, str]] = []
+    skip_error_kinds = {
+        "encryption-key-required",
+        "encryption-password",
+        "damaged",
+    }
 
     def skip(pdf: Path, kind: str) -> None:
         nonlocal skipped
@@ -202,19 +263,50 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
         for index, pdf in enumerate(pdfs):
+            pubsec_args = pubsec_key_args(pdf)
             rust = run(
-                [str(args.torcular), "layout", "dump", str(pdf), "1"],
+                [str(args.torcular), "layout", "dump", str(pdf), "1", *pubsec_args],
                 memory="1G",
             )
             if rust.returncode != 0:
                 kind = classify_error(rust.stderr)
-                if kind == "encryption-unsupported":
-                    # Both reference readers fail on these public-key files
-                    # (pdfium-dump cannot open them, pdf.js throws); this is
-                    # a reader decryption gap, not a text-semantics failure.
-                    skip(pdf, "encryption-unsupported")
+                if kind in skip_error_kinds:
+                    # A password/damaged/PubSec-key refusal is only a skip
+                    # when the reference also cannot open the fixture without
+                    # a key.  If the reference opens it, Torcular is at fault.
+                    oracle_probe = run(
+                        ["node", str(args.pdfjs), str(pdf), "1"],
+                        memory="16G",
+                    )
+                    if not reference_opened(oracle_probe):
+                        skip(pdf, kind)
+                        continue
+                    unsupported_encryption.append(pdf.name)
+                    failed += 1
+                    failures.append(
+                        (
+                            pdf,
+                            [
+                                f"torcular error: {kind}",
+                                "reference opened without a key",
+                            ],
+                        )
+                    )
                     continue
-                skip(pdf, kind)
+                if kind in ("encryption-unsupported", "encryption-key-invalid"):
+                    unsupported_encryption.append(pdf.name)
+                failed += 1
+                failures.append(
+                    (
+                        pdf,
+                        [
+                            f"torcular error: {kind}",
+                            rust.stderr.strip().splitlines()[0]
+                            if rust.stderr.strip()
+                            else "no diagnostic",
+                        ],
+                    )
+                )
                 continue
             rust_empty = '"glyphs": []' in rust.stdout
             oracle = run(
@@ -222,6 +314,13 @@ def main() -> int:
                 memory="16G",
             )
             if oracle.returncode != 0:
+                if is_pubsec_pdf(pdf):
+                    # pdf.js cannot open Adobe.PubSec without a recipient
+                    # key; if Torcular succeeded (for example via
+                    # TORCULAR_PUBSEC_KEY) there is still no reference text
+                    # to compare against.
+                    skip(pdf, "encryption-key-required")
+                    continue
                 skip(pdf, "empty-text" if rust_empty else "reference-error")
                 continue
             if rust_empty:
@@ -242,7 +341,7 @@ def main() -> int:
                     (pdf, ["rust glyphs: 0", "reference text: present"])
                 )
                 continue
-            if is_dynamic_xfa(args.torcular, pdf):
+            if is_dynamic_xfa(args.torcular, pdf, pubsec_args):
                 skip(pdf, "xfa-dynamic")
                 continue
             rust_path = temp / "rust.json"
@@ -305,7 +404,7 @@ def main() -> int:
                 print(f"  {index + 1}/{len(pdfs)}")
 
     total = passed + failed
-    ratio = failed / total if total else 1.0
+    ratio = failed / total if total else 0.0
     print(f"corpus:     {args.corpus}")
     print(
         f"checked:    {len(pdfs)}  pass: {passed}  fail: {failed}  "
@@ -319,8 +418,8 @@ def main() -> int:
         )
     if unsupported_encryption:
         print(
-            f"encryption: {len(unsupported_encryption)} page(s) with an "
-            f"unsupported security handler: {', '.join(unsupported_encryption)}"
+            f"encryption: {len(unsupported_encryption)} page(s) not skipped: "
+            f"{', '.join(unsupported_encryption)}"
         )
     if skip_kinds:
         detail = ", ".join(f"{kind}: {count}" for kind, count in sorted(skip_kinds.items()))

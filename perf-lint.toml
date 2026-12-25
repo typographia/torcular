@@ -4,6 +4,8 @@
 
 [tiers]
 # Hot path of the translation/reading pipeline: parse -> interpret -> layout -> raster.
+# torcular-typeset is the region-level typesetting kernel (hot path); the
+# document model and the compile-time PS wasm emitter are relaxed.
 strict = [
     "crates/torcular-syntax",
     "crates/torcular-content",
@@ -12,6 +14,7 @@ strict = [
     "crates/torcular-display-svg",
     "crates/torcular-gpu",
     "crates/torcular-render",
+    "crates/torcular-typeset",
 ]
 relaxed = [
     "crates/torcular-write",
@@ -21,6 +24,8 @@ relaxed = [
     "crates/torcular-cli",
     "crates/torcular-freetype",
     "crates/torcular-harfbuzz",
+    "crates/torcular-docmodel",
+    "crates/torcular-ps-jit",
 ]
 # The GPUI desktop shell is an application surface, not a pipeline hot path.
 excluded = [
@@ -36,6 +41,7 @@ strict_packages = [
     "torcular-display-svg",
     "torcular-gpu",
     "torcular-render",
+    "torcular-typeset",
 ]
 relaxed_packages = [
     "torcular-write",
@@ -45,6 +51,8 @@ relaxed_packages = [
     "torcular-cli",
     "torcular-freetype",
     "torcular-harfbuzz",
+    "torcular-docmodel",
+    "torcular-ps-jit",
 ]
 
 [rules]

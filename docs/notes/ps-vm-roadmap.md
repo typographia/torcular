@@ -1,0 +1,628 @@
+# PostScript VM/JIT roadmap
+
+Status: working plan for the remaining PostScript VM/JIT work.  The shared IR
+(`ps_ir`), VM (`ps_vm`), wasm JIT (`ps_jit`), page content/snapshot codecs and
+the JS bridge are already in place; this file tracks the remaining gaps and
+the order they are closed.
+
+## Principles
+
+1. **One IR, two equivalent targets.** VM and wasm JIT consume the same
+   `PsProgram`; every feature added to one target gets a differential test
+   against the other.  The VM remains the semantic reference.
+2. **Numeric VM interface, no host code coupling.** Host/device interaction
+   goes through numeric register banks and control registers
+   (`ContextRegister`, `ControlRegister`, `DebugRegister`, and the new
+   `HostRegister`/host-command protocol below), not Rust traits or host
+   structs embedded in the VM.  Hosts read/write numbers; snapshots serialize
+   the same numeric banks.
+3. **Minimal page context.** A page jump should need only the page PS program
+   and the smallest context that page depends on (`PageContent` minimal form:
+   page PS + context registers).  Full VM resume snapshots are used only when
+   a page genuinely depends on prior stacks/dicts/saves.
+4. **No compatibility baggage for new page formats.** `PSPC` v19 already
+   rejects v1-v18; bump versions freely when the numeric register/command layout
+   changes.  Keep old decoders only where explicitly required.
+5. **Reuse host infrastructure.** JS page content/snapshot persistence uses
+   the existing unified `CacheProvider` (`viewer.cache` /
+   `viewer.pageContentCache`, prefixes `ps-content|` / `ps-snapshot|`), not a
+   separate wasm cache.
+6. **Shift left.** Every fix adds a regression test and, where possible, a
+   differential/fuzz gate or contract check.
+
+## Phase 0 — Numeric VM/host interface contract
+
+Goal: make all host/device interaction numeric and serializable before adding
+graphics/PDF operators.
+
+- [x] Define `HostRegister` numeric bank (56 u16 IDs, f32 values, presence
+      mask) for graphics/text/path/device state not covered by
+      `ContextRegister` (line cap/join/dash array, text state, path state,
+      clip, blend/soft mask, overprint, flatness, page rotation/DPI, etc.).
+- [x] Define numeric host-command protocol for rendering operators: fixed
+      numeric opcode + eight numeric argument slots drained by the host; no
+      Rust trait callbacks in the hot path.  46 opcodes: path/text/image/page
+      commands `moveto` .. `eoclip` (0-19), `save_state`/`restore_state` and
+      fill/stroke colour, line, dash, flat, stroke-adjust and overprint state
+      commands (20-33), appended shading commands
+      `show_shading`/`set_fill_shading`/`set_stroke_shading` (34-36),
+      `ShowTextWide=37` for 4-byte CMap codes, tiling commands
+      `SetFillPattern=38`/`SetStrokePattern=39`, soft-mask commands
+      `SetSoftMask=40`/`ClearSoftMask=41`, combined path paint
+      `FillStroke=42`/`EofillStroke=43`, and transparency groups
+      `BeginGroup=44`/`EndGroup=45`; bounded
+      queue (`HOST_COMMAND_LIMIT = 65_536`),
+      drained via `take_host_commands`/`drain_host_commands`.
+- [x] Add control registers for host interaction (`host_command_count`
+      read-only, `device_flags` read/write) alongside `StepLimit`,
+      `DebugEnabled`, `SamplePeriod`.
+- [x] Serialize the numeric banks in `PSVC` v20 / `PSPS` v17 / `PSPC` v19 with
+      explicit version bumps; `ContextRegisters`/`HostRegisters` keep the
+      presence-mask encoding.  Old versions are rejected.
+- [x] Expose the numeric banks through `TorcularPsVm` (`readHost`/`writeHost`/
+      `clearHost`/`hostCommandCount`/`takeHostCommands`, `readControl`/
+      `writeControl`) and document the contract in
+      `ps-vm-debug-registers.md`.
+- [x] Acceptance: unit tests round-trip every register slot and every host
+      command opcode through checkpoints/page snapshots; no host struct/trait
+      is required for a page renderer to consume VM output.
+
+## Phase 1 — VM/JIT core equivalence
+
+Goal: JIT accepts every core PostScript program the VM accepts (numeric,
+stack, control, dictionary/array/string/save state) and produces identical
+results.
+
+- [x] Runtime `copy`/`index` with dynamic stack mode (stack shape becomes
+      dynamic; subsequent numeric/stack ops still compile; control ops that
+      need literal procedures reject until runtime procedures exist).
+- [x] Dynamic branch shapes for `if`/`ifelse` and runtime `repeat` bodies
+      that change stack shape (constant-count unrolling up to 64; runtime
+      counts loop with a dynamic stack).
+- [x] `loop`/`exit`/`stopped`/`forall`/`for` with literal procedures.
+      Literal procedures now also materialize as tagged `TAG_PROC` values;
+      supported runtime `exec`/`if`/`ifelse`/`repeat`/`loop`/`for`/`forall`/
+      `stopped` dispatch through compiled per-procedure helpers (depth cap 64;
+      recursion/queue/type failures return `EVAL_ERROR_*` codes).  Dynamic
+      helpers may emit the full host-command graphics subset; executable
+      dynamic names/runtime `Name` lookup now resolve through the dictionary
+      stack; `forall` snapshots arrays/strings/dicts at loop start.
+- [x] `mark`/`counttomark`/`cleartomark` (sentinel representation) and `bind`
+      edge cases (number/mark/empty discard, literal procedure left for
+      `exec`).
+- [x] Names/strings/dictionaries/arrays/`save`/`restore`/`store`/`undef`/
+      `length`/`maxlength`/`get`/`put`/`known`/`where`/`currentdict`/
+      `countdictstack`/`cleardictstack` in JIT via a NaN-boxed tagged heap in
+      scratch-relative wasm linear memory (mutable shared/cyclic objects,
+      undo-backed `save`/`restore`, per-sample reset; `SCRATCH_BYTES = 768 KiB`
+      imported-memory layout).  `N dict` records capacity so `maxlength`
+      reports the allocation like Ghostscript (`<< >>` is 0), preserved in
+      VM checkpoints, page snapshots and page content.  Runtime procedure values in stacks/arrays/
+      dicts and dynamic `exec`/`if`/`ifelse` dispatch now work through
+      `TAG_PROC` and `CallProc`; executable dynamic names and runtime `Name`
+      lookup work through the dictionary stack, and dynamic `forall` snapshots
+      its collection at loop start.  Procedure helpers may emit the full
+      host-command graphics subset and runtime
+      `repeat`/`loop`/`for`/`forall`/`stopped` (with `EVAL_ERROR_*` statuses
+      for runtime failures).
+- [x] `gsave`/`grestore`/`showpage` and numeric context/host registers in the
+      JIT.  State lives in the scratch region (`ContextRegisters`,
+      `HostRegisters`, device flags, gsave depth, page counter); the host
+      preloads/drains it through the public address helpers.
+- [x] Expand the deterministic VM-vs-JIT fuzz generator to cover numeric,
+      stack, control, numeric graphics-state and path-construction ops, plus
+      dedicated differential tests for the produced host-command stream.
+- [ ] Acceptance: fuzz gate covers all VM core opcodes; no JIT rejection for
+      programs in the shared core subset; Ghostscript differential suite
+      extended for new operators.  Tagged data structures and dynamic
+      procedure values/control frames and nested-container `forall` snapshots
+      now have VM-vs-JIT differential/fuzz coverage; text (`show`) is supported
+      with compile-time baked font metrics and code shapes 1..4.  The
+      alpha/blend/text-render fidelity state ops also run in the JIT with the
+      same context/host registers and runtime name/string blend modes.
+      The PDF group/pattern/shading operators (`fillstroke`/`eofillstroke`,
+      `begingroup`/`endgroup`, `setsoftmask`/`clearsoftmask`,
+      `setfillpattern`/`setstrokepattern`, `setfillshading`/
+      `setstrokeshading`, `showshading`) are IR ops 136-146 with VM-identical
+      JIT host commands and fuzz/differential coverage.
+      Sparse width overrides (codes outside the width table) are baked as
+      extra width runs, embedded CMap codespace ranges split source bytes up
+      to four-byte codes within the exact `ShowText` range, and `/W2` vertical
+      origins/horizontal fallback widths are baked for vertical `show`;
+      unknown font ids without baked metrics match the VM's single-byte
+      zero-width `show`/`setfont`; remaining JIT gaps are the `image`
+      dictionary operator, over-budget width tables, codespaces beyond the
+      exact `ShowText` range and image/device operators.
+
+## Phase 2 — PostScript graphics/device operators
+
+Goal: VM and JIT can execute page-rendering PostScript through the numeric
+host protocol.
+
+- [x] Path construction/painting: `newpath`, `moveto`, `lineto`, `curveto`,
+      `closepath`, `rect`, `fill`, `eofill`, `stroke`, `clip` emit numeric
+      host commands; path registers (`path_x`/`path_y`/`path_start_*`/
+      `path_subpath_count`) track the current point; `concat` composes the
+      current matrix and emits a numeric `Concat` command.  `gsave`/`grestore`
+      restore the graphics-state banks.
+- [x] Numeric colour/line state operators writing `ContextRegister`/
+      `HostRegister` slots: `setrgbcolor`, `setgray`, `setlinewidth`,
+      `setlinecap`, `setlinejoin`, `setmiterlimit`, `setflat`,
+      `setstrokeadjust`, `setoverprint`.
+- [x] `setcmykcolor`, `setcharspacing`, `setwordspacing`,
+      `sethorizontalscale`, `settextmatrix` and the matching `current*`
+      queries (VM + JIT).
+- [x] Alpha/blend/text-render fidelity state: IR ops 128-135
+      (`setfillalpha`/`setstrokealpha`/`setblendmode`/`settextrendermode`
+      and `current*` queries) write the existing context/host registers and
+      survive q/Q/checkpoints; PDF ExtGState `/ca` `/CA` `/BM` and text `Tr`
+      lower to them; the JIT lowers the same ops (including runtime name/
+      string blend-mode mapping and GS/restore of the registers); Canvas2D
+      maps numeric blend modes to `globalCompositeOperation` and implements
+      text render modes 0-7 (fill/stroke/invisible/clip variants).
+- [x] `setdash` in the VM (array + phase -> dash count/slots/phase).
+- [x] Group/pattern/shading host operators in shared IR and JIT: IR ops
+      136-146 (`fillstroke`/`eofillstroke`, `begingroup`/`endgroup`,
+      `setsoftmask`/`clearsoftmask`, `setfillpattern`/`setstrokepattern`,
+      `setfillshading`/`setstrokeshading`, `showshading`); JIT pops 0/1/7
+      operands and emits the same `HostCommand` arguments as the VM, with
+      `group_pattern_and_shading_ops_match_vm_in_both_modes` and fuzz
+      coverage.
+- [x] VM text slice: host font metrics (`Vm::define_font`/JS `defineFont`),
+      `setfontid`/`setfontsize`/`setfont`, `show` with `ShowText` host
+      commands, text-matrix advances, and font serialization in
+      `PSVC`/`PSPS`/`PSPC`.  `FontMetrics` supports four legacy source-code
+      shapes (`1` fixed one-byte, `2` fixed two-byte big-endian, `3` Shift-JIS
+      mixed one/two-byte, `4` GBK mixed one/two-byte), arbitrary 1..4-byte
+      embedded-CMap codespace ranges (4-byte codes above the exact f32 range
+      emit `ShowTextWide` with a 16+16-bit code split and the state text
+      matrix), sparse width/origin metadata (`/W2` CID-0 explicit origin
+      handled for unmapped codes without changing mapped fallback), per-glyph
+      vertical origins and vertical writing via `new_with_encoding`; PDF CID
+      fonts produce dense or sparse width tables and `Identity-V` uses
+      vertical widths.  VM `show` and PDF `Tj`/`TJ` lowering share
+      `FontMetrics::split_codes`; `PSVC` v20/`PSPS` v17/`PSPC` v19 serialize
+      the metadata.
+- [x] Text/CMap edge cases: 4-byte embedded CMaps (arbitrary 1..4-byte
+      codespaces) and sparse `/W2` CID-0 default origins are covered by VM/PDF
+      and JS renderer tests.
+- [ ] Remaining text/font work: embedded font programs/shaping.  PDF text
+      lowering resolves page/form font resources.  `FontMetrics` now carries a
+      sparse source-code → text map (`PSVC` v20 / `PSPS` v17 / `PSPC` v19)
+      built from encoding overrides and per-font ToUnicode CMap entries
+      (capped at 1024 entries per font), `fontInfo` exposes it as
+      `textMap`, and Canvas2D `decodeFontText` consults it before shape
+      decoding.  `FontMetrics` also carries the embedded font program and
+      format (`fontData`/`fontFormat` in `fontInfo`); the Canvas2D renderer
+      registers it through `FontFace` when the host provides `document.fonts`.
+      Vertical glyph variants and complex shaping remain open.  The JIT executes `show`
+      when font metrics are baked at compile time with legacy code shapes
+      1..4, static and runtime numeric/dictionary `setfont` for baked fonts
+      (including runtime code-shape changes and unknown ids), and
+      `showimageid`; sparse width overrides, embedded-CMap codespace splitting
+      (exact `ShowText` range) and vertical origins are baked (generated
+      differential fuzz covers combined sparse overrides/codespaces/origins),
+      while the `image` dictionary operator, out-of-range codespaces,
+      over-budget width tables and unsupported static `setfont` operand types
+      still fall back to the VM.
+- [x] Numeric image slice: host image registry (`Vm::define_image`/JS
+      `defineImage`), `showimageid` -> `ShowImage` host command with the CTM,
+      PDF `Do` image XObject lowering through an image resolver, page content
+      image serialization, and image codec metadata for DCT/JPX/CCITT/JBIG2
+      payloads (`defineImageFiltered`/`imageFilter`).  `pdf_page_content_with_rasterizer`
+      predecodes XObject **and inline** terminal codecs/masks through a host
+      `ImageRasterizer` into raw RGBA `ImageSpec`s (form-scoped raw resources
+      included); the web `pageContent` bridge uses `CpuImageRasterizer`, so
+      Canvas2D renders DCT/JPX/CCITT/JBIG2 and SMask-backed images without a
+      JS decoder.  Rasterizer-decoded `/ImageMask` stencils (XObject, inline and
+      PS `image` dictionaries) keep `ImageFilter::Mask = 5` 8-bit coverage
+      instead of collapsing to raw RGBA, preserving fill-colour tinting.
+- [x] Non-rasterizer image pipeline: XObject and inline raw images support
+      BitsPerComponent 1/2/4/8/16 (MSB-first packing, row padding, `/Decode`,
+      device/Indexed/Lab/Separation/DeviceN conversion); multi-component
+      Separation/DeviceN tint folding now covers 1/2/4/8/16-bit samples and a
+      colour-key `/Mask` (baked into a Gray `/SMask`, ignored when an `/SMask`
+      already exists), while codec-encoded DeviceN payloads still report the
+      parse-time limit as a diagnostic; inline/XObject
+      `/ImageMask` stencils normalize to `ImageFilter::Mask = 5` 8-bit coverage
+      and paint with the current fill colour/alpha in Canvas2D, raw grayscale
+      `/SMask` combines into RGBA, and non-terminal filter chains are stripped
+      around DCT/JPX/CCITT/JBIG2 passthrough.  The VM image registry now
+      serializes in `PSVC` v20 and `PSPS` v17 (and `PSPC` v19); JS
+      `imageInfo` exposes `imageMask`/`mask`/`filterName` and `defineImageMask`.
+      Non-device `/SMask` spaces that resolve to a single gray component
+      (Indexed/Separation/DeviceN) and CMYK-base `/SMask`/`/Matte` convert to
+      RGBA through the shared image path.  DCT, JPX, CCITT Group 4 and JBIG2
+      payloads with non-device colour spaces decode content-side
+      (`jpeg-decoder`/`hayro-jpeg2000`/`fax`/`hayro-jbig2`) and reuse the raw
+      conversion path (for example Indexed/Lab/DeviceN); a JPX embedded alpha
+      channel becomes coverage-mask alpha when no PDF `/SMask`/`/Mask` exists.
+      Codec-image raw `/SMask`/`/Matte` and `/Mask` arrays/stencils now travel
+      as `ImageAlphaMask` metadata (`Coverage` or `Ranges`, serialized in
+      `PSVC` v20/`PSPS` v17/`PSPC` v19, exposed to JS as
+      `imageInfo.alphaMask`) and the Canvas2D renderer applies them with
+      `applyAlphaMaskToRgba`.
+- [x] Sandboxed PostScript file IO: `FileTable` virtual files plus
+      `%stdin`/`%stdout`/`%stderr`, host APIs `define_file`/`file_contents`/
+      `stdout_bytes`/`stderr_bytes`, and operators `file`, `closefile`, `read`,
+      `readline`, `readstring`, `readhexstring`, `write`, `writestring`,
+      `writehexstring`, `flushfile`, `fileposition`, `setfileposition`,
+      `status`, `currentfile`, `deletefile` and `renamefile`; state serialized
+      in `PSVC` v20/`PSPS` v17/`PSPC` v19 with save/restore rollback and safe
+      Type 4 no-ops.
+- [x] PS `image` dictionary (`/Width` `/Height` `/BitsPerComponent`
+      `/DataSource` `/ImageMatrix` `/Filter` `/ColorSpace`): shares the
+      non-rasterizer image decode path, including `/ImageMask`, 1/2/4/8/16-bit
+      samples, `/Decode`, device/Indexed/Lab/Separation/DeviceN conversion,
+      grayscale or resolved-gray `/SMask`, CMYK-base `/SMask`/`/Matte`, `/Mask`
+      colour-key/stencil arrays and representable `/Matte` unpremultiplication;
+      DCT/JPX/CCITT/JBIG2 payloads with non-device spaces decode content-side
+      (including PS `/DecodeParms` for CCITT); raw
+      masks around codec payloads become `ImageAlphaMask` metadata unless the
+      host installs an image decoder via `Vm::set_image_decoder`
+      (`image_rasterizer_decoder(Arc<dyn ImageRasterizer>)` wraps a display
+      rasterizer), which converts the PS image dictionary through the shared
+      PDF image path into a raw RGBA `ImageSpec`.
+- [x] Shading slice: VM `VmShading` registry
+      (`define_shading`/`shading_spec`/`shadings`), axial/radial gradient kinds
+      plus `VmShadingKind::Raster` for sampled (type 1) and mesh (types 4-7)
+      shadings (bounded `Arc<[u8]>` RGBA samples, bounds, row order), serialized
+      in `PSVC` v20 / `PSPS` v17 / `PSPC` v19 and exposed to JS as
+      `shadingInfo(id)`.  PDF `/Shading` and `/PatternType 2` shading patterns
+      lower through `/sh` and `/Pattern` `scn`/`SCN` (fill and stroke);
+      pattern matrices anchor to the content-stream start CTM.  Append-only
+      host commands 34-36 carry `[shading_id, a..f, flag]`; Canvas2D builds
+      axial/radial gradients and paints cached raster shadings with
+      CTM/pattern-matrix composition, current-clip/path/bbox clipping,
+      extend/background clipping, alpha/blend and stroke CanvasPattern
+      transforms (unsupported stroke pattern transforms skip safely).
+- [x] Tiling pattern slice: PDF `/PatternType 1` colored (`PaintType 1`) and
+      uncolored (`PaintType 2`, `/Pattern` base + `scn`/`SCN` tint) tiles parse
+      with `/BBox`, `/XStep`, `/YStep`, `/Matrix` anchored to stream-start CTM
+      (including forms), and cell content lowered into a compact serializable
+      command list (per-paint state snapshots).  Append-only host commands 38/39
+      (`set_fill_pattern`/`set_stroke_pattern`, args `[id, matrix a..f, 1]`;
+      uncoloured patterns take their tint from the current fill/stroke paint)
+      and JS `patternInfo(id)` drive Canvas2D replicated tiles with bbox
+      clipping, cached device-resolution surfaces, tint, alpha/blend and stroke
+      CanvasPattern transforms.  Tile cells replay shadings (opcodes 34-36),
+      tiling patterns (opcodes 38/39, depth-capped nested patterns), inline
+      images (`ShowImage`), combined fill+stroke and soft masks (opcodes 40/41
+      with tile-sized mask scopes), merging cell
+      fonts/images/shadings/patterns/soft-masks into the page tables;
+      page-device commands, recursive pattern cycles and malformed content
+      reject to fallback.  Serialized in `PSVC` v20 / `PSPS` v17 / `PSPC` v19.
+- [x] ExtGState soft-mask slice: `/SMask` dictionaries parse `/S` alpha or
+      luminosity, `/G` transparency-group form (`/BBox`, `/Matrix`, own scoped
+      resources or page-scope fallback), `/BC` backdrop and `/TR`/`/TR2`
+      transfer table; `/SMask /None` clears the active mask.  Group content is
+      captured into a `VmSoftMask` command list (paths, text, images,
+      shadings, tiling patterns and nested soft masks, depth-capped at 4),
+      serialized in a page content table (`PSVC` v20 / `PSPS` v17 / `PSPC`
+      v19).  Append-only host commands 40/41 select/clear the mask and
+      JS `softMaskInfo(id)` exposes the table; Canvas2D renders alpha or
+      luminosity masks (Rec.601 luma over `/BC`, transfer applied) into a
+      cached surface scoped to the base matrix and size (page or tile cell),
+      masks each mark's own layer with `destination-in` and composites the
+      masked result normally over the backdrop, preserving save/restore and
+      alpha/blend/shading/tiling-pattern marks.  Inlined forms executed under
+      an active mask emit a mask-only group wrapper (`BeginGroup` flag 4) so
+      their marks composite into one layer and are masked once, with per-mark
+      alpha and group-level invocation blend.
+- [x] Generated vector annotation appearances: `/Text` note icons,
+      Square/Circle boxes, Ink strokes, Redact outlines and
+      Highlight/Underline/Squiggly/StrikeOut quads lower the shared legacy
+      generator's PDF content into VM annotation forms with converted
+      `/GS` alpha/blend resources, `/BBox` placement, `/Text`'s 20x20 icon
+      rect and rotation/no-rotate handling; `B`/`B*`/`b`/`b*` lower to
+      `FillStroke=42`/`EofillStroke=43` (Canvas2D replays fill then stroke
+      from one path in the same optional mask layer, including inside tiling
+      pattern cells and soft-mask groups).
+- [x] Generated FreeText and widget annotation appearances: the shared legacy
+      generator's content lowers with converted ExtGState resources and
+      registered VM font ids (page/AcroForm `/DR` or Helvetica fallback,
+      including FreeText `/RC` rich-text runs), `/NeedAppearances` regenerates
+      widgets ahead of stored `/AP`, and `Tx`/`Btn`/`Ch` fields cover text,
+      check/radio/push buttons, combos and list boxes; `BMC`/`EMC` marked
+      content is ignored.  Type3 `/DA` fonts convert their CharProcs and
+      legacy resource scope (fonts/ExtGStates/type3 id registry) into VM
+      Type3 font tables, so generated FreeText/widget appearances with Type3
+      fonts lower inline too (nested Type3 scopes depth-capped).
+- [x] Transparency groups: form and annotation appearance `/Group << /S
+      /Transparency >>` parses `/I` isolation, `/K` knockout and `/CS`
+      component class.  Named `/CS` resources resolve through the form or
+      annotation appearance `/Resources` map, and page group `/CS` falls back
+      to the page `/Resources /ColorSpace` dictionary.  Page-level forms emit `BeginGroup=44`/`EndGroup=45`;
+      group content resets to alpha 1, Normal blend and no soft mask, Canvas2D
+      paints the group into an offscreen layer and composites it once with the
+      invocation alpha/blend (applying an active soft mask to the group result
+      once), and isolated `/DeviceGray` groups gray the buffer with Rec.709
+      luma before compositing.  Flag bit 2 marks a mask-only inline form group
+      that keeps per-mark alpha and composites the masked layer at alpha 1.
+      A page `/Group << /S /Transparency /CS /DeviceGray >>` wraps the page
+      content in an isolated gray group (flags 3) and leaves annotation
+      appearances outside it; a page `/CS` with RGB components is a no-op, and
+      isolated `/DeviceCMYK` or knockout page groups reject clearly to
+      fallback.  Isolated `/DeviceCMYK` form groups, knockout groups and groups
+      inside tiling/soft-mask cells reject clearly to fallback.
+- [x] `showpage` emits the numeric `ShowPage` host command and stops the
+      VM/JIT sample; the page counter and context/host banks travel with
+      checkpoints/page snapshots.
+- [x] Host rendering protocol: VM emits `save_state`/`restore_state` and
+      colour/line/dash state commands before path/paint commands;
+      `TorcularPsVm.runRenderCommands` returns commands paired with the
+      per-instruction register snapshot; `ps-renderer.js` implements a
+      Canvas2D consumer (user-space paths painted with the paint-time CTM,
+      CMYK/RGB/gray, stroke/dash, clip/even-odd clip, text, raw/DCT/JPX and
+      predecoded RGBA images,       crop box/rotation).  Embedded glyph faces register through `FontFace`
+      and contiguous same-style runs on the VM baseline batch into one
+      `fillText`/`strokeText` string when `measureText` matches the VM
+      advances, with bounded horizontal scaling when shaping changes the run
+      width and per-glyph fallback on larger divergence; vertical glyph
+      variants/complex shaping and inline terminal codecs without a host
+      rasterizer remain host gaps.
+- [x] JIT parity for the implemented numeric state/path operators: the JIT
+      writes the same context/host banks and appends the same host commands to
+      a bounded linear-memory queue; `jit_path_and_state_stream_matches_the_vm`
+      compares commands and registers against the VM.  `CompileOptions`
+      (`compile_ir_for_mode`/`compile_with_mode`/`compile_page_content_with_mode`)
+      selects `VmMode::PostScript`, where the JIT now emits the same appended
+      save/restore, colour-space/colour, line/dash/flat/stroke-adjust/
+      overprint and `ShowPage` argument commands as the VM, with static
+      command-budget checks (`JIT_HOST_COMMAND_CAPACITY = 48`, state stride
+      336 bytes); Type 4 defaults suppress those commands.  VM-vs-JIT
+      differential tests cover both modes, registers and command streams.
+- [ ] Acceptance: a PS page program renders through both VM and JIT with
+      identical numeric command streams/context registers; snapshots restore
+      mid-page state.  VM/JIT command streams and registers now match in both
+      modes and the VM→Canvas2D render path is wired; `PageContent` now stores
+      the JIT emit mode in its header (`from_jit_with_mode`) so lazy
+      recompilation preserves the protocol; runtime `gsave` overflow
+      reporting remains.
+
+## Phase 3 — PDF content operator migration to VM
+
+Goal: PDF page content runs on the VM (and JIT where applicable) instead of
+the legacy `interp` path.
+
+- [x] Narrow PDF path/state lowering (`ps_vm/pdf.rs`,
+      `compile_pdf_content`, `PageContent::from_pdf_content`): `q`/`Q`, `cm`,
+      line state, `d`, device colours (`g`/`G`/`rg`/`RG`/`k`/`K`),
+      path construction/painting (including `v`/`y`), clipping and simple
+      one-byte text (`Tf`/`Td`/`Tj`/`TJ`/`'`/`"` with a font resolver) and
+      image XObjects (`Do` with an image resolver) map to VM operators/host
+      commands; unsupported resource/CID operators
+      reject so the caller keeps the legacy interpreter.
+- [x] PDF resource lowering slice (`ps_vm/pdf_resources.rs`,
+      `pdf_page_content`): `cs`/`CS`/`sc`/`scn`/`SC`/`SCN` for device/
+      Cal/ICCBased/Indexed/Lab/Separation/DeviceN (interpreter colour-space
+      parser + tint transforms; nearest-device or gray-tint fallback),
+      `gs` ExtGState line width/cap/join/miter/dash/overprint (fill/stroke
+      overprint fields no longer mask each other), Form XObjects inlined with
+      implicit save/restore, form `Matrix`, `BBox` clip, form-scoped resources
+      and nested forms (depth capped), and XObject colour-space resolution.
+      Inline images (`BI`/`ID`/`EI`) register unique image ids and emit
+      `showimageid`: raw/Flate/ASCII85 and DCT/JPX/CCITT/JBIG2 payloads,
+      device/Indexed/Lab/Separation/DeviceN inline colour conversion (8-bit),
+      resource-named colour spaces, merged with XObject image tables.
+      With a host rasterizer, inline images also predecode terminal codecs,
+      image masks/SMask, low bit depths and non-device spaces to raw RGBA,
+      using raw resource scopes; without a rasterizer the converter also
+      handles 1/2/4/8/16-bit samples, image masks, device/Indexed/Lab/
+      Separation/DeviceN colour conversion and raw grayscale SMask alpha.
+      ExtGState alpha/blend and text render modes now lower to the fidelity
+      ops; axial/radial and sampled/mesh `/Shading` plus `/PatternType 2`
+      shading patterns lower through the shading registry and `/Pattern`
+      `scn`/`SCN` for fill and stroke; Type3 CharProcs lower inline with the
+      glyph/font/text matrices (bounded nested Type3 depth), and annotation
+      `/AP /N` appearance streams append after page content with Screen
+      visibility flags, `/Rect`/`/BBox`/`/Matrix`, `/AS` state, page rotation
+      and OCG filtering.  Lab custom whitepoints and ICC/Cal profile
+      conversion remain rejected/approximated; generated FreeText and widget
+      appearances (including Type3 `/DA` fonts) now lower.
+- [ ] Full PDF content lowering to VM tokens/dictionaries (Ghostscript-style
+      PDF interpreter model), including colour spaces, ExtGState, fonts,
+      images and resource dictionaries on `dicts`.
+- [x] Lower Type3 CharProcs and stored annotation appearance frames in the VM
+      slice (inline lowering with bounded recursion; annotation visibility,
+      placement, state and resources), generated vector annotation
+      appearances, and generated FreeText/widget appearances (including Type3
+      fonts).  Knockout/CMYK transparency groups remain out of scope; full VM
+      execution frames without Rust recursion remain under the next bullet.
+- [ ] Resource scopes, graphics-state stack and Forms as VM execution frames
+      (no Rust recursion).  Colour-space/ExtGState/Form lowering is inlined at
+      compile time.
+- [ ] Emit `DisplayList`/`LayoutPage` as per-page output separate from
+      snapshots; keep page-level differential tests against the legacy path.
+      `ps_vm::layout_page_from_page_content` now records VM `ShowText`/
+      `ShowTextWide` glyphs into a `LayoutPage` (text map plus WinAnsi/UTF-16BE/Shift-JIS/GBK decode,
+      full text-matrix linear part for rotated/scaled glyph styles and advances, `group()` runs), and
+      `ps_vm::display_list_from_page_content` converts VM path/paint host
+      commands into `DrawOp::Path` with CTM-transformed micro-point segments,
+      fill/stroke colours/alphas, line/dash style and blend mode.  Text in
+      the display list remains an error/fallback; raw/DCT/JPX/CCITT/JBIG2
+      images with coverage/range alpha metadata become `DrawOp::Image`, `sh`
+      shadings become `DrawOp::Shading`, fill/stroke shading and tiling
+      patterns become clipped `DrawOp::Shading`/`DrawOp::TilingPattern` ops
+      (tiling cells converted to display lists, stroke patterns clipped to the
+      stroke band), path-only isolated/gray groups are wrapped in
+      `DrawOp::Group`, `q`/`Q`-scoped clip paths become `DrawOp::Clip`, and
+      active soft masks wrap path/image/shading marks with `DrawOp::SoftMask`
+      (path/image mask cells converted).  Page-level differential tests compare
+      VM `LayoutPage` text glyphs/positions/advances and VM path `DisplayList`
+      ops against the legacy `Interpreter` on simple PDF pages; broader
+      differential corpus and text in the display list remain open.
+- [ ] Keep legacy `interp` as semantic reference until corpus parity; add
+      page-level differential tests.
+- [ ] Acceptance: PDF corpus raster/text gates pass with VM path; legacy
+      `interp` only compiled behind feature for comparison.
+
+## Phase 4 — Page-level content/snapshot and reader integration
+
+Goal: reader page jumps restore minimal page context + page PS and render
+fast, with dual original/translated VMs.
+
+- [x] Page-local PS compilation path (`PageContent::from_page_source` /
+      `from_page_source_spanned`) so minimal `PageContent` embeds only that
+      page's program IR, not a document-wide program.
+- [x] Minimal `PageContent` (page PS + context) is the scheduler's default
+      cache entry (`savePage` without `{ full: true }`); full `PageSnapshot`
+      is used only when the page depends on prior VM state.
+- [x] Dual-VM page scheduler (`viewer.createPageScheduler` /
+      `createPageJumpScheduler`): independent original/translated VMs,
+      per-side `sourceKey|side|page` keys plus revision/epoch, and
+      `invalidate(revision)` that drops cached entries and VMs.
+- [x] `TorcularDocument.pageContent(page)` builds minimal `PSPC` content from
+      a PDF page (lowered VM program + resolved fonts/images); the scheduler
+      can store it through `viewer.pageContentCache`.
+- [x] Wire PSPC content into the actual page-jump render path:
+      `viewer.html?ps=1` (or `?render=ps`) routes visible pages through
+      `ensureRenderedPs` → dual-VM scheduler/cache → `restorePageContent` →
+      `runRenderCommands` → Canvas2D; the worker answers `page-content`
+      requests with PSPC bytes and crop-box/rotation geometry.
+- [x] PS page prefetch/priority pipeline (`createPsPagePipeline`): cached
+      PSPC prepare stage with bounded background concurrency, deduped pages,
+      reserved interactive jump slot and lower-priority prefetch cancellation,
+      serialized per-side VM restore/render, epoch invalidation with no stale
+      cache writes, jump upgrade of an in-flight prefetch, and timing/counters
+      (`psMetrics()` + debug registers) for cache/worker-fetch/store/restore/
+      render/total latency.  Viewer prefetches neighbouring visible pages.
+- [x] Per-page PS fallback in the viewer: a `page-content` fetch/restore/render
+      failure marks the page, cancels pending PS work, drops its cached PSPC,
+      and re-renders it through the worker raster path while keeping the
+      already-requested text/link layers.  Fallback pages skip PS on later
+      jumps/prefetches; `psMetrics().fallback` and `ps.pages_fallback` /
+      `ps.fallback.*` debug registers expose the last error, phase and skipped
+      retries.
+- [x] Record PS page-jump benchmark numbers with the reproducible
+      `tools/bench-ps-page-jump.mjs` harness (headless Chrome + real wasm
+      viewer).  Median of 5 runs on the rotated fixture: PS cold wall 11.5 ms
+      (pipeline 6.9 ms), warm 5.8 ms (pipeline 2.8 ms), worker canvas2d cold
+      9.4 ms; final recorded run 8.6/6.7 ms PS and 10.4 ms worker.  No JS or
+      console errors; prefetch-driven cached jump verified.
+- [x] Cross-version policy: `PSPC` v19 (and `PSVC` v20/`PSPS` v17) reject old
+      versions; the migration policy is documented in `ps-vm-design.md`
+      ("Format version and migration policy").
+- [x] Acceptance: page jump benchmark shows fast-start from cached minimal
+      content; dual-side tests prove no state leakage; invalidation tests.
+      The pipeline/benchmark harness records warm jumps below cold (median
+      5.8 ms vs 11.5 ms wall) and the JS tests cover dual-side caching,
+      prefetch priority, invalidation and jump upgrades.
+
+## Phase 5 — Save/restore memory, host codec, observability, verification
+
+- [x] Page-jump allocation reclamation: `Vm::reset_for_page` clears and
+      shrinks operands/exec/saves/dicts/gstates/host commands; minimal
+      `PageContent::restore_vm` uses it.  The browser JIT host reuses a
+      thread-local scratch buffer instead of allocating per batch.
+- [x] Save-object invalidation/GC: `Vm::gc_saves` drops frames no reachable
+      save object can restore, releases unreachable later-frame dict snapshots,
+      and keeps undo logs needed by an earlier live frame; `reset_for_page`
+      reclaims per-page allocations.  Array/string/dict undo remains intact.
+- [x] Numeric register serialization for page-device state
+      (`ContextRegisters`/`HostRegisters`/`device_flags`/host commands in
+      `PSVC` v20, `PSPS` v17, `PSPC` v19).  The legacy `CheckpointHostCodec` slot
+      remains available for optional opaque host payloads.
+- [x] VM context/host watchpoints (`set_context_watchpoint`/
+      `set_host_watchpoint`, `RunOutcome::Breakpoint`/`StepOutcome::Breakpoint`)
+      and the JS bridge setters/clears.
+- [x] JIT sampling/PC-map integration: `compile_ir_instrumented` emits a
+      per-instruction counter and ring of `pc_map` indices; hosts set the
+      period/read the ring through the public state addresses.
+- [x] Debugger UI/source-level stepping: `ps-debugger.html` exposes load/run/
+      step, breakpoints/watchpoints, register/stack/host-command/trace views,
+      current source span, `sourceMap()` gutter breakpoints and current-line
+      highlight.
+- [x] `perf-lint` scope integrity: classified `torcular-typeset` (strict),
+      `torcular-docmodel`/`torcular-ps-jit` (relaxed), refreshed the ratchet
+      baseline for the current tree, and the strict gate passes
+      (`tools/perf-lint.sh --allow-policy-edit`; the policy edit is the
+      one-time acknowledgement).
+- [ ] Broader Ghostscript differential suite and VM-vs-JIT fuzz coverage;
+      full corpus gates.  The deterministic VM-vs-JIT fuzz generator now also
+      covers the fidelity state ops, gray/RGB/CMYK paint variants and
+      `eofill`/`eoclip`; a dedicated parity test covers `setfillalpha`/
+      `setstrokealpha`/`settextrendermode`/`setblendmode` and `current*`
+      queries in both modes.  Quick gate after the latest release rebuild: text
+      55/60 pass (5 skip: 1 damaged + 4 encryption-unsupported), raster 30/30
+      pass, item 55/60 ok plus 1 damaged and 4 pre-existing Adobe PubSec
+      `encryption-unsupported` handlers (the canonical gate intentionally
+      exits 1 on those).
+- [ ] Acceptance: memory tests for save/restore, host codec round-trip,
+      debugger contract tests, full corpus/perf gates green.  Perf-lint strict
+      is at 0 violations with `--allow-policy-edit` ack for the existing
+      baseline edit; the encryption gate failure is unrelated to PS work.
+
+## Current status snapshot (2026-12-24)
+
+Done: shared binary IR; VM core + observability; wasm JIT Type4 subset with
+runtime repeat/roll, dynamic branch shapes, loop/exit/stopped/for/forall,
+mark/counttomark/cleartomark and parity fixes; JIT tagged heap for literal
+names/strings/arrays/dicts/`save`/`restore` (scratch-relative, `SCRATCH_BYTES`
+= 768 KiB, shared/cyclic objects, per-sample reset), tagged runtime procedure
+values + dynamic `exec`/`if`/`ifelse`/`repeat`/`loop`/`for`/`forall`/`stopped`/
+recursion and full host-command graphics helpers through
+`TAG_PROC`/`CallProc` with `EVAL_ERROR_*` statuses;
+numeric JIT graphics state, `gsave`/`grestore`, `showpage`, host-command
+queue, baked-font `show` with code shapes 1..4 (plus text-register presence),
+instrumented sampling PC ring, and PostScript-mode host-state command parity
+via `CompileOptions` (46 protocol opcodes, `SetDash`, 336-byte gsave stride,
+48-command static budget); e-graph optimizer; `ContextRegisters` (25) +
+`HostRegisters` (56) + `device_flags`; `PSVC` v20; `PSPS` v17; `PSPC` v19
+minimal/full page content, fonts/images/shadings/patterns/soft-masks and
+transparency groups (fixed 1/2-byte,
+mixed Shift-JIS/GBK codes, embedded CMap codespaces, vertical
+origins/horizontal metrics), `PageContent::from_page_source` and
+`pdf_page_content`/`pdf_page_content_with_rasterizer`; PDF resource lowering
+for colour spaces (device/Cal/ICC/Indexed/Lab/Separation/DeviceN), ExtGState
+(line/dash/overprint/alpha/blend), text render modes, Form XObjects, inline
+images (converter plus rasterizer-predecoded XObject/inline terminal images
+and masks), non-rasterizer 1/2/4/8/16-bit raw/XObject/inline images, image
+masks and raw grayscale SMask alpha, axial/radial shadings, sampled/mesh
+raster shadings and `/PatternType 2` shading patterns, Type3 CharProcs and
+stored/generated annotation appearances (vector shapes, FreeText and widgets);
+lazy/ranged documents
+resolve the page closure before lowering PSPC;
+JS `TorcularPsVm` bridge with host register/command access,
+`runRenderCommands` state snapshots, `sourceMap`, `imageInfo`
+(mask/filter metadata), `fontInfo` (code shape/vertical), `shadingInfo`
+(axial/radial gradient and raster shading specs), `patternInfo` (tiling tile
+commands/tint), `softMaskInfo` (mask-group commands, luminosity/backdrop/
+transfer), context/host watchpoints and save GC; Canvas2D
+`ps-renderer.js` with save/restore clip tracking, crop/rotation fix, code-shape
+text decoding (WinAnsi/UTF-16BE/Shift-JIS/GBK) and vertical-origin support,
+imageDecoder hook plus mask-stencil tinting, axial/radial gradient and raster
+shading fills/strokes plus `sh` current-clip painting, replicated tiling
+pattern fills/strokes, alpha/luminosity soft-mask layers with `/BC`/transfer
+tables, blend-mode mapping and text render modes 0-7 (clip modes persist as
+glyph boxes from host text metrics or the em fallback across following marks in page, tile and mask layers);
+viewer `?ps=1` page-jump render path with `createPsPagePipeline` prefetch/
+priority scheduling, per-page worker-raster fallback for unsupported pages,
+and `psMetrics()` latency/fallback harness; `tools/bench-ps-page-jump.mjs`
+headless real-wasm benchmark; worker `page-content`/geometry; debugger
+source-line breakpoints; unified JS `CacheProvider` reuse; VM-vs-JIT fuzz gate
+(numeric/control/state/path/tagged data/dynamic procedures/nested `forall`
+snapshot mutation and generated save/restore mutations) plus PostScript/Type4
+command-stream/register differential
+tests; Ghostscript core differential suite; perf-lint strict gate at 0
+violations.
+
+Open: JIT `image` dictionary operator and remaining image/device operators;
+vertical glyph variants and complex shaping (Canvas2D run batching and
+glyph-metric text clip boxes are in place); knockout/CMYK
+transparency groups and DisplayList/LayoutPage parity (VM text
+`LayoutPage` and path `DisplayList` output slices exist; remaining ops and
+differential tests are open); broader Ghostscript differential/fuzz
+coverage (the expanded suite has 2 documented ignored engine/reference gaps;
+dictionary `maxlength` capacity, `store` operand order, negative-half `round`
+and `exit` inside `for`/`forall` now match Ghostscript,
+with additional `count`/`clear`/`mark`/array/dictionary capacity, bitwise
+`and`/`or`/`not`/`bitshift`, `cvr`, hex/octal string literals, nested
+array/dictionary values and nested `store` cases plus randomized negative
+half-integer `round` expressions)
+and the pre-existing Adobe PubSec encryption gate (now classified as
+`encryption-key-required` when references also fail without a key; CLI
+text/layout/render/xfa honor `--pubsec-key`).
+
+Next: close remaining engine gaps in the order above; resolve/document the
+encryption gate failures.

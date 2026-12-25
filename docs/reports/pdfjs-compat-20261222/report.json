@@ -1,0 +1,345 @@
+{
+  "oracle": "pdfjs-dist 6.5.438",
+  "compatible_api": "crates/torcular-web/examples/pdfjs-compat.js",
+  "fixtures": "crates/torcular-web/tests/fixtures",
+  "results": [
+    {
+      "feature": "multi-page",
+      "name": "basicapi.pdf (3 pages)",
+      "status": "ok",
+      "metrics": {
+        "pages": [
+          {
+            "page": 1,
+            "width_a": 596,
+            "height_a": 842,
+            "width_b": 596,
+            "height_b": 842,
+            "mae": 0.002084159717227451,
+            "mean_channel_diff": 0.531460727893,
+            "max_channel_diff": 255,
+            "ratio_gt8": 0.007303240925249884
+          },
+          {
+            "page": 2,
+            "width_a": 596,
+            "height_a": 842,
+            "width_b": 596,
+            "height_b": 842,
+            "mae": 0.0007563971881535856,
+            "mean_channel_diff": 0.19288128297916435,
+            "max_channel_diff": 255,
+            "ratio_gt8": 0.0035151205981284574
+          },
+          {
+            "page": 3,
+            "width_a": 596,
+            "height_a": 842,
+            "width_b": 596,
+            "height_b": 842,
+            "mae": 0.0010105014442767972,
+            "mean_channel_diff": 0.2576778682905833,
+            "max_channel_diff": 255,
+            "ratio_gt8": 0.004142820704937111
+          }
+        ]
+      }
+    },
+    {
+      "feature": "zoom",
+      "name": "basicapi.pdf p1 scale=0.5",
+      "status": "ok",
+      "metrics": {
+        "width_a": 298,
+        "height_a": 421,
+        "width_b": 298,
+        "height_b": 421,
+        "mae": 0.0019589713485866217,
+        "mean_channel_diff": 0.4995376938895886,
+        "max_channel_diff": 240,
+        "ratio_gt8": 0.011501857195236652
+      }
+    },
+    {
+      "feature": "zoom",
+      "name": "basicapi.pdf p1 scale=1",
+      "status": "ok",
+      "metrics": {
+        "width_a": 596,
+        "height_a": 842,
+        "width_b": 596,
+        "height_b": 842,
+        "mae": 0.002084159717227451,
+        "mean_channel_diff": 0.531460727893,
+        "max_channel_diff": 255,
+        "ratio_gt8": 0.007303240925249884
+      }
+    },
+    {
+      "feature": "zoom",
+      "name": "basicapi.pdf p1 scale=1.5",
+      "status": "ok",
+      "metrics": {
+        "width_a": 893,
+        "height_a": 1263,
+        "width_b": 893,
+        "height_b": 1263,
+        "mae": 0.001946311290580075,
+        "mean_channel_diff": 0.49630937909791917,
+        "max_channel_diff": 255,
+        "ratio_gt8": 0.00702747417895322
+      }
+    },
+    {
+      "feature": "zoom",
+      "name": "basicapi.pdf p1 scale=2",
+      "status": "ok",
+      "metrics": {
+        "width_a": 1191,
+        "height_a": 1684,
+        "width_b": 1191,
+        "height_b": 1684,
+        "mae": 0.001745147742091426,
+        "mean_channel_diff": 0.4450126742333136,
+        "max_channel_diff": 255,
+        "ratio_gt8": 0.005438652123706899
+      }
+    },
+    {
+      "feature": "thumbnail",
+      "name": "basicapi.pdf p1 scale=0.2",
+      "status": "ok",
+      "metrics": {
+        "width_a": 120,
+        "height_a": 169,
+        "width_b": 120,
+        "height_b": 169,
+        "mae": 0.00904087867888773,
+        "mean_channel_diff": 2.3054240631163707,
+        "max_channel_diff": 191,
+        "ratio_gt8": 0.029388560157790927,
+        "width": 120,
+        "height": 169
+      }
+    },
+    {
+      "feature": "thumbnail",
+      "name": "basicapi.pdf p2 scale=0.2",
+      "status": "ok",
+      "metrics": {
+        "width_a": 120,
+        "height_a": 169,
+        "width_b": 120,
+        "height_b": 169,
+        "mae": 0.007027110647020149,
+        "mean_channel_diff": 1.791913214990138,
+        "max_channel_diff": 191,
+        "ratio_gt8": 0.013510848126232742,
+        "width": 120,
+        "height": 169
+      }
+    },
+    {
+      "feature": "thumbnail",
+      "name": "basicapi.pdf p3 scale=0.2",
+      "status": "ok",
+      "metrics": {
+        "width_a": 120,
+        "height_a": 169,
+        "width_b": 120,
+        "height_b": 169,
+        "mae": 0.00718954248366013,
+        "mean_channel_diff": 1.8333333333333333,
+        "max_channel_diff": 191,
+        "ratio_gt8": 0.014349112426035503,
+        "width": 120,
+        "height": 169
+      }
+    },
+    {
+      "feature": "annotations",
+      "name": "basicapi.pdf p1",
+      "status": "ok",
+      "metrics": {
+        "annotations": 4
+      }
+    },
+    {
+      "feature": "annotations",
+      "name": "basicapi.pdf p2",
+      "status": "ok",
+      "metrics": {
+        "annotations": 0
+      }
+    },
+    {
+      "feature": "annotations",
+      "name": "basicapi.pdf p3",
+      "status": "ok",
+      "metrics": {
+        "annotations": 1
+      }
+    },
+    {
+      "feature": "annotations",
+      "name": "annotation_highlight.pdf p1",
+      "status": "ok",
+      "metrics": {
+        "annotations": 1
+      }
+    },
+    {
+      "feature": "annotations",
+      "name": "annotation_highlight.pdf p1 canvas",
+      "status": "ok",
+      "metrics": {
+        "width_a": 816,
+        "height_a": 1056,
+        "width_b": 816,
+        "height_b": 1056,
+        "mae": 0.0006483141075305146,
+        "mean_channel_diff": 0.16532009742028125,
+        "max_channel_diff": 255,
+        "ratio_gt8": 0.001804580733808675
+      }
+    },
+    {
+      "feature": "annotations",
+      "name": "annotation_freetext.pdf p1",
+      "status": "ok",
+      "metrics": {
+        "annotations": 1
+      }
+    },
+    {
+      "feature": "annotations",
+      "name": "annotation_freetext.pdf p1 canvas",
+      "status": "skip",
+      "detail": "pdf.js in Node reports FreeTextAnnotation: OffscreenCanvas is not supported; annotation canvas pixels are not comparable in this oracle"
+    },
+    {
+      "feature": "annotations",
+      "name": "a11y_160f.pdf p1 widgets",
+      "status": "ok",
+      "metrics": {
+        "annotations": 76
+      }
+    },
+    {
+      "feature": "rotation",
+      "name": "hello_world_rotated.pdf p1 scale=0.5",
+      "status": "ok",
+      "metrics": {
+        "width_a": 396,
+        "height_a": 306,
+        "width_b": 396,
+        "height_b": 306,
+        "mae": 0.0008475437445064511,
+        "mean_channel_diff": 0.21612365484914506,
+        "max_channel_diff": 166,
+        "ratio_gt8": 0.003936423054070113
+      }
+    },
+    {
+      "feature": "rotation",
+      "name": "hello_world_rotated.pdf p1 scale=1",
+      "status": "ok",
+      "metrics": {
+        "width_a": 792,
+        "height_a": 612,
+        "width_b": 792,
+        "height_b": 612,
+        "mae": 0.0007592100681297144,
+        "mean_channel_diff": 0.19359856737307718,
+        "max_channel_diff": 255,
+        "ratio_gt8": 0.002271489403842345
+      }
+    },
+    {
+      "feature": "rotation",
+      "name": "hello_world_rotated.pdf p1 scale=1.5",
+      "status": "ok",
+      "metrics": {
+        "width_a": 1188,
+        "height_a": 918,
+        "width_b": 1188,
+        "height_b": 918,
+        "mae": 0.0006442024298404323,
+        "mean_channel_diff": 0.16427161960931025,
+        "max_channel_diff": 255,
+        "ratio_gt8": 0.0017045913015411927
+      }
+    },
+    {
+      "feature": "rotation",
+      "name": "hello_world_rotated.pdf p1 viewport rotation=0",
+      "status": "ok",
+      "metrics": {
+        "width_a": 612,
+        "height_a": 792,
+        "width_b": 612,
+        "height_b": 792,
+        "mae": 0.0007587165387050046,
+        "mean_channel_diff": 0.1934727173697762,
+        "max_channel_diff": 255,
+        "ratio_gt8": 0.0022673631742259194
+      }
+    },
+    {
+      "feature": "rotation",
+      "name": "hello_world_rotated.pdf p1 viewport rotation=90",
+      "status": "ok",
+      "metrics": {
+        "width_a": 792,
+        "height_a": 612,
+        "width_b": 792,
+        "height_b": 612,
+        "mae": 0.0007592100681297144,
+        "mean_channel_diff": 0.19359856737307718,
+        "max_channel_diff": 255,
+        "ratio_gt8": 0.002271489403842345
+      }
+    },
+    {
+      "feature": "rotation",
+      "name": "hello_world_rotated.pdf p1 viewport rotation=180",
+      "status": "ok",
+      "metrics": {
+        "width_a": 612,
+        "height_a": 792,
+        "width_b": 612,
+        "height_b": 792,
+        "mae": 0.0007610628261339527,
+        "mean_channel_diff": 0.1940710206641579,
+        "max_channel_diff": 255,
+        "ratio_gt8": 0.0022735525186505577
+      }
+    },
+    {
+      "feature": "rotation",
+      "name": "hello_world_rotated.pdf p1 viewport rotation=270",
+      "status": "ok",
+      "metrics": {
+        "width_a": 792,
+        "height_a": 612,
+        "width_b": 792,
+        "height_b": 612,
+        "mae": 0.0007605531154166295,
+        "mean_channel_diff": 0.19394104443124052,
+        "max_channel_diff": 255,
+        "ratio_gt8": 0.0022653000594177065
+      }
+    },
+    {
+      "feature": "api",
+      "name": "loading task, constants, invalid page and render cancellation",
+      "status": "ok"
+    }
+  ],
+  "summary": {
+    "checks": 24,
+    "ok": 23,
+    "skip": 1,
+    "fail": 0
+  }
+}

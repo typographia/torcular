@@ -1,0 +1,694 @@
+{
+  "seed": 20261223,
+  "roots": [
+    "/home/nzinfo/Documents/formal.books",
+    "/home/nzinfo"
+  ],
+  "samples": 24,
+  "elapsed_s": 105.7,
+  "mismatches": 3,
+  "results": [
+    {
+      "file": "/home/nzinfo/tmp/xfa-repeat/write-default/0836_bug_434.new.pdf",
+      "page": 1,
+      "pages": 1,
+      "torcular_ms": 745,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.020368498397081155,
+      "mean_channel_diff": 5.193967091255694,
+      "max_channel_diff": 255,
+      "pixel_ratio_gt8": 0.09448575831847891,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-random-20261222b/00_0836_bug_434.new_p1",
+      "mupdf_vs_torcular": {
+        "width": 816,
+        "height": 1056,
+        "size_a": [
+          816,
+          1056
+        ],
+        "size_b": [
+          816,
+          1056
+        ],
+        "mae": 0.019958724354269337,
+        "mean_channel_diff": 5.089474710338681,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.09122474747474747
+      },
+      "mupdf_vs_pdfium": {
+        "width": 816,
+        "height": 1056,
+        "size_a": [
+          816,
+          1056
+        ],
+        "size_b": [
+          816,
+          1056
+        ],
+        "mae": 0.0026863757237892186,
+        "mean_channel_diff": 0.6850258095662507,
+        "max_channel_diff": 132,
+        "pixel_ratio_gt8": 0.01945233585858586
+      },
+      "pdfjs_vs_torcular": {
+        "width": 816,
+        "height": 1056,
+        "size_a": [
+          816,
+          1056
+        ],
+        "size_b": [
+          816,
+          1056
+        ],
+        "mae": 0.018334755668954057,
+        "mean_channel_diff": 4.675362695583284,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.09002130681818182
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 816,
+        "height": 1056,
+        "size_a": [
+          816,
+          1056
+        ],
+        "size_b": [
+          816,
+          1056
+        ],
+        "mae": 0.005020923624946117,
+        "mean_channel_diff": 1.2803355243612597,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.023539624183006536
+      }
+    },
+    {
+      "file": "/home/nzinfo/vip_linux_work_src_repos/works/works.wasm/MinerU/tests/unittest/test_tools/assets/cli/pdf/cli_test_01.pdf",
+      "page": 1,
+      "pages": 1,
+      "torcular_ms": 5238,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.0005320591050839033,
+      "mean_channel_diff": 0.13567507179639532,
+      "max_channel_diff": 224,
+      "pixel_ratio_gt8": 0.0002344214200831848,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Fisted Sissies Femdom Fisting Stories for Feminized Sluts ( etc.) (Z-Library).pdf",
+      "page": 14,
+      "pages": 79,
+      "torcular_ms": 730,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 6.735463050341943e-07,
+      "mean_channel_diff": 0.00017175430778371955,
+      "max_channel_diff": 4,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/复杂适应系统：社会生活计算模型导论 ([美]约翰·H.米勒 斯科特·E.佩奇 隆云滔(译)) (Z-Library).pdf",
+      "page": 32,
+      "pages": 330,
+      "torcular_ms": 6432,
+      "width": 629,
+      "height": 1018,
+      "size_a": [
+        629,
+        1018
+      ],
+      "size_b": [
+        629,
+        1018
+      ],
+      "mae": 8.598614998299568e-05,
+      "mean_channel_diff": 0.0219264682456639,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Exchange Student (Nikki Crescent) (Z-Library).pdf",
+      "page": 2,
+      "pages": 51,
+      "torcular_ms": 1718,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 2.7563820636196646e-06,
+      "mean_channel_diff": 0.0007028774262230144,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/vip_linux_work_src_repos/works/works.coreseek/garage/doc/talks/2021-04-28_spirals-team/talk.pdf",
+      "status": "unreadable_page_count"
+    },
+    {
+      "file": "/home/nzinfo/typst-pkg-ecosystem/extracted/std-sjtu-master-midterm-report-0.1.0/figures/sjtu-logo.pdf",
+      "page": 1,
+      "pages": 1,
+      "torcular_ms": 628,
+      "width": 242,
+      "height": 205,
+      "size_a": [
+        242,
+        205
+      ],
+      "size_b": [
+        242,
+        205
+      ],
+      "mae": 0.001617479081937149,
+      "mean_channel_diff": 0.41245716589397297,
+      "max_channel_diff": 70,
+      "pixel_ratio_gt8": 0.020177383592017737,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/vip_linux_work_src_repos/works/works.ai/redis-kv/refer_redis/etcd/security/SECURITY_AUDIT.pdf",
+      "page": 6,
+      "pages": 48,
+      "torcular_ms": 3681,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 4.435848537275873e-05,
+      "mean_channel_diff": 0.011311413770053475,
+      "max_channel_diff": 6,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Downloads/innovation_insight_for_compo_441575.pdf",
+      "page": 4,
+      "pages": 16,
+      "torcular_ms": 3268,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.00015665412778302051,
+      "mean_channel_diff": 0.03994680258467023,
+      "max_channel_diff": 7,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/tmp/xfa-repeat/write-default/0149_FRC_18_8.2.2__T8.4_First_remove_all.new.pdf",
+      "page": 1,
+      "pages": 2,
+      "torcular_ms": 1312,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 5.409594007330923e-07,
+      "mean_channel_diff": 0.00013794464718693854,
+      "max_channel_diff": 3,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/tmp/tt/long-off.pdf",
+      "page": 1,
+      "pages": 1,
+      "torcular_ms": 3168,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.007335160464215395,
+      "mean_channel_diff": 1.8704659183749257,
+      "max_channel_diff": 211,
+      "pixel_ratio_gt8": 0.07293639520202021,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-random-20261222b/10_long-off_p1",
+      "mupdf_vs_torcular": {
+        "width": 816,
+        "height": 1056,
+        "size_a": [
+          816,
+          1056
+        ],
+        "size_b": [
+          816,
+          1056
+        ],
+        "mae": 0.015027752534961301,
+        "mean_channel_diff": 3.8320768964151317,
+        "max_channel_diff": 224,
+        "pixel_ratio_gt8": 0.12451491013071896
+      },
+      "mupdf_vs_pdfium": {
+        "width": 816,
+        "height": 1056,
+        "size_a": [
+          816,
+          1056
+        ],
+        "size_b": [
+          816,
+          1056
+        ],
+        "mae": 0.016692265977246514,
+        "mean_channel_diff": 4.256527824197861,
+        "max_channel_diff": 238,
+        "pixel_ratio_gt8": 0.15192945075757575
+      },
+      "pdfjs_vs_torcular": {
+        "width": 816,
+        "height": 1056,
+        "size_a": [
+          816,
+          1056
+        ],
+        "size_b": [
+          816,
+          1056
+        ],
+        "mae": 0.11255945108039254,
+        "mean_channel_diff": 28.702660025500098,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.34390434677658943
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 816,
+        "height": 1056,
+        "size_a": [
+          816,
+          1056
+        ],
+        "size_b": [
+          816,
+          1056
+        ],
+        "mae": 0.11546298329071181,
+        "mean_channel_diff": 29.44306073913151,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.36163217654486035
+      }
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/books.双语/中法谚语对照手册（漫画版） (黄建华  余秀梅) (Z-Library).pdf",
+      "page": 102,
+      "pages": 159,
+      "torcular_ms": 1335,
+      "width": 408,
+      "height": 341,
+      "size_a": [
+        408,
+        341
+      ],
+      "size_b": [
+        408,
+        341
+      ],
+      "mae": 0.00034209340493524,
+      "mean_channel_diff": 0.0872338182584862,
+      "max_channel_diff": 3,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/NAKED GIRLS STRIPPING - Adult Pictures Book (Autoria desconhecida) (Z-Library).pdf",
+      "page": 122,
+      "pages": 154,
+      "torcular_ms": 3516,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.0003095157651097674,
+      "mean_channel_diff": 0.07892652010299069,
+      "max_channel_diff": 3,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/2022/Ask 2022.07~08.pdf",
+      "page": 36,
+      "pages": 36,
+      "torcular_ms": 5886,
+      "width": 756,
+      "height": 1008,
+      "size_a": [
+        756,
+        1008
+      ],
+      "size_b": [
+        756,
+        1008
+      ],
+      "mae": 0.03433525502107564,
+      "mean_channel_diff": 8.75549003037429,
+      "max_channel_diff": 164,
+      "pixel_ratio_gt8": 0.2991373246829596,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-random-20261222b/13_Ask 2022.07~08_p36",
+      "mupdf_vs_torcular": {
+        "width": 756,
+        "height": 1008,
+        "size_a": [
+          756,
+          1008
+        ],
+        "size_b": [
+          756,
+          1008
+        ],
+        "mae": 0.013259171981549822,
+        "mean_channel_diff": 3.3810888552952045,
+        "max_channel_diff": 168,
+        "pixel_ratio_gt8": 0.12559969975644578
+      },
+      "mupdf_vs_pdfium": {
+        "width": 756,
+        "height": 1008,
+        "size_a": [
+          756,
+          1008
+        ],
+        "size_b": [
+          756,
+          1008
+        ],
+        "mae": 0.030305961547856454,
+        "mean_channel_diff": 7.7280201947033955,
+        "max_channel_diff": 142,
+        "pixel_ratio_gt8": 0.2763146153523138
+      },
+      "pdfjs_vs_torcular": {
+        "width": 756,
+        "height": 1008,
+        "size_a": [
+          756,
+          1008
+        ],
+        "size_b": [
+          756,
+          1008
+        ],
+        "mae": 0.023131529703788237,
+        "mean_channel_diff": 5.898540074466,
+        "max_channel_diff": 224,
+        "pixel_ratio_gt8": 0.1305692029898379
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 756,
+        "height": 1008,
+        "size_a": [
+          756,
+          1008
+        ],
+        "size_b": [
+          756,
+          1008
+        ],
+        "mae": 0.051113252228188945,
+        "mean_channel_diff": 13.03387931818818,
+        "max_channel_diff": 224,
+        "pixel_ratio_gt8": 0.5032701352145796
+      }
+    },
+    {
+      "file": "/home/nzinfo/tmp/prelum-article-2918314-vsplit/out.pdf",
+      "page": 1,
+      "pages": 1,
+      "torcular_ms": 558,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 0.0,
+      "mean_channel_diff": 0.0,
+      "max_channel_diff": 0,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/心智、语言和机器 (徐英瑾) (Z-Library).pdf",
+      "page": 199,
+      "pages": 477,
+      "torcular_ms": 4529,
+      "width": 671,
+      "height": 960,
+      "size_a": [
+        671,
+        960
+      ],
+      "size_b": [
+        671,
+        960
+      ],
+      "mae": 9.763132774222456e-05,
+      "mean_channel_diff": 0.024895988574267263,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/复杂系统突现论 复杂性科学与哲学的视野 (范冬萍) (Z-Library).pdf",
+      "page": 199,
+      "pages": 300,
+      "torcular_ms": 5528,
+      "width": 615,
+      "height": 889,
+      "size_a": [
+        615,
+        889
+      ],
+      "size_b": [
+        615,
+        889
+      ],
+      "mae": 7.95668116808211e-05,
+      "mean_channel_diff": 0.02028953697860938,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/xwechat_files/nzinfo_a2bd/msg/file/2026-07/Anthropic ARR 到不了 3000 亿.pdf",
+      "page": 13,
+      "pages": 22,
+      "torcular_ms": 2668,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 0.0008341711240475175,
+      "mean_channel_diff": 0.21271363663211695,
+      "max_channel_diff": 49,
+      "pixel_ratio_gt8": 0.008786961875688322,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/天使を買った日 (佐々木バレット) (Z-Library).pdf",
+      "page": 44,
+      "pages": 207,
+      "torcular_ms": 4495,
+      "width": 677,
+      "height": 960,
+      "size_a": [
+        677,
+        960
+      ],
+      "size_b": [
+        677,
+        960
+      ],
+      "mae": 0.000335926714358811,
+      "mean_channel_diff": 0.0856613121614968,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/xwechat_files/nzinfo_a2bd/msg/file/2026-10/形式化数学和证明工程.pdf",
+      "page": 3,
+      "pages": 5,
+      "torcular_ms": 2595,
+      "width": 756,
+      "height": 1032,
+      "size_a": [
+        756,
+        1032
+      ],
+      "size_b": [
+        756,
+        1032
+      ],
+      "mae": 0.0004341113419240794,
+      "mean_channel_diff": 0.11069839219064025,
+      "max_channel_diff": 55,
+      "pixel_ratio_gt8": 0.00010894754111808376,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/复杂适应系统：社会生活计算模型导论 ([美]约翰·H.米勒 斯科特·E.佩奇 隆云滔(译)) (Z-Library).pdf",
+      "page": 129,
+      "pages": 330,
+      "torcular_ms": 3404,
+      "width": 629,
+      "height": 1018,
+      "size_a": [
+        629,
+        1018
+      ],
+      "size_b": [
+        629,
+        1018
+      ],
+      "mae": 5.2032644605094826e-05,
+      "mean_channel_diff": 0.01326832437429918,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Dragon Ball - Young Wife is Harassed (Yamamoto Doujinshi) (Z-Library).pdf",
+      "page": 16,
+      "pages": 18,
+      "torcular_ms": 7525,
+      "width": 1280,
+      "height": 1810,
+      "size_a": [
+        1280,
+        1810
+      ],
+      "size_b": [
+        1280,
+        1810
+      ],
+      "mae": 4.505707669808255e-05,
+      "mean_channel_diff": 0.01148955455801105,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Ask 2023.04.pdf",
+      "page": 11,
+      "pages": 36,
+      "torcular_ms": 4300,
+      "width": 757,
+      "height": 1008,
+      "size_a": [
+        757,
+        1008
+      ],
+      "size_b": [
+        757,
+        1008
+      ],
+      "mae": 0.00026127482158771825,
+      "mean_channel_diff": 0.06662507950486815,
+      "max_channel_diff": 25,
+      "pixel_ratio_gt8": 0.00013105198045752867,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/books.双语/禮 記 譯 註 Mémoires sur les bienséances et les cérémonies (Texte chinois avec une double traduction en Français et en Latin) (顧賽芬 Séraphin Couvreur (1835-1919) transl.) (Z-Library).pdf",
+      "page": 882,
+      "pages": 1651,
+      "torcular_ms": 11672,
+      "width": 1366,
+      "height": 2467,
+      "size_a": [
+        1366,
+        2467
+      ],
+      "size_b": [
+        1366,
+        2467
+      ],
+      "mae": 3.0962490072645076e-05,
+      "mean_channel_diff": 0.007895434968524495,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    }
+  ]
+}

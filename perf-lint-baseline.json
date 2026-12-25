@@ -3,27 +3,94 @@
     "crates/torcular-content/src/actions.rs": {
       "PERF006": 1
     },
-    "crates/torcular-content/src/font.rs": {
+    "crates/torcular-content/src/appearance.rs": {
+      "PERF012": 3
+    },
+    "crates/torcular-content/src/font/cff.rs": {
+      "ARCH001": 1
+    },
+    "crates/torcular-content/src/font/mod.rs": {
+      "ARCH001": 1,
+      "ARCH002": 1,
+      "ARCH005": 1,
       "PERF001": 3,
-      "PERF002": 5,
+      "PERF002": 3,
       "PERF003": 3,
-      "PERF004": 5,
-      "PERF006": 8,
+      "PERF004": 3,
+      "PERF006": 4
+    },
+    "crates/torcular-content/src/font/outline.rs": {
+      "PERF002": 1,
       "PERF014": 2
     },
+    "crates/torcular-content/src/font/type3.rs": {
+      "PERF002": 1
+    },
+    "crates/torcular-content/src/font/type3_path.rs": {
+      "PERF004": 2,
+      "PERF006": 4
+    },
     "crates/torcular-content/src/forms.rs": {
+      "ARCH010": 1,
       "PERF012": 5
     },
-    "crates/torcular-content/src/interp.rs": {
+    "crates/torcular-content/src/glyphnames_agl.rs": {
+      "ARCH006": 1
+    },
+    "crates/torcular-content/src/images.rs": {
+      "PERF007": 1
+    },
+    "crates/torcular-content/src/interp/api.rs": {
+      "ARCH003": 1
+    },
+    "crates/torcular-content/src/interp/appearance.rs": {
+      "ARCH001": 1,
+      "ARCH006": 1,
+      "ARCH009": 1,
+      "PERF004": 7,
+      "PERF009": 3,
+      "PERF012": 7,
+      "PERF020": 4
+    },
+    "crates/torcular-content/src/interp/color.rs": {
+      "ARCH006": 1,
+      "ARCH009": 1,
       "PERF002": 9,
-      "PERF004": 24,
-      "PERF006": 1,
-      "PERF007": 4,
-      "PERF009": 18,
-      "PERF012": 8,
+      "PERF004": 8,
+      "PERF009": 3,
       "PERF014": 1
     },
+    "crates/torcular-content/src/interp/mod.rs": {
+      "PERF002": 1,
+      "PERF004": 4,
+      "PERF006": 1,
+      "PERF007": 4,
+      "PERF009": 6,
+      "PERF014": 1
+    },
+    "crates/torcular-content/src/interp/ops.rs": {
+      "ARCH003": 5
+    },
+    "crates/torcular-content/src/interp/page_group_tests.rs": {
+      "ARCH006": 1
+    },
+    "crates/torcular-content/src/interp/resources.rs": {
+      "PERF004": 5,
+      "PERF012": 1
+    },
+    "crates/torcular-content/src/interp/run.rs": {
+      "ARCH001": 1,
+      "ARCH003": 1,
+      "PERF009": 1
+    },
+    "crates/torcular-content/src/interp/tests.rs": {
+      "ARCH006": 1
+    },
+    "crates/torcular-content/src/interp/text.rs": {
+      "PERF009": 5
+    },
     "crates/torcular-content/src/lib.rs": {
+      "ARCH005": 1,
       "PERF001": 7,
       "PERF009": 2
     },
@@ -34,24 +101,68 @@
       "PERF012": 1
     },
     "crates/torcular-content/src/metadata.rs": {
-      "PERF006": 1
+      "PERF006": 1,
+      "PERF012": 1
+    },
+    "crates/torcular-content/src/ocsp.rs": {
+      "ARCH001": 1
     },
     "crates/torcular-content/src/page.rs": {
       "PERF012": 1
     },
+    "crates/torcular-content/src/ps_egraph.rs": {
+      "ARCH003": 1,
+      "PERF007": 2
+    },
+    "crates/torcular-content/src/ps_ir.rs": {
+      "PERF006": 1,
+      "PERF007": 1,
+      "PERF012": 1
+    },
+    "crates/torcular-content/src/ps_jit.rs": {
+      "ARCH003": 2,
+      "ARCH006": 1
+    },
+    "crates/torcular-content/src/ps_vm.rs": {
+      "ARCH006": 1,
+      "PERF001": 1,
+      "PERF002": 1,
+      "PERF003": 5,
+      "PERF006": 1,
+      "PERF007": 1,
+      "PERF009": 3,
+      "PERF014": 2
+    },
+    "crates/torcular-content/src/ps_vm/pdf.rs": {
+      "ARCH003": 6
+    },
+    "crates/torcular-content/src/ps_vm/snapshot.rs": {
+      "ARCH001": 1,
+      "ARCH003": 12,
+      "PERF003": 6,
+      "PERF007": 1,
+      "PERF009": 3
+    },
     "crates/torcular-content/src/pubsec.rs": {
       "PERF012": 1
     },
+    "crates/torcular-content/src/rich_break_tables.rs": {
+      "ARCH006": 1
+    },
     "crates/torcular-content/src/rich_text.rs": {
-      "PERF012": 3
+      "PERF012": 3,
+      "PERF020": 1
     },
     "crates/torcular-content/src/signature.rs": {
+      "ARCH007": 1,
       "PERF012": 1
     },
     "crates/torcular-content/src/structure.rs": {
       "PERF006": 9
     },
     "crates/torcular-content/src/substitute.rs": {
+      "ARCH006": 1,
+      "ARCH007": 1,
       "PERF002": 4,
       "PERF003": 1,
       "PERF004": 1,
@@ -65,38 +176,77 @@
       "PERF014": 1
     },
     "crates/torcular-content/src/xfa_marks.rs": {
+      "ARCH009": 1,
       "PERF012": 2
     },
     "crates/torcular-content/src/xfa_page.rs": {
+      "ARCH006": 1,
       "PERF002": 1,
       "PERF004": 1,
       "PERF007": 1,
-      "PERF009": 1
+      "PERF009": 1,
+      "PERF020": 1
+    },
+    "crates/torcular-display-svg/src/lib.rs": {
+      "ARCH003": 1
+    },
+    "crates/torcular-display/src/debug.rs": {
+      "ARCH002": 1
     },
     "crates/torcular-display/src/lib.rs": {
       "PERF002": 14,
       "PERF007": 3
     },
-    "crates/torcular-layout/src/doc_ir.rs": {
-      "PERF012": 1
+    "crates/torcular-gpu/src/lib.rs": {
+      "ARCH006": 1,
+      "PERF020": 1
     },
     "crates/torcular-layout/src/flow.rs": {
       "PERF007": 1,
       "PERF009": 1
     },
     "crates/torcular-layout/src/lib.rs": {
+      "ARCH006": 1,
       "PERF001": 11,
-      "PERF004": 2
+      "PERF004": 2,
+      "PERF014": 1
     },
     "crates/torcular-layout/src/textpage.rs": {
-      "PERF001": 2
+      "ARCH006": 1,
+      "PERF001": 2,
+      "PERF014": 1
     },
-    "crates/torcular-render/src/cpu.rs": {
-      "PERF007": 2,
-      "PERF009": 2
+    "crates/torcular-render/src/cpu/api.rs": {
+      "PERF009": 1
+    },
+    "crates/torcular-render/src/cpu/draw.rs": {
+      "ARCH006": 1,
+      "PERF004": 1,
+      "PERF018": 1
+    },
+    "crates/torcular-render/src/cpu/geometry.rs": {
+      "ARCH001": 1
+    },
+    "crates/torcular-render/src/cpu/image.rs": {
+      "ARCH006": 1,
+      "PERF009": 1,
+      "PERF020": 1
+    },
+    "crates/torcular-render/src/cpu/mod.rs": {
+      "PERF007": 2
+    },
+    "crates/torcular-render/src/cpu/tests.rs": {
+      "ARCH006": 1,
+      "ARCH007": 1
+    },
+    "crates/torcular-render/src/job.rs": {
+      "ARCH007": 1
     },
     "crates/torcular-syntax/src/lazy.rs": {
       "PERF007": 1
+    },
+    "crates/torcular-syntax/src/lib.rs": {
+      "ARCH006": 1
     }
   }
 }

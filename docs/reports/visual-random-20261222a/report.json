@@ -1,0 +1,478 @@
+{
+  "seed": 20261222,
+  "roots": [
+    "/home/nzinfo/Documents/formal.books",
+    "/home/nzinfo"
+  ],
+  "samples": 16,
+  "elapsed_s": 11.6,
+  "mismatches": 2,
+  "results": [
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Stroke Her Off - Crossdressing, Sissy Boy (Nikk... (Z-Library).pdf",
+      "page": 5,
+      "pages": 51,
+      "torcular_ms": 143,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 4.6752305348758637e-05,
+      "mean_channel_diff": 0.011921837863933452,
+      "max_channel_diff": 77,
+      "pixel_ratio_gt8": 0.00023210041592394533,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/tmp/xfa-repeat/write-default/0787_example_051.new.pdf",
+      "page": 3,
+      "pages": 3,
+      "torcular_ms": 527,
+      "width": 794,
+      "height": 1123,
+      "size_a": [
+        794,
+        1123
+      ],
+      "size_b": [
+        794,
+        1123
+      ],
+      "mae": 0.0008619843537242335,
+      "mean_channel_diff": 0.21980601019967955,
+      "max_channel_diff": 25,
+      "pixel_ratio_gt8": 6.504706940522305e-05,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/tmp/xfa-repeat/write-default/0147_FRC_1_8.2.2__T8.3_First_empty.new.pdf",
+      "page": 1,
+      "pages": 1,
+      "torcular_ms": 63,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 3.129259725280487e-05,
+      "mean_channel_diff": 0.007979612299465241,
+      "max_channel_diff": 219,
+      "pixel_ratio_gt8": 8.471665181224005e-05,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/qwen/papers/audio-music-gen/2510.22950_DiffRhythm2.pdf",
+      "page": 10,
+      "pages": 15,
+      "torcular_ms": 117,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 1.184167220066874e-05,
+      "mean_channel_diff": 0.0030196264111705287,
+      "max_channel_diff": 4,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Windows.Bakup/Download/The NURBS Book (Les Piegl, Wayne Tiller (auth.)) (Z-Library).pdf",
+      "page": 5,
+      "pages": 649,
+      "torcular_ms": 849,
+      "width": 586,
+      "height": 889,
+      "size_a": [
+        586,
+        889
+      ],
+      "size_b": [
+        586,
+        889
+      ],
+      "mae": 0.7785483901442655,
+      "mean_channel_diff": 198.5298394867877,
+      "max_channel_diff": 255,
+      "pixel_ratio_gt8": 0.783904145087666,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-random-20261222a/04_The NURBS Book (Les Piegl, Wayne Tiller (auth.)) (Z-Library)_p5",
+      "mupdf_vs_torcular": {
+        "width": 586,
+        "height": 889,
+        "size_a": [
+          586,
+          889
+        ],
+        "size_b": [
+          586,
+          889
+        ],
+        "mae": 0.7785492708813928,
+        "mean_channel_diff": 198.53006407475516,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.7849733373771964
+      },
+      "mupdf_vs_pdfium": {
+        "width": 586,
+        "height": 889,
+        "size_a": [
+          586,
+          889
+        ],
+        "size_b": [
+          586,
+          889
+        ],
+        "mae": 0.002822657105625298,
+        "mean_channel_diff": 0.719777561934451,
+        "max_channel_diff": 162,
+        "pixel_ratio_gt8": 0.013730578899480568
+      },
+      "pdfjs_vs_torcular": {
+        "width": 586,
+        "height": 889,
+        "size_a": [
+          586,
+          889
+        ],
+        "size_b": [
+          586,
+          889
+        ],
+        "mae": 0.7851518560179978,
+        "mean_channel_diff": 200.21372328458943,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.7851518560179978
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 586,
+        "height": 889,
+        "size_a": [
+          586,
+          889
+        ],
+        "size_b": [
+          586,
+          889
+        ],
+        "mae": 0.006603465873732256,
+        "mean_channel_diff": 1.6838837978017254,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.012196854232811341
+      }
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/复杂 ([美]梅拉妮·米歇尔 唐璐(译)) (Z-Library).pdf",
+      "page": 19,
+      "pages": 432,
+      "torcular_ms": 293,
+      "width": 629,
+      "height": 909,
+      "size_a": [
+        629,
+        909
+      ],
+      "size_b": [
+        629,
+        909
+      ],
+      "mae": 0.9639872151434726,
+      "mean_channel_diff": 245.81673986158552,
+      "max_channel_diff": 255,
+      "pixel_ratio_gt8": 0.9924234076825806,
+      "status": "mismatch",
+      "evidence": "docs/reports/visual-random-20261222a/05_复杂 ([美]梅拉妮·米歇尔 唐璐(译)) (Z-Library)_p19",
+      "mupdf_vs_torcular": {
+        "width": 629,
+        "height": 909,
+        "size_a": [
+          629,
+          909
+        ],
+        "size_b": [
+          629,
+          909
+        ],
+        "mae": 0.9639579831295888,
+        "mean_channel_diff": 245.80928569804516,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.9973975139962327
+      },
+      "mupdf_vs_pdfium": {
+        "width": 629,
+        "height": 909,
+        "size_a": [
+          629,
+          909
+        ],
+        "size_b": [
+          629,
+          909
+        ],
+        "mae": 0.007989585392031519,
+        "mean_channel_diff": 2.0373442749680373,
+        "max_channel_diff": 113,
+        "pixel_ratio_gt8": 0.059937631283001114
+      },
+      "pdfjs_vs_torcular": {
+        "width": 629,
+        "height": 909,
+        "size_a": [
+          629,
+          909
+        ],
+        "size_b": [
+          629,
+          909
+        ],
+        "mae": 1.0,
+        "mean_channel_diff": 255.0,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 1.0
+      },
+      "pdfjs_vs_pdfium": {
+        "width": 629,
+        "height": 909,
+        "size_a": [
+          629,
+          909
+        ],
+        "size_b": [
+          629,
+          909
+        ],
+        "mae": 0.03601278485652736,
+        "mean_channel_diff": 9.183260138414477,
+        "max_channel_diff": 255,
+        "pixel_ratio_gt8": 0.06806340411465629
+      }
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/books.双语/Dictionnaire français-latin-chinois de la langue mandarine (Перни П. Perny P.) (Z-Library).pdf",
+      "page": 6,
+      "pages": 493,
+      "torcular_ms": 1066,
+      "width": 1366,
+      "height": 1796,
+      "size_a": [
+        1366,
+        1796
+      ],
+      "size_b": [
+        1366,
+        1796
+      ],
+      "mae": 0.000333828494772949,
+      "mean_channel_diff": 0.08512626616710199,
+      "max_channel_diff": 3,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/qwen/papers/h3-audio-video/2502.10248_StepVideoT2V.pdf",
+      "page": 33,
+      "pages": 36,
+      "torcular_ms": 177,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 2.5402101076120684e-05,
+      "mean_channel_diff": 0.006477535774410775,
+      "max_channel_diff": 7,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/qwen/papers/trellis2-like/2412.04470_Turbo3D.pdf",
+      "page": 2,
+      "pages": 12,
+      "torcular_ms": 144,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 1.6084710523147663e-05,
+      "mean_channel_diff": 0.004101601183402654,
+      "max_channel_diff": 4,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/tmp/xfa-repeat/write-default/0344_1_1_textbox.new.pdf",
+      "page": 1,
+      "pages": 1,
+      "torcular_ms": 50,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 0.0016402521223383391,
+      "mean_channel_diff": 0.4182642911962765,
+      "max_channel_diff": 255,
+      "pixel_ratio_gt8": 0.006108882947118241,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/books.双语/老友记 1-10季(剧本) ([美]NBC电视台 [[美]NBC电视台]) (Z-Library).pdf",
+      "page": 660,
+      "pages": 5979,
+      "torcular_ms": 141,
+      "width": 300,
+      "height": 365,
+      "size_a": [
+        300,
+        365
+      ],
+      "size_b": [
+        300,
+        365
+      ],
+      "mae": 2.82925955770436e-05,
+      "mean_channel_diff": 0.0072146118721461185,
+      "max_channel_diff": 35,
+      "pixel_ratio_gt8": 7.305936073059361e-05,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Please Be Gentle - Crossdressing, Sissification (Nikki Crescent) (Z-Library).pdf",
+      "page": 18,
+      "pages": 30,
+      "torcular_ms": 172,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 2.7651806414782193e-05,
+      "mean_channel_diff": 0.007051210635769459,
+      "max_channel_diff": 23,
+      "pixel_ratio_gt8": 8.123514557338087e-06,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/books.双语/詩 經 譯 註 CHEU KING (Texte chinois avec une double traduction en Français et en Latin) (顧賽芬 Séraphin Couvreur (1835-1919) transl.) (Z-Library).pdf",
+      "page": 524,
+      "pages": 593,
+      "torcular_ms": 326,
+      "width": 600,
+      "height": 928,
+      "size_a": [
+        600,
+        928
+      ],
+      "size_b": [
+        600,
+        928
+      ],
+      "mae": 8.36291413116971e-05,
+      "mean_channel_diff": 0.02132543103448276,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/books.双语/Syntaxe latine (Alfred Ernout, François Thomas) (Z-Library).pdf",
+      "page": 482,
+      "pages": 531,
+      "torcular_ms": 103,
+      "width": 503,
+      "height": 711,
+      "size_a": [
+        503,
+        711
+      ],
+      "size_b": [
+        503,
+        711
+      ],
+      "mae": 0.00020733271148871366,
+      "mean_channel_diff": 0.052869841429621985,
+      "max_channel_diff": 1,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/qwen/papers/h3-audio-video/2410.05363_PhyGenBench.pdf",
+      "page": 14,
+      "pages": 23,
+      "torcular_ms": 198,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 5.8694099297473e-05,
+      "mean_channel_diff": 0.014966995320855615,
+      "max_channel_diff": 70,
+      "pixel_ratio_gt8": 8.819815805109922e-05,
+      "status": "ok"
+    },
+    {
+      "file": "/home/nzinfo/Documents/formal.books/Books.ai/Call Girl Sissies Femdom Forced Femme Stories o... (Z-Library).pdf",
+      "page": 112,
+      "pages": 113,
+      "torcular_ms": 97,
+      "width": 816,
+      "height": 1056,
+      "size_a": [
+        816,
+        1056
+      ],
+      "size_b": [
+        816,
+        1056
+      ],
+      "mae": 1.510473098924656e-05,
+      "mean_channel_diff": 0.0038517064022578727,
+      "max_channel_diff": 4,
+      "pixel_ratio_gt8": 0.0,
+      "status": "ok"
+    }
+  ]
+}

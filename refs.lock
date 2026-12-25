@@ -30,5 +30,6 @@ verify/veraPDF-model	https://github.com/veraPDF/veraPDF-model.git	4755738a2bb63c
 verify/veraPDF-parser	https://github.com/veraPDF/veraPDF-parser.git	b1aa3997093914ca7fd22a44ced669e690de9170	LICENSE.GPL	d62f065830aa3739cc031156b9690805c7b2e811b4a178c8b4acd8725d561c94
 misc/tree-sitter-language-pack	https://github.com/kreuzberg-dev/tree-sitter-language-pack.git	c0bd60e76697f5bd667ba4178fde66b61bde0b69	LICENSE	6fd43ee0e5bb05e5523a206c7ee9a9d323efbce565825f14f5bb17aabb33a558
 misc/code-review-graph	https://github.com/tirth8205/code-review-graph.git	44c0b99d31cd0db878cd6ebdb0a5b68577ef2553	LICENSE	4608284d776c4ca9b88d05c7210f71ab03400520bf7334d72404eba53f56dd4e
+misc/weird-silicon	https://github.com/alesha-pro/weird-silicon.git	ebcce89e15776bab8c2f66d53dfe10059afea678	LICENSE	86bbacb8b19c5f6e7cf6de0db16c5d482dcd843b44f782125f03443b84bfebad
 pandoc	https://github.com/jgm/pandoc.git	2d19129e68272cb43b3416a175f7915b67ddf7dd	COPYING.md	3ebfbf9235b049d384cdba5a66a1a3434bb544391e720b76faa8e1b3ee61a4e5
 weavon	https://github.com/weavon/weavon.git	ee5c1721fce2a7c61e4a92eda9c678388d73b841	LICENSE-MIT	7e6fdbbb497fd30a4f5d13fd9377409df18c3244b4b3e6863f0f032a1b28a4d7
