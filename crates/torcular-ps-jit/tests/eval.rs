@@ -2600,6 +2600,25 @@ fn codespace_ranges_match_vm() {
 }
 
 #[test]
+fn vertical_origins_match_vm() {
+    let widths = vec![0.0f32; 256];
+    let metrics = FontMetrics::new_with_encoding(widths, 0.5, 1, true).with_vertical_origins(
+        vec![(0x41, 0.3, 0.8)],
+        0.9,
+        0.4,
+        vec![(0x42, 0.6)],
+    );
+    let fonts = vec![(1, metrics)];
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        assert_page_state_matches_with_fonts(
+            "1 setfontid 10 setfontsize 1 0 1 0 10 20 settextmatrix (AB) show",
+            mode,
+            &fonts,
+        );
+    }
+}
+
+#[test]
 fn sparse_width_overrides_match_vm() {
     let widths = vec![0.6f32, 0.1, 0.2, 0.4];
     let metrics = FontMetrics::new_with_code_bytes(widths, 0.5, 1).with_width_overrides(vec![
