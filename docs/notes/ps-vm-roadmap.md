@@ -227,7 +227,8 @@ host protocol.
       RGBA through the shared image path.  DCT, JPX, CCITT Group 4 and JBIG2
       payloads with non-device colour spaces decode content-side
       (`jpeg-decoder`/`hayro-jpeg2000`/`fax`/`hayro-jbig2`) and reuse the raw
-      conversion path (for example Indexed/Lab/DeviceN).
+      conversion path (for example Indexed/Lab/DeviceN); a JPX embedded alpha
+      channel becomes coverage-mask alpha when no PDF `/SMask`/`/Mask` exists.
       Codec-image raw `/SMask`/`/Matte` and `/Mask` arrays/stencils now travel
       as `ImageAlphaMask` metadata (`Coverage` or `Ranges`, serialized in
       `PSVC` v20/`PSPS` v17/`PSPC` v19, exposed to JS as

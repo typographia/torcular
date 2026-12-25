@@ -462,7 +462,8 @@ JS `CacheProvider` (`ps-snapshot|` prefix).
   the JS renderer as `imageInfo.alphaMask`); DCT, JPX, CCITT Group 4 and
   JBIG2 payloads with non-device colour spaces decode content-side
   (`jpeg-decoder`/`hayro-jpeg2000`/`fax`/`hayro-jbig2`) and reuse the raw
-  conversion path, while real page-device output remains open.  Raw CMYK-base and
+  conversion path (JPX embedded alpha becomes coverage alpha), while real
+  page-device output remains open.  Raw CMYK-base and
   resolved-gray `/SMask` spaces combine into RGBA without a rasterizer, and
   raw multi-component DeviceN images fold 1/2/4/8/16-bit samples including
   colour-key `/Mask` arrays (into a Gray `/SMask`); codec-encoded DeviceN
