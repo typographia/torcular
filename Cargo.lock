@@ -841,6 +841,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "camellia"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3264e2574e9ef2b53ce6f536dea83a69ac0bc600b762d1523ff83fe07230ce30"
+dependencies = [
+ "byteorder",
+ "cipher 0.4.4",
+]
+
+[[package]]
 name = "cbc"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6852,6 +6862,7 @@ name = "torcular-content"
 version = "0.1.0"
 dependencies = [
  "aes 0.8.4",
+ "camellia",
  "cms",
  "const-oid",
  "datamatrix",
