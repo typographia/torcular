@@ -838,6 +838,22 @@ workspace check all-targets; perf-lint strict 0; sdk-consistency OK (166/158);
 tsc strict OK; wasm release 16 MiB rebuilt/deployed; T7 manifest regenerated;
 release CLI with layout-head ran `doclayoutv3.onnx` on `tricky.pdf`.
 
+Wave 9 (2026-12-26): PubSec CMS adds KEKRecipientInfo (AES-128/192/256
+wrap/wrap-pad, CMS3DESwrap, CMSRC2wrap) and PasswordRecipientInfo (PBKDF2
+SHA-1/224/256/384/512 with bounded iterations/salt/keyLength and RFC 3211
+id-alg-PWRI-KEK double-CBC), with engine `OpenOptions.pubsec_recipient_kek` /
+`pubsec_recipient_password` and CLI `--pubsec-recipient-kek` /
+`--pubsec-recipient-password`; fixtures include OpenSSL-generated CMS and
+encrypted PDFs (content 910, engine 7, CLI pubsec 11).  XFA adds host timezone
+offset hooks with localized Date/Time rollover and bounded foreach/return/exit
+(xfa 180).  AcroForm JS expands document/page-word/OCG/app/field/widget APIs
+and persists widget annotation `/F` flags through the mutation queue
+(js 25/56 qjs, write 319 + 1 ignored, web 90/100 `xfa,js-qjs`).  TeX formula
+rendering helper hardens kpathsea paranoid file modes and shell escape
+environment.  Verification: engine/CLI/content/JS/write/web/XFA suites as
+above, tsc strict OK, perf-lint strict 0, sdk-consistency OK (166/158), wasm
+release bundle rebuilt (16 MiB).
+
 Open: JIT still rejects image dictionaries whose fields derive from truly
 unbounded runtime operands or opaque `Unknown` dictionaries (host-decoder
 fallback only), bounded stack-shape analysis beyond 16 shapes/512 depth,
@@ -867,8 +883,11 @@ capacity, `store` operand order, negative-half `round` and `exit` inside
 array/dictionary capacity, bitwise `and`/`or`/`not`/`bitshift`, `cvr`,
 hex/octal string literals, nested array/dictionary values and nested `store`
 cases plus randomized negative half-integer `round` expressions) and the pre-existing Adobe PubSec encryption gate (P-521 ECDH is now supported;
-remaining non-NIST curves, KEK/password/other recipientInfo kinds and
-AES-GCM/CCM/Camellia reject with explicit diagnostics).
+remaining non-NIST curves, OtherRecipientInfo kinds and
+AES-GCM/CCM/Camellia reject with explicit diagnostics; PBKDF2 salt only
+`specified`, CLI KEK selection is raw bytes).  AcroForm remaining gaps include
+page-word quads being word-level axis-aligned boxes, read-only OCG state,
+field-level rather than per-widget visibility flags, and no Boa fallback.
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.
