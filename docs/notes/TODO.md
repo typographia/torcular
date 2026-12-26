@@ -851,6 +851,7 @@
 - [x] AcroForm `field.signatureInfo()`（2026-12-26）：JS `SignatureInfo` 携带 signed/filter/subFilter/signer/date/reason/location/contactInfo/byteRange/contentsLength，web 从 `document_signatures` 注入签名字段，`signatureInfo()` 返回字段元数据与状态别名；js 73 qjs、web 102、perf-lint 0。
 - [x] AcroForm 签名 JS 方法补全（2026-12-26）：`signatureGetModifications()` 返回 `[]`、`signatureGetSeedValue()` 返回 `null`，`signatureSetSeedValue`/`signatureSign`/`signatureValidate` 以显式效果记录（validate 返回 signed 状态），不再抛出 unsupported；js 73 qjs、perf-lint 0。
 - [x] AcroForm Page/doc.pageNum 交互（2026-12-26）：`page.rotation`/`getAnnots`/`getPageBox`/`getPageBoxes`/`getPageLabel` 对齐 doc API；`doc.pageNum` 改为动态属性，赋值校验范围、更新当前页并记录 `pageNum` 效果；js 73 qjs、perf-lint 0。
+- [x] PS VM 高精度 DCT 样本（2026-12-26）：`decode_dct_raw_samples` 解析 SOF 精度并将 16-bit/高精度 lossless Gray/RGB/CMYK 样本右移缩放到 8-bit 原始分量（含 Adobe CMYK 反转），与 renderer 高精度路径一致；content 917 / pubsec 46、perf-lint 0。
 - [x] AcroForm `doc.setPageBoxes`（2026-12-26）：支持 Media/Crop/Trim/Bleed/Art 页面框范围设置，JS 归一化矩形并记录 page_box_edits，web 待写回队列合并且 `document_meta` 反映后续动作，writer `write_with_document_state_and_info` 写页面 `/MediaBox` 等；js 66 qjs、write 329（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm `doc.getPrintParams`（2026-12-26）：返回可修改的默认打印参数对象（printerName、页码范围、DPI、shrinkToFit 等）；js 63 qjs、perf-lint 0。
 - [x] AcroForm 文件相关 JS API effect 化（2026-12-26）：`doc.saveAs`、`importAnFDF`/`importAnXFDF`/`importXFAData`/`importTextData`、`exportAsText`、`addWatermarkFromFile`/`addWatermarkFromText`、`importIcon` 改为记录显式 effect（不读写文件）而非抛异常；js 64 qjs、perf-lint 0。
