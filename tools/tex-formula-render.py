@@ -12,6 +12,7 @@ Exit codes: 0 success, 1 compile/check failure, 2 usage error.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,12 @@ def compile_formula(latex: str, engine: str, timeout: float, display: bool, work
         "-no-shell-escape",
         source.name,
     ]
+    # Kpathsea paranoid modes block absolute/parent file reads and writes;
+    # shell escape is disabled both by flag and texmf variable.
+    environment = os.environ.copy()
+    environment.update(
+        {"openin_any": "p", "openout_any": "p", "shell_escape": "f"}
+    )
     try:
         result = subprocess.run(
             command,
@@ -54,6 +61,7 @@ def compile_formula(latex: str, engine: str, timeout: float, display: bool, work
             capture_output=True,
             timeout=timeout,
             check=False,
+            env=environment,
         )
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"{engine} timed out after {timeout:.1f}s")
