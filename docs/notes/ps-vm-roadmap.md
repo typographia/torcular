@@ -847,7 +847,7 @@ id-alg-PWRI-KEK double-CBC), with engine `OpenOptions.pubsec_recipient_kek` /
 encrypted PDFs (content 910, engine 7, CLI pubsec 11).  XFA adds host timezone
 offset hooks with localized Date/Time rollover and bounded foreach/return/exit
 (xfa 180).  XFA FormCalc adds user-defined functions with parameters, hoisting
-(call-before-definition/mutual recursion), cross-event script sharing,
+(call-before-definition/mutual recursion), cross-event script sharing (including separate trigger runs),
 `do ... end` block statements, recursion bounds and job state writes (xfa
 182).  AcroForm JS expands document/page-word/OCG/app/field/widget APIs,
 persists per-widget annotation `/F` flags independently of field-level
