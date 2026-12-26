@@ -829,6 +829,7 @@
 - [x] XFA FormCalc 括号负数解析（2026-12-26）：`Parse` 识别会计括号负数 `(123.45)` → `-123.45`；xfa 182、web 100、perf-lint 0。
 - [x] XFA FormCalc 星期名校验（2026-12-26）：`Parse` 的 `E`/`EEE`/`EEEE` 星期名按 en/de 名称表解析并与日期实际星期比对，不一致或缺失返回空；xfa 182、web 100、perf-lint 0。
 - [x] XFA FormCalc 法语区域名（2026-12-26）：`Num2Date`/`Format`/`Parse` 支持 `fr` 月份与星期全称/缩写（janvier…décembre、dimanche…samedi），按 `fr_FR`/`fr_CA` 图案输出；xfa 182、perf-lint 0（仅本轮 xfa/docs 文件）。
+- [x] XFA FormCalc 负数格式段（2026-12-26）：`Format` 模式按 `;` 分段，负值使用第二段输出绝对值格式（如 `$#,##0.00;($#,##0.00)` → `($1,234.56)`），零值可选第三段；xfa 182、web 100、perf-lint 0。
 - [x] AcroForm `doc.setPageBoxes`（2026-12-26）：支持 Media/Crop/Trim/Bleed/Art 页面框范围设置，JS 归一化矩形并记录 page_box_edits，web 待写回队列合并且 `document_meta` 反映后续动作，writer `write_with_document_state_and_info` 写页面 `/MediaBox` 等；js 66 qjs、write 329（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm `doc.getPrintParams`（2026-12-26）：返回可修改的默认打印参数对象（printerName、页码范围、DPI、shrinkToFit 等）；js 63 qjs、perf-lint 0。
 - [x] AcroForm 文件相关 JS API effect 化（2026-12-26）：`doc.saveAs`、`importAnFDF`/`importAnXFDF`/`importXFAData`/`importTextData`、`exportAsText`、`addWatermarkFromFile`/`addWatermarkFromText`、`importIcon` 改为记录显式 effect（不读写文件）而非抛异常；js 64 qjs、perf-lint 0。
