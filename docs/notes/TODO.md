@@ -791,3 +791,4 @@
 - [x] Wave 9（2026-12-26）：PubSec KEK/PWRI（AES wrap/wrap-pad/CMS3DES/CMSRC2、PBKDF2 SHA-1/224/256/384/512、RFC 3211 PWRI-KEK，engine/CLI 凭据与 OpenSSL 夹具）；XFA host timezone + 本地化 Date/Time + bounded foreach/return/exit；AcroForm JS 文档/页词/OCG/app/字段/widget API 扩展与 `/F` 注释标志写回；TeX 公式工具 kpathsea paranoid 模式加固。验证 content 910、engine 7、xfa 180、js 25/56 qjs、write 319(1 ignored)、web 90/100、CLI pubsec 11，perf-lint 0、sdk OK、tsc OK、wasm 16MiB 重建。
 - [x] XFA FormCalc 用户函数（2026-12-26）：`func name(params) do ... endfunc` 定义、参数局部作用域、`return` 值、递归深度/步数/参数上限与字段写回；`formcalc` 20 单测，xfa 181。
 - [x] AcroForm 每 widget 注释标志（2026-12-26）：`FormWidget.annotation_flags`、`WidgetMutation.annotation_flags`、JS `widget.display/hidden/print` 独立于字段级 `/F`、writer 逐 widget 写回、SDK `WidgetInfo.annotationFlags`；content 910、js 57 qjs、write 320（1 ignored）、web 100（`xfa,js-qjs`）、tsc OK、perf-lint 0。
+- [x] XFA FormCalc 函数提升（2026-12-26）：顶层 `func` 预注册，支持定义前调用与互递归；xfa 181、perf-lint 0。

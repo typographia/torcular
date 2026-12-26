@@ -846,8 +846,9 @@ id-alg-PWRI-KEK double-CBC), with engine `OpenOptions.pubsec_recipient_kek` /
 `--pubsec-recipient-password`; fixtures include OpenSSL-generated CMS and
 encrypted PDFs (content 910, engine 7, CLI pubsec 11).  XFA adds host timezone
 offset hooks with localized Date/Time rollover and bounded foreach/return/exit
-(xfa 180).  XFA FormCalc adds user-defined functions with parameters, recursion bounds and
-job state writes (xfa 181).  AcroForm JS expands document/page-word/OCG/app/field/widget APIs
+(xfa 180).  XFA FormCalc adds user-defined functions with parameters, hoisting
+(call-before-definition/mutual recursion), recursion bounds and job state
+writes (xfa 181).  AcroForm JS expands document/page-word/OCG/app/field/widget APIs
 and persists per-widget annotation `/F` flags independently of field-level
 flags through the mutation queue (`WidgetInfo.annotationFlags` in the SDK;
 content 910, js 57 qjs, write 320, web 100)
