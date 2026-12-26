@@ -27,19 +27,19 @@ mod sign;
 mod text;
 mod translate;
 
-pub use render::{DisplayOptions, DisplayReport, RenderOptions, RenderReport};
 pub use edit::{OverlayRequest, WriteReport, WriteRequest};
+pub use render::{DisplayOptions, DisplayReport, RenderOptions, RenderReport};
 pub use sign::SignRequest;
+pub use text::{structure_text_page_for, text_page_layout_for, text_page_layout_with_diagnostics};
+pub use translate::{
+    convert_dual_to_mono, read_association_file, strip_source_pages, strip_text_in_place,
+    strip_text_spans_in_place, verify_dual,
+};
 pub use translate::{
     AnnotationTextEdit, ClonePageStats, DualTranslateReport, DualTranslateRequest, LayoutStrategy,
     OverlayText, StrippedPageStats, TextApplyReport, TextApplyRequest, TextReplacement,
     TranslateMock, TranslateStage, TypesetOptions, VerifyDualReport, WidgetValueEdit,
 };
-pub use translate::{
-    convert_dual_to_mono, read_association_file, strip_source_pages, strip_text_in_place,
-    strip_text_spans_in_place, verify_dual,
-};
-pub use text::{structure_text_page_for, text_page_layout_for, text_page_layout_with_diagnostics};
 
 /// How to open a document.
 #[derive(Clone, Debug, Default)]
@@ -53,6 +53,10 @@ pub struct OpenOptions {
     pub pubsec_key: Option<Vec<u8>>,
     /// Password for a password-protected PKCS#12 key bundle.
     pub pubsec_key_password: Option<String>,
+    /// External recipient key bundle for an id-envelopedData PKCS#12 authSafe.
+    pub pubsec_recipient_key: Option<Vec<u8>>,
+    /// Password for a password-protected external recipient key bundle.
+    pub pubsec_recipient_key_password: Option<String>,
 }
 
 /// One metadata write: `/Info` keys, an optional replacement XMP packet, and
@@ -92,20 +96,37 @@ impl Document {
             .or(options.pubsec_pem.as_deref().map(str::as_bytes))
         {
             Some(bundle) => {
-                torcular_content::pubsec::unlock_pubsec_with_password(
-                    &file,
-                    bundle,
-                    options.pubsec_key_password.as_deref(),
-                )
-                .and_then(|key| {
-                    file.document_with_pubsec_key(key)
-                        .map_err(|error| error.to_string())
-                })
-                .map_err(|error| {
-                    EngineError::new(ErrorKind::Encryption)
-                        .with_context("open pubsec")
-                        .with_detail(error)
-                })?
+                let unlocked = match options.pubsec_recipient_key.as_deref() {
+                    Some(recipient_key) => {
+                        torcular_content::pubsec::PubSecRecipient::from_bundle_with_password(
+                            recipient_key,
+                            options.pubsec_recipient_key_password.as_deref(),
+                        )
+                        .and_then(|recipient| {
+                            torcular_content::pubsec::unlock_pubsec_with_recipient(
+                                &file,
+                                bundle,
+                                options.pubsec_key_password.as_deref(),
+                                &recipient,
+                            )
+                        })
+                    }
+                    None => torcular_content::pubsec::unlock_pubsec_with_password(
+                        &file,
+                        bundle,
+                        options.pubsec_key_password.as_deref(),
+                    ),
+                };
+                unlocked
+                    .and_then(|key| {
+                        file.document_with_pubsec_key(key)
+                            .map_err(|error| error.to_string())
+                    })
+                    .map_err(|error| {
+                        EngineError::new(ErrorKind::Encryption)
+                            .with_context("open pubsec")
+                            .with_detail(error)
+                    })?
             }
             None => file
                 .document_with_password(options.password.as_deref())
@@ -154,7 +175,9 @@ impl Document {
             options.password.as_deref(),
         )
         .map_err(|error| {
-            EngineError::new(ErrorKind::Parse).with_context("open_lazy").with_detail(error.to_string())
+            EngineError::new(ErrorKind::Parse)
+                .with_context("open_lazy")
+                .with_detail(error.to_string())
         })?;
         let shell = lazy.shell();
         let version = shell.version.clone();
@@ -206,8 +229,11 @@ impl Document {
     /// The outline (bookmarks) tree.
     pub fn outline(&self) -> Result<Vec<torcular_content::outline::OutlineItem>, EngineError> {
         let parsed = self.parsed()?;
-        torcular_content::document_outlines(&parsed)
-            .map_err(|error| EngineError::new(ErrorKind::Parse).with_context("outline").with_detail(error.to_string()))
+        torcular_content::document_outlines(&parsed).map_err(|error| {
+            EngineError::new(ErrorKind::Parse)
+                .with_context("outline")
+                .with_detail(error.to_string())
+        })
     }
 
     /// Link annotations across the document.
@@ -276,9 +302,7 @@ impl Document {
         Ok(stream.get_plain_content().ok())
     }
     /// Signature fields in document order, with their verification state.
-    pub fn signatures(
-        &self,
-    ) -> Result<Vec<torcular_content::SignatureField>, EngineError> {
+    pub fn signatures(&self) -> Result<Vec<torcular_content::SignatureField>, EngineError> {
         let parsed = self.parsed()?;
         Ok(torcular_content::document_signatures(&parsed))
     }
@@ -296,8 +320,11 @@ impl Document {
         flatten: bool,
         incremental: bool,
     ) -> Result<(Vec<u8>, usize), EngineError> {
-        let values = torcular_write::xfdf::parse(xml)
-            .map_err(|error| EngineError::new(ErrorKind::Edit).with_context("xfdf").with_detail(error))?;
+        let values = torcular_write::xfdf::parse(xml).map_err(|error| {
+            EngineError::new(ErrorKind::Edit)
+                .with_context("xfdf")
+                .with_detail(error)
+        })?;
         let bytes = self.fill_forms(&values, flatten, incremental)?;
         Ok((bytes, values.len()))
     }
@@ -310,7 +337,11 @@ impl Document {
         incremental: bool,
     ) -> Result<Vec<u8>, EngineError> {
         torcular_write::formfill::write_with_filled_form(self.file()?, values, flatten, incremental)
-            .map_err(|error| EngineError::new(ErrorKind::Edit).with_context("fill_forms").with_detail(error.to_string()))
+            .map_err(|error| {
+                EngineError::new(ErrorKind::Edit)
+                    .with_context("fill_forms")
+                    .with_detail(error.to_string())
+            })
     }
 
     /// Regenerate rich-text widget appearances and return the saved bytes.
@@ -318,7 +349,11 @@ impl Document {
         torcular_write::annotation::write_with_edit(self.file()?, incremental, |document| {
             torcular_write::annotation::refresh_rich_text_appearances(document).map(|_| ())
         })
-        .map_err(|error| EngineError::new(ErrorKind::Edit).with_context("refresh_appearances").with_detail(error.to_string()))
+        .map_err(|error| {
+            EngineError::new(ErrorKind::Edit)
+                .with_context("refresh_appearances")
+                .with_detail(error.to_string())
+        })
     }
     /// The canonical content manifest (file hash, per-page hashes, root).
     pub fn manifest(&self) -> Result<torcular_content::manifest::Manifest, EngineError> {
@@ -345,7 +380,12 @@ impl Document {
     }
 
     /// Move pages (1-based list) to a 1-based destination index.
-    pub fn move_pages(&self, from: &[u32], to: u32, mode: SaveMode) -> Result<Vec<u8>, EngineError> {
+    pub fn move_pages(
+        &self,
+        from: &[u32],
+        to: u32,
+        mode: SaveMode,
+    ) -> Result<Vec<u8>, EngineError> {
         let mut parsed = self.parsed()?;
         let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
         torcular_write::pages::move_pages(&mut parsed, PageSelection::Indices(from.to_vec()), to)?;
@@ -397,7 +437,6 @@ impl Document {
         self.save_graph(parsed, Some(base))
     }
 
-
     /// Update `/Info` and keep the XMP packet in sync.
     pub fn set_metadata(&self, edits: &InfoEdits) -> Result<Vec<u8>, EngineError> {
         let mut parsed = self.parsed()?;
@@ -421,10 +460,7 @@ impl Document {
         torcular_content::images::page_images(&parsed, page, rasterizer).map_err(EngineError::from)
     }
     /// Apply redaction; the report says what was removed.
-    pub fn redact(
-        &self,
-        plan: &RedactionPlan,
-    ) -> Result<(Vec<u8>, RedactionReport), EngineError> {
+    pub fn redact(&self, plan: &RedactionPlan) -> Result<(Vec<u8>, RedactionReport), EngineError> {
         torcular_write::redact::apply_redactions(self.bytes()?, plan).map_err(EngineError::from)
     }
 
@@ -437,7 +473,9 @@ impl Document {
             (None, Some(lazy)) => {
                 let id = self.page_id(page)?;
                 lazy.borrow_mut().page_document(id).map_err(|error| {
-                    EngineError::new(ErrorKind::Parse).with_context("page_document").with_detail(error.to_string())
+                    EngineError::new(ErrorKind::Parse)
+                        .with_context("page_document")
+                        .with_detail(error.to_string())
                 })
             }
             (None, None) => Err(EngineError::new(ErrorKind::Parse).with_context("page_document")),
@@ -450,13 +488,17 @@ impl Document {
             (Some(_), _) => self.page_document(page),
             (None, Some(lazy)) => {
                 let id = self.page_id(page)?;
-                lazy.borrow_mut().page_document_with_structure(id).map_err(|error| {
-                    EngineError::new(ErrorKind::Parse)
-                        .with_context("page_document_with_structure")
-                        .with_detail(error.to_string())
-                })
+                lazy.borrow_mut()
+                    .page_document_with_structure(id)
+                    .map_err(|error| {
+                        EngineError::new(ErrorKind::Parse)
+                            .with_context("page_document_with_structure")
+                            .with_detail(error.to_string())
+                    })
             }
-            (None, None) => Err(EngineError::new(ErrorKind::Parse).with_context("page_document_with_structure")),
+            (None, None) => {
+                Err(EngineError::new(ErrorKind::Parse).with_context("page_document_with_structure"))
+            }
         }
     }
 
@@ -472,7 +514,9 @@ impl Document {
                     .with_context("catalog_document")
                     .with_detail(error.to_string())
             }),
-            (None, None) => Err(EngineError::new(ErrorKind::Parse).with_context("catalog_document")),
+            (None, None) => {
+                Err(EngineError::new(ErrorKind::Parse).with_context("catalog_document"))
+            }
         }
     }
 
@@ -509,7 +553,9 @@ impl Document {
         }
         match &self.file {
             Some(file) => file.document().map_err(|error| {
-                EngineError::new(ErrorKind::Parse).with_context("parse").with_detail(error.to_string())
+                EngineError::new(ErrorKind::Parse)
+                    .with_context("parse")
+                    .with_detail(error.to_string())
             }),
             None => Ok(self
                 .lazy
@@ -526,11 +572,15 @@ impl Document {
     pub(crate) fn page_scope(&self, page: &PageInfo) -> Result<LopdfDocument, EngineError> {
         match (&self.opened, &self.lazy) {
             (Some(opened), _) => Ok(opened.clone()),
-            (None, Some(lazy)) => lazy.borrow_mut().page_document(page.object_id).map_err(|error| {
-                EngineError::new(ErrorKind::Parse)
-                    .with_context("page_scope")
-                    .with_detail(error.to_string())
-            }),
+            (None, Some(lazy)) => {
+                lazy.borrow_mut()
+                    .page_document(page.object_id)
+                    .map_err(|error| {
+                        EngineError::new(ErrorKind::Parse)
+                            .with_context("page_scope")
+                            .with_detail(error.to_string())
+                    })
+            }
             (None, None) => Err(EngineError::new(ErrorKind::Parse).with_context("page_scope")),
         }
     }
@@ -594,20 +644,25 @@ fn annotate_spec_creates_edits_and_deletes() {
     let bytes = edited.annotate_spec(&delete, false).expect("delete");
     let deleted = Document::open(bytes).expect("reopen deleted");
     let annotations = torcular_content::document_annotations(&deleted.graph().expect("graph"));
-    assert!(!annotations.iter().any(|annotation| annotation.id == Some(id)));
+    assert!(!annotations
+        .iter()
+        .any(|annotation| annotation.id == Some(id)));
 }
 
 #[test]
 fn open_with_pubsec_key_keeps_the_decrypted_graph() {
     // The credentialed parse must survive: re-parsing the raw bytes without
     // the key would hand the readers an empty/undecryptable graph.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../torcular-content/tests/fixtures/pubsec");
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../torcular-content/tests/fixtures/pubsec");
     let bytes = std::fs::read(root.join("pubsec_s5_compliant.pdf")).expect("fixture");
     let pem = std::fs::read_to_string(root.join("recipient.pem")).expect("key");
     let document = Document::open_with(
         bytes.clone(),
-        &OpenOptions { pubsec_pem: Some(pem), ..OpenOptions::default() },
+        &OpenOptions {
+            pubsec_pem: Some(pem),
+            ..OpenOptions::default()
+        },
     )
     .expect("open pubsec");
     let graph = document.graph().expect("graph");
@@ -660,7 +715,8 @@ mod tests {
             "Pages" => pages_id,
         });
         document.trailer.set("Root", catalog);
-        let info = document.add_object(dictionary! { "Title" => Object::string_literal("Original") });
+        let info =
+            document.add_object(dictionary! { "Title" => Object::string_literal("Original") });
         document.trailer.set("Info", info);
         let mut bytes = Vec::new();
         document.save_to(&mut bytes).expect("writes");
@@ -671,14 +727,19 @@ mod tests {
     fn opens_and_reports_pages_and_metadata() {
         let document = Document::open(two_page_pdf()).expect("opens");
         assert_eq!(document.page_count(), 2);
-        assert_eq!(document.metadata().unwrap().title.as_deref(), Some("Original"));
+        assert_eq!(
+            document.metadata().unwrap().title.as_deref(),
+            Some("Original")
+        );
         assert!(document.save().unwrap().starts_with(b"%PDF"));
     }
 
     #[test]
     fn page_ops_and_metadata_round_trip() {
         let document = Document::open(two_page_pdf()).expect("opens");
-        let removed = document.remove_pages(&[2], SaveMode::Full).expect("removes");
+        let removed = document
+            .remove_pages(&[2], SaveMode::Full)
+            .expect("removes");
         assert_eq!(Document::open(removed).unwrap().page_count(), 1);
 
         let edits = InfoEdits {
@@ -687,7 +748,12 @@ mod tests {
         };
         let renamed = document.set_metadata(&edits).expect("metadata");
         assert_eq!(
-            Document::open(renamed).unwrap().metadata().unwrap().title.as_deref(),
+            Document::open(renamed)
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .title
+                .as_deref(),
             Some("Renamed")
         );
     }
