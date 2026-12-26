@@ -827,7 +827,8 @@ edits, embeds CMYK JPEG and 16-bit/Adam7 PNG artwork, and records
 a transient full-file key unwrap (content 905, engine 6, CLI pubsec 8).
 `crates/torcular-web/examples/layout-ort-web.mjs` provides the injectable
 ORT-Web layout channel with 800×800 BGR preprocessing and `LayoutAnalysis`
-decoding (3 Node tests); `tools/doclaynet-coverage.py` gains direct-mode
+decoding (3 Node tests, plus a Node run with onnxruntime-web 1.31.1 on
+`doclayoutv3.onnx` returning the tricky.pdf region within ~0.1pt of native); `tools/doclaynet-coverage.py` gains direct-mode
 fallback; T7 tooling hardens malformed manifests and `--bindings=DIR`.  CI now
 checks layout-head feature/release build, vendored JPEG tests, JS/XFA/layout
 feature tests, wasm core and ORT-Web helper tests.  Verification: content 905
