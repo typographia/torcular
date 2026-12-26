@@ -802,3 +802,4 @@
 - [x] AcroForm `doc.getPageLabel`（2026-12-26）：`DocumentMeta.page_labels` 注入 `/PageLabels` 有效标签（缺省数字），支持 0-based 数值与 `{nPage}` 参数，越界返回 null；js 25/58 qjs、web 100、perf-lint 0。
 - [x] AcroForm `doc.getPageRotation`（2026-12-26）：`DocumentMeta.page_rotations` 注入每页 `/Rotate`（0/90/180/270），支持可省略页码、数值与 `{nPage}` 参数；js 25/58 qjs、web 100、perf-lint 0。
 - [x] PubSec KEK 标识选择（2026-12-26）：content `unlock_pubsec_with_kek_id`、engine `OpenOptions.pubsec_recipient_kek_id`、CLI `--pubsec-recipient-kek-id HEX`；content PubSec 41、engine 7、CLI pubsec 12、perf-lint 0。
+- [x] AcroForm `doc.getPageBox`（2026-12-26）：`DocumentMeta` 注入 MediaBox/CropBox（`[left, top, right, bottom]` 点），支持默认/数值页码/`{cBox,nPage}` 参数，Trim/Bleed/Art 回退 CropBox；js 25/58 qjs、web 100、perf-lint 0。
