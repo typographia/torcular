@@ -13,9 +13,11 @@ cd "$root"
 
 bindings=${TORCULAR_T7_BINDINGS:-$root/target/wasm-bench-node}
 for arg in "$@"; do
-    if [ "$arg" = "--bindings" ]; then
-        exec node tools/t7-manifest.mjs "$@"
-    fi
+    case "$arg" in
+        --bindings|--bindings=*)
+            exec node tools/t7-manifest.mjs "$@"
+            ;;
+    esac
 done
 
 if [ ! -s "$bindings/torcular_web.js" ] || [ ! -s "$bindings/torcular_web_bg.wasm" ]; then

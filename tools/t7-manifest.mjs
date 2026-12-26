@@ -48,6 +48,7 @@ function parseArgs(argv) {
       return value;
     };
     if (arg === '--bindings') options.bindings = takeValue(arg);
+    else if (arg.startsWith('--bindings=')) options.bindings = arg.slice('--bindings='.length);
     else if (arg === '--dpi') {
       options.dpi = Number(takeValue(arg));
       options.dpiExplicit = true;
