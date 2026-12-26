@@ -5350,3 +5350,169 @@ fn combined_host_imports_shift_procedure_helpers() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn stack_polymorphic_image_branches_match_vm() {
+    let dict_a = "<< /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >>";
+    let dict_b = "<< /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >>";
+    let sources = [
+        format!(
+            "/idx exch def idx 0 gt {{ 1 2 }} if {dict_a} image"
+        ),
+        format!(
+            "/idx exch def idx 0 gt {{ 1 2 }} if << /Width idx 0 gt {{ 1 }} {{ 2 }} ifelse /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image"
+        ),
+        format!(
+            "/idx exch def idx 0 gt {{ 1 2 }} if /d {dict_a} def d image"
+        ),
+        format!(
+            "/idx exch def idx 0 gt {{ /d {dict_b} def 1 2 }} {{ /d {dict_a} def }} ifelse d image"
+        ),
+        format!(
+            "/idx exch def idx 0 gt {{ idx 2 gt {{ 1 2 3 }} {{ 4 5 }} ifelse }} if {dict_a} image"
+        ),
+        format!(
+            "/idx exch def 9 9 idx 0 gt {{ 1 2 }} if pop pop {dict_a} image"
+        ),
+        format!(
+            "/idx exch def idx 0 gt {{ 1 2 }} if clear {dict_a} image"
+        ),
+        format!(
+            "/idx exch def /d {dict_a} def idx 0 gt {{ 1 2 }} if d /Width idx 0 gt {{ 2 }} {{ 1 }} ifelse put d image"
+        ),
+        format!(
+            "/idx exch def idx 0 gt {{ 1 2 }} if [ {dict_a} {dict_b} ] idx 0 gt {{ 0 }} {{ 1 }} ifelse get image"
+        ),
+    ];
+    for source in sources {
+        for input in [0.0f32, 1.0] {
+            for mode in [VmMode::Type4, VmMode::PostScript] {
+                assert_dynamic_image_stream_matches(&source, mode, input, None);
+            }
+        }
+    }
+}
+
+#[test]
+fn bounded_runtime_boolean_bitwise_and_modulo_image_fields_match_vm() {
+    let sources = [
+        "/idx exch def << /Width 2 /Height 1 /BitsPerComponent idx 0 gt 1 add /DataSource (ab) >> image",
+        "/idx exch def << /Width 2 /Height 1 /BitsPerComponent idx 1 and 1 add /DataSource (ab) >> image",
+        "/idx exch def << /Width idx 0 gt 1 add /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image",
+        "/idx exch def << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) /ImageMatrix [idx 0 gt 1 add 0 0 1 3 4] >> image",
+        "/idx exch def << /Width idx cvi 2 mod abs 1 add /Height 1 /BitsPerComponent 8 /DataSource (abcd) >> image",
+        "/idx exch def << /Width idx cvi -2 mod abs 1 add /Height 1 /BitsPerComponent 8 /DataSource (abcd) >> image",
+        "/idx exch def << /Width idx truncate 2 mod abs 1 add /Height 1 /BitsPerComponent 8 /DataSource (abcd) >> image",
+        "/idx exch def << /Width 2 /Height 1 /BitsPerComponent idx 0 and 1 add /DataSource <00> >> image",
+        "/idx exch def << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) /ImageMatrix [idx cvi 4 mod 0 0 1 3 4] >> image",
+    ];
+    for source in sources {
+        for input in [0.0f32, 1.0, -1.0, 2.0, -3.0, 1024.0, -1024.0, 1.0e9, -1.0e9] {
+            for mode in [VmMode::Type4, VmMode::PostScript] {
+                assert_dynamic_image_stream_matches(source, mode, input, None);
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_choice_containers_and_runtime_boolean_fields_match_vm() {
+    let sources = [
+        "/idx exch def << /a << /inner << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> >> /b << /inner << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> >> >> idx 0 gt { /b } { /a } ifelse get /inner get image",
+        "/idx exch def /d idx 0 gt { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> } { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> } ifelse def d image",
+        "/idx exch def /flags << /mask idx 0 gt >> def << /Width 8 /Height 1 /ImageMask flags /mask get /BitsPerComponent 1 /DataSource <80> >> image",
+        "/idx exch def << /Width 8 /Height 1 /ImageMask idx 0 gt /BitsPerComponent 1 /DataSource <80> >> image",
+    ];
+    for source in sources {
+        for input in [0.0f32, 1.0] {
+            for mode in [VmMode::Type4, VmMode::PostScript] {
+                let tokens = parse_ps_program(&source).expect("parse nested image source");
+                let program = compile_program(&tokens);
+                compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+                    .unwrap_or_else(|error| {
+                        panic!("compile nested source {mode:?}: {error}\n{source}")
+                    });
+                let mut vm = match mode {
+                    VmMode::PostScript => Vm::<()>::default(),
+                    VmMode::Type4 => Vm::new_type4(),
+                };
+                vm.push(Value::Number(input));
+                vm.push_compiled(program);
+                match vm.run() {
+                    Ok(RunOutcome::Completed | RunOutcome::PageBoundary) => {
+                        assert_dynamic_image_stream_matches(&source, mode, input, None);
+                    }
+                    Ok(other) => panic!("unexpected VM outcome {other:?} for {source}"),
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stack_polymorphic_shape_bounds_report_explicit_diagnostics() {
+    let mut wide = String::from("/idx exch def ");
+    for _ in 0..6 {
+        wide.push_str("idx 0 gt { 1 } { 1 2 } ifelse ");
+    }
+    wide.push_str("<< /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image");
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        match compile_with_mode(&wide, 1, 1, MemoryMode::Owned, mode) {
+            Err(Error::Unsupported(message)) => assert!(
+                message.contains("stack-polymorphic")
+                    && message.contains("bounded stack-shape width"),
+                "unexpected width diagnostic in {mode:?}: {message}"
+            ),
+            other => panic!("expected width rejection in {mode:?}: {other:?}"),
+        }
+    }
+    let pushes = "1 ".repeat(MAX_STACK_TEST_DEPTH + 2);
+    let deep = format!("/idx exch def idx 0 gt {{ {pushes}}} if << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image");
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        match compile_with_mode(&deep, 1, 1, MemoryMode::Owned, mode) {
+            Err(Error::Unsupported(message)) => assert!(
+                message.contains("stack-polymorphic")
+                    && message.contains("bounded stack-shape depth"),
+                "unexpected depth diagnostic in {mode:?}: {message}"
+            ),
+            other => panic!("expected depth rejection in {mode:?}: {other:?}"),
+        }
+    }
+}
+
+const MAX_STACK_TEST_DEPTH: usize = 512;
+
+#[test]
+fn stack_polymorphic_underflow_and_nested_branch_images_match_vm() {
+    let dict_a = "<< /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >>";
+    let dict_b = "<< /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >>";
+    let type4_sources = [
+        format!(
+            "/idx exch def idx 0 gt {{ {dict_a} 1 2 }} if pop pop image"
+        ),
+        format!(
+            "/idx exch def idx 0 gt {{ {dict_a} 1 2 }} {{ {dict_b} }} ifelse << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image"
+        ),
+    ];
+    for source in type4_sources {
+        for input in [0.0f32, 1.0] {
+            assert_dynamic_image_stream_matches(&source, VmMode::Type4, input, None);
+        }
+    }
+    let both_modes = [
+        format!(
+            "/idx exch def idx 0 gt {{ 1 2 {dict_a} image }} {{ {dict_b} image }} ifelse << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image"
+        ),
+        format!(
+            "/idx exch def 9 9 idx 0 gt {{ 1 2 }} if 2 {{ pop }} repeat << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image"
+        ),
+    ];
+    for source in both_modes {
+        for input in [0.0f32, 1.0] {
+            for mode in [VmMode::Type4, VmMode::PostScript] {
+                assert_dynamic_image_stream_matches(&source, mode, input, None);
+            }
+        }
+    }
+}

@@ -2720,3 +2720,68 @@ fn vm_and_jit_agree_on_generated_dynamic_for_and_suffix_images() {
         }
     }
 }
+
+#[test]
+fn vm_and_jit_agree_on_generated_stack_polymorphic_images() {
+    let mut rng = Rng(0x9a4e_17c3_5d2b_80f6);
+    for case in 0..48 {
+        let width = 1 + rng.below(3);
+        let height = 1 + rng.below(2);
+        let bytes: Vec<u8> = (0..width * height).map(|_| rng.below(256) as u8).collect();
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let dict = format!(
+            "<< /Width {width} /Height {height} /BitsPerComponent 8 /DataSource <{hex}> >>"
+        );
+        let mut extra = String::new();
+        for _ in 0..rng.below(5) {
+            extra.push_str(&format!("{} ", rng.constant()));
+        }
+        let mut extra_b = String::new();
+        for _ in 0..rng.below(4) {
+            extra_b.push_str(&format!("{} ", rng.constant()));
+        }
+        let source = match case % 4 {
+            0 => format!("/idx exch def idx 0 gt {{ {extra}}} if {dict} image"),
+            1 => format!("/idx exch def idx 0 gt {{ {extra}}} {{ {extra_b}}} ifelse {dict} image"),
+            2 => format!(
+                "/idx exch def idx 0 gt {{ idx 1 gt {{ {extra}}} if {extra_b}}} if {dict} image"
+            ),
+            _ => format!(
+                "/idx exch def idx 0 gt {{ {extra}}} if /d {dict} def d /Width {width} put d image"
+            ),
+        };
+        let input = rng.below(2) as f32;
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_image_state_matches(&source, mode, input, case);
+        }
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_bounded_bool_bitwise_images() {
+    let mut rng = Rng(0x3c7d_5e91_a248_f60b);
+    let inputs = [0.0f32, 1.0, -1.0, 2.0, -3.0, 1024.0, -1024.0, 1.0e6];
+    for case in 0..48 {
+        let source = match case % 6 {
+            0 => "/idx exch def << /Width 2 /Height 1 /BitsPerComponent idx 0 gt 1 add /DataSource <00> >> image".to_string(),
+            1 => "/idx exch def << /Width 2 /Height 1 /BitsPerComponent idx 1 and 1 add /DataSource <00> >> image".to_string(),
+            2 => "/idx exch def << /Width idx 0 gt 1 add /Height 1 /BitsPerComponent 8 /DataSource <0102> >> image".to_string(),
+            3 => {
+                let shift = rng.below(3) + 1;
+                format!(
+                    "/idx exch def << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource <0102> /ImageMatrix [idx 0 gt 1 add 0 0 1 {shift} 3] >> image"
+                )
+            }
+            4 => "/idx exch def << /Width idx cvi 2 mod abs 1 add /Height 1 /BitsPerComponent 8 /DataSource <01020304> >> image".to_string(),
+            _ => {
+                format!(
+                    "/idx exch def /d idx 0 gt {{ << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource <00> >> }} {{ << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource <0000> >> }} ifelse def d image"
+                )
+            }
+        };
+        let input = inputs[(case + rng.below(inputs.len())) % inputs.len()];
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_image_state_matches(&source, mode, input, case);
+        }
+    }
+}
