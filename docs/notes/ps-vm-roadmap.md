@@ -846,7 +846,8 @@ id-alg-PWRI-KEK double-CBC), with engine `OpenOptions.pubsec_recipient_kek` /
 `--pubsec-recipient-password`; fixtures include OpenSSL-generated CMS and
 encrypted PDFs (content 910, engine 7, CLI pubsec 11).  XFA adds host timezone
 offset hooks with localized Date/Time rollover and bounded foreach/return/exit
-(xfa 180).  AcroForm JS expands document/page-word/OCG/app/field/widget APIs
+(xfa 180).  XFA FormCalc adds user-defined functions with parameters, recursion bounds and
+job state writes (xfa 181).  AcroForm JS expands document/page-word/OCG/app/field/widget APIs
 and persists widget annotation `/F` flags through the mutation queue
 (js 25/56 qjs, write 319 + 1 ignored, web 90/100 `xfa,js-qjs`).  TeX formula
 rendering helper hardens kpathsea paranoid file modes and shell escape
@@ -872,7 +873,7 @@ icons, 16-bit JPEG and sub-8-bit PNG artwork remain rejected, complete
 Acrobat UI scripting API, Boa fallback) and exotic XFA FormCalc
 functions/timezone rendering (`Eval`/`Parse`/`Encode`/`Decode`/`Unit*`/
 `Uuid` and bounded loops are now closed; remaining UTC-only timezone,
-`foreach`/user functions/`do`/`return`/`exit`/`throw`, transient unsupported
+`do`/`throw`, cross-script function definitions, transient unsupported
 encodings; rendering still intentionally does not execute scripts implicitly);
 non-DeviceCMYK marks in CMYK groups intentionally fall back to the normal
 group path; translation TeX engine/CDM gating and ORT-Web wasm / release
