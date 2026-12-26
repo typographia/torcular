@@ -659,10 +659,13 @@
   认证后加载页面树；清理认证前的 range/object 缓存，sparse 普通对象在
   `get_object` 解密，object stream 成员随容器解密。`PDF32000`
   info/text/layout/render 从 222 MB 降到 25–32 MB，输出逐字节一致。
-- [ ] 后续：加密多页 text 扫描的按需版本；ICC 每变换 LUT；form 资源改为
-  scoped stack（去掉进入 form 时的整表 clone）。
-- [ ] 待评估：`Dictionary::get` 缺失键仍分配 `DictKey(String)`（UTF-8 lossy），
-  可在热路径引入无分配的 `get_opt`。
+- [ ] 后续：加密多页 text 扫描的按需版本（普通 password 路径已按页 lazy；PubSec 仍需 eager 整文件解锁）。
+- [x] Form 资源改为 scoped stack（`resource_scopes` push/pop，无进入 form 的整表 clone）；`Dictionary::get_opt`
+  无分配查询已接入热路径（`Dictionary::get` 仍为错误路径保留 `DictKey` 分配）。
+- [x] ICC 每变换缓存/LUT（2026-12-26）：`torcular-display` `icc_cache`（Gray 精确 256 表、
+  Matrix/TRC 线性化与矩阵共享、RGB/CMYK 4096 槽无锁精确 memo、无分配 `eval_into`/`encode_pcs_into`）；
+  1M 重复 RGB LUT 415→5.88ms、Matrix/TRC 112→27ms、Gray 73→1.48ms、CMYK 200k 112→17.4ms；
+  8bit float 路径保留原实现，照片唯一色仍按 miss 计费。
 - [x] 合成空格双机制校准（2026-11-11 发现，2026-11-16 完成 pdfium 侧）：
   `--order pdfium` 不再套用 pdf.js 的 chunk 合并与 fake-space 规则；runs 在
   每个 show operator 处断开，词空格按 `CPDF_TextPage::GenerateSpace`
