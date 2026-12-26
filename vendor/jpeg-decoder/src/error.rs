@@ -33,6 +33,8 @@ pub enum UnsupportedFeature {
     ColorTransform(ColorTransform),
     /// Lossless JPEG is not available through staged band decoding.
     LosslessStaged,
+    /// Scaled DCT decoding does not apply to lossless JPEG.
+    LosslessScaling,
     /// Sequential JPEG with multiple scans cannot be streamed in bands.
     StagedMultiScan,
 }

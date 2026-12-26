@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! ```
+//! ```no_run
 //! use jpeg_decoder::Decoder;
 //! use std::fs::File;
 //! use std::io::BufReader;
@@ -15,7 +15,7 @@
 //!
 //! Get metadata from a file without decoding it:
 //!
-//! ```
+//! ```no_run
 //! use jpeg_decoder::Decoder;
 //! use std::fs::File;
 //! use std::io::BufReader;
@@ -36,7 +36,7 @@ extern crate core;
 #[cfg(feature = "rayon")]
 extern crate rayon;
 
-pub use decoder::{ColorTransform, Decoder, ImageInfo, PixelFormat};
+pub use decoder::{ColorTransform, DecodeScale, Decoder, ImageInfo, PixelFormat};
 pub use error::{Error, UnsupportedFeature};
 pub use parser::CodingProcess;
 pub use staged::Band;

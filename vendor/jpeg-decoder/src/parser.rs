@@ -118,6 +118,12 @@ pub struct IccChunk {
 
 impl FrameInfo {
     pub(crate) fn update_idct_size(&mut self, idct_size: usize) -> Result<()> {
+        if !matches!(idct_size, 1 | 2 | 4 | 8) {
+            return Err(Error::Format(format!(
+                "invalid IDCT scale size {}",
+                idct_size
+            )));
+        }
         for component in &mut self.components {
             component.dct_scale = idct_size;
         }
@@ -125,8 +131,14 @@ impl FrameInfo {
         update_component_sizes(self.image_size, &mut self.components)?;
 
         self.output_size = Dimensions {
-            width: (self.image_size.width as f32 * idct_size as f32 / 8.0).ceil() as u16,
-            height: (self.image_size.height as f32 * idct_size as f32 / 8.0).ceil() as u16
+            width: ceil_div(
+                self.image_size.width as u32 * idct_size as u32,
+                8,
+            )?,
+            height: ceil_div(
+                self.image_size.height as u32 * idct_size as u32,
+                8,
+            )?,
         };
 
         Ok(())

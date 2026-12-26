@@ -777,6 +777,38 @@ content 894 lib + integration, ps-jit 86 eval + 25 fuzz, js 21/46 qjs, web
 perf-lint strict 0, sdk-consistency OK (166/157), tsc strict OK; wasm release
 bundle rebuilt (15 MiB).
 
+Wave 7 (2026-12-26): PDF Form XObject and Type3 CharProc lowering now uses
+bounded per-invocation LRU frame caches (64 form / 256 Type3 keys;
+object/effective-resource/soft-mask/depth/context keys with dependency-gated
+variants, conservative CTM-anchored pattern/shading/soft-mask splitting);
+repeated lowering of 400 forms dropped 127.8ms→9.2ms with 93% smaller encoded
+content and 4000 Type3 glyphs 1069ms→93ms with 90% smaller content.
+Metadata-free ICC transforms gained `icc_cache`: exact Gray 256 tables,
+Matrix/TRC linearization/matrix sharing, allocation-free CLUT evaluation and
+4096-slot lock-free exact memo caches for 8-bit RGB/CMYK LUTs (1M repeated RGB
+LUT 415ms→5.88ms, Matrix/TRC 112→27ms, Gray 73→1.5ms; float paths bypass).
+The vendored `jpeg-decoder` now offers `DecodeScale` {1/1,1/2,1/4,1/8} and
+`scale_to_fit`, wired into capped/staged DCT decode in the renderer
+(4000×3000 4:2:0 photo: cap=1024 drops RGBA transient 48MB uncapped / 12MB
+before to 3MB, 21.6ms vs 26.5ms; full-resolution pixels unchanged).
+XFA FormCalc adds finance/date-time/clock host builtins, explicit HTTP policy
+hook (default rejects, no network I/O), and per-instance repeated
+template-script expansion/writeback.  AcroForm adds `event.richValue` setter
+tracking, embedded icon artwork (`/MK /I|/RI|/IX` + appearance regeneration),
+and widget rect/rotation edits with rollback/read-only guards.  Native
+`layout detect --analysis-out` exports the portable translation
+`LayoutAnalysis` (y flip/clamp/order/confidence, DocLayoutV4 label mappings)
+and `translate-dual --analysis` accepts detector JSON directly; `tools/
+t7-manifest.{sh,mjs}` adds the canonical wasm32 RGBA hash manifest gate.
+Verification: vendor jpeg-decoder 9 unit + 8 integration + 2 doc; content 904
+lib + integration; ps-jit 86 eval + 25 fuzz; render 133 lib (134
+`freetype-text`) + 17 dct_stage; display 56; xfa 174; js 23/50 qjs; write 313
+(1 ignored); web 89/97 `xfa,js-qjs`; cli 109 tests; layout 100; engine 5;
+workspace check all-targets; perf-lint strict 0; sdk-consistency OK (166/157);
+tsc strict OK; wasm release bundle rebuilt (16 MiB); T7 manifest generate/check
+verified; `layout detect --analysis-out` → `translate-dual --analysis` smoke
+on `tricky.pdf` translated 2/2 paragraphs.
+
 Open: JIT still rejects image dictionaries whose fields derive from unbounded
 raw runtime input (`Width`/`Height`/`Bits`/`DataSource`/`ImageMatrix`),
 opaque `Unknown` values that may be unbaked dictionaries (host-decoder
@@ -786,7 +818,11 @@ CharProc frames now reuse bounded per-invocation caches (64 form / 256 Type3
 keys, dependency-gated variants; measured ~14x/~11.5x lower time and ~93%/~90%
 smaller encoded content), but caches are not shared across pages/documents and
 CTM-anchored patterns/shadings/soft masks still need separate variants;
-remaining AcroForm gaps (complete Acrobat scripting
+progressive/multi-scan DCT still retains full-resolution i16 coefficient planes
+until EOI and caps below the 1/8 scale fall back to 1/8 plus box downsample
+(lossless JPEG scaling is rejected); ICC LUT misses (unique photo colours) and
+float/CMYK-group links bypass the 8-bit memo cache; wasm worker cross-thread
+cancellation remains host/UI work; remaining AcroForm gaps (complete Acrobat scripting
 API such as `buttonImportIcon` effects, CMYK/interlaced/16-bit icon artwork,
 checkbox/radio state appearance regeneration, Boa fallback) and exotic XFA
 FormCalc functions/timezone rendering/complete Acrobat UI scripting API

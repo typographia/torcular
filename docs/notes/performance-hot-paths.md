@@ -1757,8 +1757,11 @@ re-render 160 -> 148 ms.  Pixels differ from the previous build by at most one
 - **Form-heavy single pages**: `case10` still needs all 2,296 forms for one
   page, so on-demand parsing trades memory for CPU.  `--eager` selects the
   faster whole-file path when that trade is not wanted.
-- **ICC + image decode** dominate normal image-heavy renders; a per-transform
-  LUT (or lcms parity path) is the next measured target.
-- **Form resources** are still merged by cloning all maps on entry.  A scoped
-  resource stack would remove the transient clones for forms whose parent and
-  child maps are both large.
+- **ICC per-transform caches** landed (`display::icc_cache`): repeated
+  RGB/CMYK colours hit bounded exact memo tables (1M RGB LUT 415ms→5.88ms,
+  Matrix/TRC 112→27ms), while unique photo colours still pay the miss path.
+  DCT capped decode now uses scaled IDCT in the vendored decoder; progressive
+  coefficient planes remain the next transient-memory target.
+- **Form resources** now use a scoped resource stack (no whole-map clone on
+  form entry); remaining per-call overhead is form-frame lowering, which wave 7
+  caches per invocation.

@@ -247,14 +247,17 @@ impl Upsample for UpsamplerGeneric {
                     row_stride: usize,
                     base_row: usize,
                     row: usize,
-                    _output_width: usize,
+                    output_width: usize,
                     output: &mut [u8]) {
-        let mut index = 0;
-        let start = (row / self.vertical_scaling_factor as usize - base_row) * row_stride;
+        let start =
+            (row / self.vertical_scaling_factor as usize).saturating_sub(base_row) * row_stride;
         let input = &input[start..(start + input_width)];
+        let mut index = 0;
         for val in input {
             for _ in 0..self.horizontal_scaling_factor {
-                output[index] = *val;
+                if index < output_width && index < output.len() {
+                    output[index] = *val;
+                }
                 index += 1;
             }
         }

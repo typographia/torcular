@@ -464,10 +464,8 @@
   双向（不读全分辨率条目、不用小图覆盖）；页面渲染从不设帽，像素不变
   （T3 C2 抽样 45/0）。
 - [x] 表单 overlay（2026-12-03）：viewer attachForms 已覆盖 text/button/choice 控件、焦点/aria、字段列表、save 与 submit；引擎侧 form fields / fill / save API 已接。
-- [ ] app/UI 层剩余：wasm worker 内的跨线程取消；DCT 分级 IDCT（缩略图/大图瞬态峰值）。
-  （SharedArrayBuffer + Atomics 模型，渲染核心已就绪）；DCT 分级 IDCT
-  （jpeg-decoder 0.3 不支持缩放解码，瞬态峰值仍与单页最大图像成正比，
-  仅稳态位图与绘制采样已被帽约束）。
+- [ ] app/UI 层剩余：wasm worker 内的跨线程取消（SharedArrayBuffer + Atomics 模型，渲染核心已就绪）。
+- [x] DCT 分级/条带 IDCT（2026-12-26）：vendored `jpeg-decoder` 新增 `DecodeScale`（1/1、1/2、1/4、1/8）与 `scale_to_fit`，接入 renderer 的 `decode_jpeg`/分条带 DCT 路径；4000×3000 4:2:0 cap=1024 的 RGBA 瞬态从 uncapped 48MB / 旧 12MB 降到 3MB（21.6ms vs 26.5ms；全分辨率像素不变）；progressive 系数面仍保留至 EOI，cap 小于 1/8 会回退到 1/8+box 滤波。测试：jpeg-decoder 9+8+2、render 133 lib（freetype 134）+17 dct_stage。
 
 ## 2026-11-14 性能首轮
 

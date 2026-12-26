@@ -18,13 +18,6 @@ exclude = ["/tests/*", "!/tests/*.rs"]
 [dependencies]
 rayon = { version = "1.5.1", optional = true }
 
-[dev-dependencies]
-png = "0.16"
-walkdir = "2.0"
-criterion = "0.3"
-wasm-bindgen-test = "0.3"
-wasm-bindgen = "0.2.89"
-
 [features]
 default = ["rayon"]
 platform_independent = []
@@ -32,28 +25,9 @@ platform_independent = []
 # the Rust feature is stabilized which is expected to be 1.61.
 nightly_aarch64_neon = []
 
-## Internal development configuration: testing and benchmarking
-
-[[bench]]
-name = "decoding_benchmark"
-harness = false
-
-[[bench]]
-name = "large_image"
-harness = false
-
-[[test]]
-name = "rayon"
-required-features = ["rayon"]
-
-[[test]]
-name = "rayon-0"
-required-features = ["rayon"]
-
-[[test]]
-name = "rayon-1"
-required-features = ["rayon"]
-
-[[test]]
-name = "rayon-2"
-required-features = ["rayon"]
+# Torcular: run this vendored crate's tests standalone (`cargo test -p
+# jpeg-decoder` from this directory) without making it a workspace member,
+# because the host workspace classifies only crates/* for perf-lint.  Upstream
+# dev-dependencies (criterion/png/walkdir/wasm-bindgen) and bench/test targets
+# are omitted because those test assets are not vendored.
+[workspace]

@@ -11,20 +11,35 @@
 use crate::parser::Dimensions;
 use core::num::Wrapping;
 
-pub(crate) fn choose_idct_size(full_size: Dimensions, requested_size: Dimensions) -> usize {
-    fn scaled(len: u16, scale: usize) -> u16 {
-        ((len as u32 * scale as u32 - 1) / 8 + 1) as u16
-    }
+pub(crate) fn scaled_dimension(len: u16, scale: usize) -> u16 {
+    ((u32::from(len) * scale as u32 + 7) / 8) as u16
+}
 
+pub(crate) fn choose_idct_size(full_size: Dimensions, requested_size: Dimensions) -> usize {
     for &scale in &[1, 2, 4] {
-        if scaled(full_size.width, scale) >= requested_size.width
-            || scaled(full_size.height, scale) >= requested_size.height
+        if scaled_dimension(full_size.width, scale) >= requested_size.width
+            || scaled_dimension(full_size.height, scale) >= requested_size.height
         {
             return scale;
         }
     }
 
     8
+}
+
+/// Selects the finest IDCT scale whose both output axes are no larger than
+/// the requested bounds.  If even 1/8 is larger than the bounds, returns the
+/// coarsest supported scale (1/8); callers can resample further.
+pub(crate) fn choose_idct_size_to_fit(full_size: Dimensions, max_size: Dimensions) -> usize {
+    for &scale in &[8, 4, 2, 1] {
+        if scaled_dimension(full_size.width, scale) <= max_size.width
+            && scaled_dimension(full_size.height, scale) <= max_size.height
+        {
+            return scale;
+        }
+    }
+
+    1
 }
 
 #[test]
@@ -200,6 +215,58 @@ fn test_choose_idct_size() {
         ),
         8
     );
+}
+
+#[test]
+fn test_choose_idct_size_to_fit_bounds() {
+    let full = Dimensions {
+        width: 4000,
+        height: 3000,
+    };
+    let fit = |w, h| {
+        choose_idct_size_to_fit(
+            full,
+            Dimensions {
+                width: w,
+                height: h,
+            },
+        )
+    };
+    assert_eq!(fit(4000, 3000), 8);
+    assert_eq!(fit(5000, 5000), 8);
+    assert_eq!(fit(2000, 1500), 4);
+    assert_eq!(fit(1999, 1500), 2);
+    assert_eq!(fit(1000, 750), 2);
+    assert_eq!(fit(999, 750), 1);
+    assert_eq!(fit(500, 375), 1);
+    assert_eq!(fit(100, 100), 1);
+    assert_eq!(fit(1, 1), 1);
+    assert_eq!(fit(0, 0), 1);
+    assert_eq!(scaled_dimension(4000, 8), 4000);
+    assert_eq!(scaled_dimension(3000, 2), 750);
+    assert_eq!(scaled_dimension(3000, 1), 375);
+
+    let odd = Dimensions {
+        width: 101,
+        height: 77,
+    };
+    let fit_odd = |w, h| {
+        choose_idct_size_to_fit(
+            odd,
+            Dimensions {
+                width: w,
+                height: h,
+            },
+        )
+    };
+    assert_eq!(fit_odd(101, 77), 8);
+    assert_eq!(fit_odd(100, 77), 4);
+    assert_eq!(fit_odd(51, 39), 4);
+    assert_eq!(fit_odd(50, 39), 2);
+    assert_eq!(fit_odd(26, 20), 2);
+    assert_eq!(fit_odd(25, 20), 1);
+    assert_eq!(fit_odd(13, 10), 1);
+    assert_eq!(fit_odd(12, 10), 1);
 }
 
 pub(crate) fn dequantize_and_idct_block(
@@ -654,4 +721,53 @@ fn test_dequantize_and_idct_block_8x8_saturated() {
         255, 255, 0, 255, 0, 255, 0, 0
     ];
     assert_eq!(&output[..], &expected[..]);
+}
+
+#[test]
+fn scaled_idct_all_zero_blocks_produce_mid_gray() {
+    for scale in [1usize, 2, 4] {
+        let mut output = [0u8; 8 * 8];
+        dequantize_and_idct_block(scale, &[0; 64], &[666; 64], 8, &mut output);
+        for y in 0..scale {
+            for x in 0..scale {
+                assert_eq!(output[y * 8 + x], 128, "scale={scale} at ({x},{y})");
+            }
+        }
+    }
+}
+
+#[test]
+fn scaled_idct_saturated_blocks_are_safe_and_clamped() {
+    for scale in [1usize, 2, 4] {
+        let mut output = [0u8; 8 * 8];
+        dequantize_and_idct_block(scale, &[i16::MAX; 64], &[u16::MAX; 64], 8, &mut output);
+        for y in 0..scale {
+            for x in 0..scale {
+                let _ = output[y * 8 + x];
+            }
+        }
+    }
+}
+
+#[test]
+fn scaled_idct_dc_term_matches_full_8x8_dc_term() {
+    let mut coefficients = [0i16; 64];
+    coefficients[0] = 3;
+    let mut quantization_table = [0u16; 64];
+    quantization_table[0] = 16;
+    let mut full = [0u8; 64];
+    dequantize_and_idct_block_8x8(&coefficients, &quantization_table, 8, &mut full);
+    // Full 8x8 DC-only output is the same constant for every pixel.
+    let expected = full[0];
+    assert!(full.iter().all(|&value| value == expected));
+
+    for scale in [1usize, 2, 4] {
+        let mut output = [0u8; 8 * 8];
+        dequantize_and_idct_block(scale, &coefficients, &quantization_table, 8, &mut output);
+        for y in 0..scale {
+            for x in 0..scale {
+                assert_eq!(output[y * 8 + x], expected, "scale={scale} at ({x},{y})");
+            }
+        }
+    }
 }

@@ -80,6 +80,59 @@ pub struct ImageInfo {
     pub coding_process: CodingProcess,
 }
 
+/// A scaled-DCT output factor supported by [`Decoder::set_scale`] and
+/// [`Decoder::scale_to_fit`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DecodeScale {
+    /// Full resolution (8x8 IDCT).
+    Full,
+    /// Half resolution (4x4 IDCT).
+    Half,
+    /// Quarter resolution (2x2 IDCT).
+    Quarter,
+    /// Eighth resolution (1x1 IDCT).
+    Eighth,
+}
+
+impl DecodeScale {
+    /// All supported scales ordered from finest to coarsest.
+    pub const ALL: [DecodeScale; 4] = [
+        DecodeScale::Full,
+        DecodeScale::Half,
+        DecodeScale::Quarter,
+        DecodeScale::Eighth,
+    ];
+
+    /// Integer divisor applied to the full-resolution dimensions.
+    pub const fn divisor(self) -> u16 {
+        match self {
+            DecodeScale::Full => 1,
+            DecodeScale::Half => 2,
+            DecodeScale::Quarter => 4,
+            DecodeScale::Eighth => 8,
+        }
+    }
+
+    /// Output dimensions for a `width` x `height` source at this scale.
+    /// Both axes round up, matching [`Decoder::info`] after scaling.
+    pub const fn dimensions(self, width: u16, height: u16) -> (u16, u16) {
+        let divisor = self.divisor() as u32;
+        (
+            ((width as u32 + divisor - 1) / divisor) as u16,
+            ((height as u32 + divisor - 1) / divisor) as u16,
+        )
+    }
+
+    pub(crate) const fn idct_size(self) -> usize {
+        match self {
+            DecodeScale::Full => 8,
+            DecodeScale::Half => 4,
+            DecodeScale::Quarter => 2,
+            DecodeScale::Eighth => 1,
+        }
+    }
+}
+
 /// Describes the colour transform to apply before binary data is returned
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -290,20 +343,76 @@ impl<R: Read> Decoder<R> {
     /// This efficiently scales the image by the smallest supported scale
     /// factor that produces an image larger than or equal to the requested
     /// size in at least one axis. The currently implemented scale factors
-    /// are 1/8, 1/4, 1/2 and 1.
+    /// are 1/8, 1/4, 1/2 and 1.  This is the upstream “cover” selection; use
+    /// [`Decoder::scale_to_fit`] to keep the decoded dimensions at or below a
+    /// bound, or [`Decoder::set_scale`] to pick a scale explicitly.
     ///
     /// To generate a thumbnail of an exact size, pass the desired size and
     /// then scale to the final size using a traditional resampling algorithm.
+    ///
+    /// Lossless JPEG is not DCT based and returns
+    /// [`UnsupportedFeature::LosslessScaling`].
     pub fn scale(&mut self, requested_width: u16, requested_height: u16) -> Result<(u16, u16)> {
         self.read_info()?;
-        let frame = self.frame.as_mut().unwrap();
+        let image_size = self
+            .frame
+            .as_ref()
+            .ok_or_else(|| Error::Format("image info missing".to_owned()))?
+            .image_size;
         let idct_size = crate::idct::choose_idct_size(
-            frame.image_size,
+            image_size,
             Dimensions {
                 width: requested_width,
                 height: requested_height,
             },
         );
+        self.apply_idct_size(idct_size)
+    }
+
+    /// Configure an explicit scaled-DCT factor and return the decoded size.
+    ///
+    /// Output dimensions are `ceil(width / scale) x ceil(height / scale)`
+    /// from [`DecodeScale::dimensions`].  Baseline, progressive, subsampled
+    /// and multi-component DCT streams are supported; lossless JPEG returns
+    /// [`UnsupportedFeature::LosslessScaling`].
+    pub fn set_scale(&mut self, scale: DecodeScale) -> Result<(u16, u16)> {
+        self.read_info()?;
+        self.apply_idct_size(scale.idct_size())
+    }
+
+    /// Configure the finest scaled-DCT factor whose decoded dimensions are no
+    /// larger than `max_width` x `max_height` in either axis.
+    ///
+    /// The factor is picked from 1/1, 1/2, 1/4 and 1/8 (8x8 down to 1x1
+    /// IDCT).  When even 1/8 still exceeds the bounds (the source is larger
+    /// than 8x the target), the decoder uses 1/8 so the caller can resample
+    /// the small result further.  Lossless JPEG returns
+    /// [`UnsupportedFeature::LosslessScaling`].
+    pub fn scale_to_fit(&mut self, max_width: u16, max_height: u16) -> Result<(u16, u16)> {
+        self.read_info()?;
+        let image_size = self
+            .frame
+            .as_ref()
+            .ok_or_else(|| Error::Format("image info missing".to_owned()))?
+            .image_size;
+        let idct_size = crate::idct::choose_idct_size_to_fit(
+            image_size,
+            Dimensions {
+                width: max_width,
+                height: max_height,
+            },
+        );
+        self.apply_idct_size(idct_size)
+    }
+
+    fn apply_idct_size(&mut self, idct_size: usize) -> Result<(u16, u16)> {
+        let frame = self
+            .frame
+            .as_mut()
+            .ok_or_else(|| Error::Format("image info missing".to_owned()))?;
+        if frame.coding_process == CodingProcess::Lossless {
+            return Err(Error::Unsupported(UnsupportedFeature::LosslessScaling));
+        }
         frame.update_idct_size(idct_size)?;
         Ok((frame.output_size.width, frame.output_size.height))
     }
@@ -1687,11 +1796,12 @@ fn color_convert_line_cmyk(data: &[Vec<u8>], output: &mut [u8]) {
 }
 
 fn color_no_convert(data: &[Vec<u8>], output: &mut [u8]) {
-    let mut output_iter = output.iter_mut();
-
-    for pixel in data {
-        for d in pixel {
-            *(output_iter.next().unwrap()) = *d;
+    let components = data.len();
+    for (index, chunk) in output.chunks_exact_mut(components).enumerate() {
+        for (component, line) in data.iter().enumerate() {
+            if let Some(value) = line.get(index) {
+                chunk[component] = *value;
+            }
         }
     }
 }
