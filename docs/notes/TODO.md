@@ -817,3 +817,4 @@
 - [x] AcroForm 控件 `lineWidth` / `borderStyle`（2026-12-26）：`FormWidget` 提取各控件 `/BS`，JS 控件对象读写独立 `lineWidth`/`borderStyle` 并写回 widget mutation，writer 按控件更新 `/BS /W`/`/S`/`/D` 并触发对应外观再生；content 911、js 61 qjs、write 327（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm 控件初始旋转（2026-12-26）：`FormWidget` 从 `/MK /R` 提取并归一化 0/90/180/270，JS `widget.rotation` / `field.rotation` 与 SDK `formFields()` 控件 `rotation` 返回初值；content 911、js 61 qjs、write 327（1 ignored）、web 100、perf-lint 0。
 - [x] SDK 控件样式字段（2026-12-26）：`formFields()` 的 `WidgetInfo` 暴露 `textColor`/`backgroundColor`/`borderColor`/`lineWidth`/`borderStyle`，反映初值与待写回 mutation；web 100、sdk-consistency OK、tsc OK、perf-lint 0。
+- [x] AcroForm `doc.getPageBoxes`（2026-12-26）：支持 `doc.getPageBoxes(cBox, nStart, nEnd)` 与对象参数，按页返回盒子数组（越界页为 null、范围截断）；js 61 qjs、perf-lint 0。
