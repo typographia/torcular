@@ -869,3 +869,4 @@
 - [x] 翻译 shaped 文本偏移量（2026-12-26）：`shape_ligature_run` 接受带 GPOS 偏移的替换 run，writer 对含 `x_offset`/`y_offset` 的 shaped run 改发逐 glyph `Tm`+`Tj` 绝对定位（其余路径保持 TJ/单 Tj 字节不变），ToUnicode/子集映射沿用 cluster 文本；write 335（1 ignored）、perf-lint 0。
 - [x] XFA `layout="rl-tb"` 与嵌套表格/行单元格（2026-12-26）：容器从右向左按子元素宽度排布并换行，单元格内 `layout="table"`/`"row"` 子表单按各自布局而非 tb 回退；新增 RTL 换行回归；xfa 188、perf-lint 0。
 - [x] CCITT Group 3 混合 2D（2026-12-26）：renderer 与 PS VM 支持 `/K > 0` 的 T.4 混合 1D/2D 行（每行 EOL+tag，1D 游程、2D Pass/Vertical/Horizontal 相对参考行解码，RTC/填充兼容，`BlackIs1` 与取消检查）；content CCITT 解码抽至 `pdf_resources/ccitt.rs` 避免模块循环；新增混合行与 Indexed 色彩空间回归；render 135、content 921、perf-lint 0。
+- [x] ORT 原生 sidecar 发现（2026-12-27）：`layout detect` 在未显式 `--dylib` 时优先查找可执行文件同目录的 `onnxruntime.dll`/`libonnxruntime.dylib`/`libonnxruntime.so[.N]`，再回退系统 `ort::init`；新增临时目录发现回归；cargo test layout-head 通过、perf-lint 0。
