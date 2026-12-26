@@ -851,8 +851,8 @@ offset hooks with localized Date/Time rollover and bounded foreach/return/exit
 `do ... end` block statements, recursion bounds and job state writes (xfa
 182).  AcroForm JS expands document/page-word/OCG/app/field/widget APIs,
 persists per-widget annotation `/F` flags independently of field-level
-flags, and queues OCG visibility changes into `/OCProperties` through the
-mutation queue (`WidgetInfo.annotationFlags` in the SDK;
+flags, and queues OCG visibility changes into `/OCProperties` (including OCG
+`/Usage /View /ViewState`) through the mutation queue (`WidgetInfo.annotationFlags` in the SDK;
 content 910, js 57 qjs, write 320, web 100)
 (js 25/56 qjs, write 319 + 1 ignored, web 90/100 `xfa,js-qjs`).  TeX formula
 rendering helper hardens kpathsea paranoid file modes and shell escape

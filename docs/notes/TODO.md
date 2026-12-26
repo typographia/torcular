@@ -797,3 +797,4 @@
 - [x] XFA FormCalc 跨事件函数共享（2026-12-26）：一次脚本运行内 `formReady` 定义的函数可供后续 `calculate` 使用；xfa 182、perf-lint 0。
 - [x] XFA FormCalc `do ... end` 块（2026-12-26）：块内顺序执行并返回最后表达式值、控制流向外传播、可嵌套于条件/循环；xfa 182、perf-lint 0。
 - [x] XFA FormCalc 跨运行函数预载（2026-12-26）：每次脚本运行前从模板 FormCalc 脚本收集顶层 `func`，独立触发 `calculate` 无需重跑 `formReady`；xfa 182、perf-lint 0。
+- [x] OCG `/Usage /View /ViewState` 写回（2026-12-26）：`apply_ocg_states` 同步更新 OCG 的 Usage ViewState，避免脚本改状态被 Usage 覆盖；write 324（1 ignored）、perf-lint 0。
