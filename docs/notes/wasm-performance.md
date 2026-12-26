@@ -686,3 +686,33 @@ Remaining: DCT staged/row-band IDCT (codec limitation), codec-internal
 cancellation, full-page temporaries for masks whose bbox is large, axial/radial
 shading pixmaps per draw, per-glyph FreeType RGBA buffers, per-draw tiling
 cells/tinted image clones, and unpooled small/stroke clip masks.
+
+## Staged DCT, scratch pooling and native Windows build (2026-12-26)
+
+- **Staged/row-band JPEG DCT**: `vendor/jpeg-decoder` (patched 0.3.2) adds
+  `decode_with_bands(band_rows, sink)` and cancel callbacks polled at MCU
+  rows/every 64 blocks/scan boundaries.  `torcular-render` uses 64-row bands
+  for declared images ≥1M pixels, falling back to full decode on unsupported
+  streams; byte-exact against `decode()` for baseline/progressive/multi-scan,
+  sampling layouts and `scale()`.  A synthetic 4096x3072 4:2:0 baseline:
+  full decode peak RSS delta ~55.3 MB / 49.5 ms release; staged ~0.6 MB /
+  48.2 ms.  Progressive 2048x1536 release full 21.2 ms vs staged 13.3 ms;
+  progressive and multi-scan streams still retain coefficient planes until
+  EOI, and lossless staged decode rejects explicitly.  A 1 ms deadline on a
+  4000x3000 grayscale JPEG cancels after ~1.06 ms release.
+- **Thread-local scratch pool**: a 16 MB/buffer, 24 MB-retained (8 entries)
+  `ScratchPixmap` pool feeds axial/radial shading rasters, FreeType glyph RGBA
+  buffers (`GlyphBitmapRef` + `glyph_bitmap_mm_into`), tinted-image copies,
+  tiling cells, soft-mask/group/CMYK/stencil/stroke-clip temporaries.
+  Tests: render 123 default / 124 `freetype-text` + 12 DCT, freetype 8.
+- **Browser latency** after rebuilding/deploying wasm (headless worker
+  measurements during load ~9): page 175 cold click-to-visible **37.7 ms**
+  (text 45.1 ms), worker render 32.6 ms = display build 20.2 ms + raster
+  10.8 ms; scanned 331-page PDF page 2 visible **77.4 ms** (raster 71.3 ms).
+  The `wasm-opt -Oz` bundle is **15 MB** (shaping/VM additions included).
+- **Native Windows**: `cargo build --release --target
+  x86_64-pc-windows-gnu -p torcular-cli --bin torcular` now links to a 21 MB
+  PE32+ exe with a generated MinGW `libstdc++` import library (5933 exports
+  from `libstdc++-6.dll`); CI native jobs build the release CLI and run
+  content/render lib tests on `windows-latest`/`macos-latest` (local macOS
+  cross-check remains blocked by the missing Apple SDK).

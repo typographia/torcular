@@ -14,22 +14,24 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   （compute ~3-5×）。优先做瓦片间并行（`render` 内按 tile 分派），
   与性能 agent 的单算子优化互补；分工边界=他们改算子/缓存，并行
   调度留在本项。
-- [ ] **瓦片内取消**：单瓦片内 34s 巨图不可中断（`render_cancelled`
-  只在算子间检查）。大图解码内部需可分段查询取消标志；影响
-  translate-m4 的 verify_dual 门禁时长上限。
+- [x] **瓦片内取消**：`render_cancelled` 已贯穿图像解码/输出转换、掩码、
+  拉伸、混色、着色、平铺与路径构建；vendored `jpeg-decoder` 增加
+  `decode_with_bands`/取消回调，DCT 顺序基线按 64 行条带解码（峰值
+  解码内存 O(width)），codec 内部按 MCU 行/块轮询；JPX/JBIG2/CCITT
+  有前置/行级检查。剩余：渐进式 DCT 在 EOI 前仍保留 i16 系数面。
 - [ ] **WebGL2 瓦片合成器**（M5 遗留）：CPU 瓦片够用，高倍缩放滚动
   的帧率兜底。优先级低于前两项。
 
 ## P1 — 注释：只读 → 可写
 
-- [ ] **注释创建/编辑 API**（writer 侧）：pdfium 有完整
-  annotation-creation API、pdf.js 有 editor family。当前 torcular
-  只有读+渲染（含外观流）。最小面：FreeText/Text(Sticky)/Highlight/
-  Square/Circle 的创建 + /AP 生成（复用
-  `generated_annotation_appearance` 已有的 NeedAppearances 管线）。
-- [ ] **viewer 注释 UI**：sidebar 编辑器族（freetext/ink/stamp），
-  依赖上条 API。
-- [ ] XFDF 导入/导出（注释往返互操作，pdf.js 生态兼容面）。
+- [x] **注释创建/编辑 API**（writer 侧）：`add_*`/`edit_annotation` 覆盖
+  Highlight/Underline/Strikeout/Squiggly/Ink/FreeText/Caret/TextStamp/
+  Square/Circle，含 `/AP` 生成、Ink `/InkList` 几何、FreeText 边框/
+  背景/对齐/透明度与 `/DA`、缩略图缓存失效。
+- [x] **viewer 注释 UI**：侧栏与 draw 模式支持上述注释，本地文件默认
+  可编辑，URL 打开保持只读按需/分段（`?edit=1` 可编辑）。
+- [x] XFDF 导入/导出（字段级；`<annots>` 明确不支持）；注释编辑不
+  参与 XFDF 往返，保持 fields-only 回归测试。
 
 ## P1 — 持续安全时长
 
@@ -53,21 +55,28 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
 
 ## P2 — 功能边缘
 
-- [ ] 动态 XFA（静态包读取已有；pdf.js 同样不完整，按需评估）。
+- [~] 动态 XFA（静态包读取已有；pdf.js 同样不完整）：已加入纯 Rust
+  JS 对象模型、`xfa.form`/字段覆盖层、initialize/formReady/calculate
+  生命周期与校验/格式化写回（web/CLI）；FormCalc、完整 Acrobat API、
+  click/validate 触发与把脚本值写回 `/XFA` 仍开放。
 - [ ] 签名验证（pdf.js 无、pdfium 有基础 API；阅读器场景可缓）。
 - [ ] 长尾 PDF 2.0 特性：靠常驻 fuzz + 线上回流兜底（见 P1）。
 
 ## P3 — 分发与平台
 
 - [~] npm 发布（结构就绪：sdk/package.json + 一致性检查器；本地已
-  通过 `npm pack --dry-run`、`tsc 5.2.2 --strict` 与
-  `tools/sdk-consistency.py`；实际 publish 仍需目标 registry 与凭证）。
+  通过 `npm pack --dry-run`、`npm publish --dry-run`、`tsc 5.2.2 --strict`
+  与 `tools/sdk-consistency.py`；`repository.url` 已规范化为 npm 的
+  `git+https://...` 形式；实际 publish 仍需目标 registry 登录凭证）。
 - [~] Windows/macOS native 构建验证（浏览器场景被 wasm 绕过；
-  native 嵌入才需要）：Windows GNU 交叉
-  `cargo check --target x86_64-pc-windows-gnu -p torcular-cli --bin torcular`
-  通过（设 mingw CC/CXX/AR；默认 release 链接需 MinGW libstdc++ 导入库
-  或安装 g++）；CI 新增 `windows-latest`/`macos-latest` native job；
-  本地 macOS 交叉因缺少 Apple SDK 未通过。iOS/Android 同理更后。
+  native 嵌入才需要）：Windows GNU 交叉 `cargo check` 与默认
+  `cargo build --release --target x86_64-pc-windows-gnu -p torcular-cli
+  --bin torcular` 通过（设 mingw CC/CXX/AR；链接时用 dlltool 从
+  `libstdc++-6.dll` 生成的 5933 导出 `libstdc++.a` 导入库，因 rustc
+  不传 LIBRARY_PATH，可放入 link 搜索目录或 `-L native=`；产出 21MB
+  PE32+ exe）；CI `windows-latest`/`macos-latest` native job 执行
+  release CLI 构建与 content/render 库测试；本地 macOS 交叉因缺少
+  Apple SDK 未通过。iOS/Android 同理更后。
 - [ ] wasm 体积：10.0MB 偏大（pdf.js 核心 ~2-4MB）。可选项：
   freetype-hinting/cjk-bundled-fonts 已是 feature 关闭默认；
   进一步可做 wasm-opt LTO + 按需拆分 worker 包。

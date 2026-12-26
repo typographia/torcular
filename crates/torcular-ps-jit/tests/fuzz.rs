@@ -9,7 +9,7 @@ use torcular_content::ps_egraph::optimize_program;
 use torcular_content::ps_ir::PsProgram;
 use torcular_content::ps_vm::{
     compile_program, parse_ps_program, CodespaceRange, ContextRegister, FontMetrics, HostCommand,
-    HostRegister, RunOutcome, Value, Vm, VmMode,
+    HostRegister, ImageSpec, RunOutcome, Value, Vm, VmMode,
 };
 use torcular_ps_jit::{
     compile_ir, compile_ir_for_mode_with_fonts, compile_with_mode, context_register_addr,
@@ -413,6 +413,177 @@ fn jit_state_with_fonts(
         })
         .collect();
     (commands, host)
+}
+
+fn vm_image_state_with_input(
+    source: &str,
+    mode: VmMode,
+    input: f32,
+) -> (Vec<HostCommand>, Vm<()>, Vec<f32>) {
+    let tokens = parse_ps_program(source)
+        .unwrap_or_else(|error| panic!("parse image source failed: {error:?}\nsource: {source}"));
+    let program = compile_program(&tokens);
+    let mut vm = match mode {
+        VmMode::PostScript => Vm::<()>::default(),
+        VmMode::Type4 => Vm::new_type4(),
+    };
+    vm.push(Value::Number(input));
+    vm.push_compiled(program);
+    let outcome = vm.run().expect("run VM image program");
+    assert!(
+        matches!(outcome, RunOutcome::Completed | RunOutcome::PageBoundary),
+        "unexpected VM outcome {outcome:?} for {source}"
+    );
+    let commands = vm.host_commands().to_vec();
+    let host = HostRegister::ALL
+        .iter()
+        .map(|register| vm.read_host(*register))
+        .collect();
+    (commands, vm, host)
+}
+
+fn jit_image_state_with_input(
+    source: &str,
+    mode: VmMode,
+    input: f32,
+) -> (Vec<(u16, u16, [f32; 8])>, Vec<f32>, Vec<(u32, ImageSpec)>) {
+    let tokens = parse_ps_program(source).expect("parse image source");
+    let program = compile_program(&tokens);
+    let compiled = compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+        .unwrap_or_else(|error| panic!("compile image source {source}: {error}"));
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, ());
+    let linker = host_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .unwrap_or_else(|error| panic!("instantiate {source}: {error}"));
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    for register in [ContextRegister::MatrixA, ContextRegister::MatrixD] {
+        memory
+            .write(
+                &mut store,
+                context_register_addr(0, register) as usize,
+                &1.0f32.to_le_bytes(),
+            )
+            .unwrap();
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    assert_eq!(
+        eval.call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1),
+        )
+        .expect("eval"),
+        0,
+        "eval failed for {source} mode {mode:?}"
+    );
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    let command_count = u32::from_le_bytes(word);
+    let mut commands = Vec::with_capacity(command_count as usize);
+    for index in 0..command_count {
+        let base = host_command_addr(0, index) as usize;
+        memory.read(&store, base, &mut word).unwrap();
+        let header = u32::from_le_bytes(word);
+        let opcode = (header & 0xffff) as u16;
+        let argc = (header >> 16) as u16;
+        let mut args = [0.0f32; 8];
+        for (slot, value) in args.iter_mut().enumerate() {
+            let mut bytes = [0u8; 4];
+            memory
+                .read(&store, base + 4 + slot * 4, &mut bytes)
+                .unwrap();
+            *value = f32::from_le_bytes(bytes);
+        }
+        commands.push((opcode, argc, args));
+    }
+    let host = HostRegister::ALL
+        .iter()
+        .map(|register| {
+            let mut bytes = [0u8; 4];
+            memory
+                .read(
+                    &store,
+                    host_register_addr(0, *register) as usize,
+                    &mut bytes,
+                )
+                .unwrap();
+            f32::from_le_bytes(bytes)
+        })
+        .collect();
+    (commands, host, compiled.images)
+}
+
+fn assert_image_state_matches(source: &str, mode: VmMode, input: f32, case: usize) {
+    let (vm_commands, vm, vm_host) = vm_image_state_with_input(source, mode, input);
+    let (jit_commands, jit_host, images) = jit_image_state_with_input(source, mode, input);
+    let ids: Vec<u32> = images.iter().map(|(id, _)| *id).collect();
+    assert!(
+        ids.windows(2).all(|pair| pair[0] < pair[1]),
+        "case {case} mode {mode:?} image ids not strictly increasing: {ids:?}\nsource: {source}"
+    );
+    assert_eq!(
+        jit_commands.len(),
+        vm_commands.len(),
+        "case {case} mode {mode:?} command count\nsource: {source}"
+    );
+    for (index, (vm_command, jit_command)) in
+        vm_commands.iter().zip(jit_commands.iter()).enumerate()
+    {
+        assert_eq!(
+            jit_command.0, vm_command.opcode,
+            "case {case} mode {mode:?} command {index} opcode\nsource: {source}"
+        );
+        if vm_command.opcode == torcular_content::ps_vm::HostCommandOpcode::ShowImage as u16 {
+            let vm_id = vm_command.args[0] as u32;
+            let jit_id = jit_command.2[0] as u32;
+            let jit_spec = images
+                .iter()
+                .find(|(id, _)| *id == jit_id)
+                .map(|(_, spec)| spec)
+                .unwrap_or_else(|| panic!("missing baked image id {jit_id} for {source}"));
+            let vm_spec = vm
+                .image_spec(vm_id)
+                .unwrap_or_else(|| panic!("missing VM image id {vm_id} for {source}"));
+            assert_eq!(
+                jit_spec, vm_spec,
+                "case {case} mode {mode:?} command {index} image spec\nsource: {source}"
+            );
+            assert_eq!(
+                (1..8)
+                    .map(|slot| jit_command.2[slot].to_bits())
+                    .collect::<Vec<_>>(),
+                (1..8)
+                    .map(|slot| vm_command.args[slot].to_bits())
+                    .collect::<Vec<_>>(),
+                "case {case} mode {mode:?} command {index} image matrix\nsource: {source}"
+            );
+        } else {
+            assert_eq!(
+                jit_command.2.map(f32::to_bits),
+                vm_command.args.map(f32::to_bits),
+                "case {case} mode {mode:?} command {index} args\nsource: {source}"
+            );
+        }
+    }
+    for (register, (vm_value, jit_value)) in HostRegister::ALL
+        .iter()
+        .zip(vm_host.iter().zip(jit_host.iter()))
+    {
+        assert_eq!(
+            jit_value.to_bits(),
+            vm_value.to_bits(),
+            "case {case} mode {mode:?} register {register:?}\nsource: {source}"
+        );
+    }
 }
 
 fn runtime_setfont_command(rng: &mut Rng, target: u32, code: u32) -> String {
@@ -1861,6 +2032,66 @@ fn vm_and_jit_agree_on_large_font_width_tables() {
                 vm_value.to_bits(),
                 "case {case} mode {mode:?} register {register:?}\nsource: {source}"
             );
+        }
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_dynamic_image_shapes() {
+    let mut rng = Rng(0x4d3a_9f77_10c2_e5b8);
+    for case in 0..40 {
+        let width = 1 + rng.below(2);
+        let height = 1 + rng.below(2);
+        let bytes: Vec<u8> = (0..width * height).map(|_| rng.below(256) as u8).collect();
+        let data_hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let matrix: Vec<String> = (0..2)
+            .map(|_| {
+                let value = rng.below(9) as i32 - 4;
+                format!("{}", value as f32 * 0.5)
+            })
+            .collect();
+        let matrix_text = format!(
+            "[{} {} {} {} {} {}]",
+            matrix[0], matrix[1], matrix[1], matrix[0], matrix[1], matrix[0]
+        );
+        let dict_a = format!(
+            "<< /Width {width} /Height {height} /BitsPerComponent 8 /DataSource <{data_hex}> /ImageMatrix {matrix_text} >>"
+        );
+        let dict_b = format!(
+            "<< /Width {} /Height {height} /BitsPerComponent 8 /DataSource <{data_hex}> >>",
+            width + 1
+        );
+        let choice = rng.below(6);
+        let input = match choice {
+            0 => rng.below(2) as f32,
+            1 => rng.below(2) as f32,
+            2 => rng.below(2) as f32,
+            3 => rng.below(2) as f32,
+            4 => (1 + rng.below(3)) as f32,
+            _ => (1 + rng.below(3)) as f32,
+        };
+        let source = match choice {
+            0 => format!("[{dict_a} {dict_b}] exch get image"),
+            1 => format!(
+                "dup 0 gt {{ {dict_a} image }} {{ {dict_b} image }} ifelse"
+            ),
+            2 => format!(
+                "dup 0 gt {{ {dict_a} }} {{ {dict_b} }} ifelse image"
+            ),
+            3 => format!(
+                "/d {dict_a} def dup 0 gt {{ d /Width {} put d /DataSource <{}> put }} if d image",
+                width + 1,
+                data_hex
+            ),
+            4 => format!(
+                "/i 0 def dup {{ /i i 1 add def << /Width i 1 add /Height {height} /BitsPerComponent 8 /DataSource <{data_hex}> >> image }} repeat"
+            ),
+            _ => format!(
+                "/i 0 def dup {{ /i i 1 add def << /Width i 1 add /Height {height} /BitsPerComponent 8 /DataSource <{data_hex}> >> image exch 1 sub dup 0 le {{ pop exit }} if }} loop"
+            ),
+        };
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_image_state_matches(&source, mode, input, case);
         }
     }
 }

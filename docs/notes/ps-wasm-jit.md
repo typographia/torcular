@@ -623,13 +623,21 @@ Still open:
   tables copied through passive data segments (`SCRATCH_BYTES` is now 2.75 MiB,
   with `FONT_DATA_GLOBAL=7`, `IMAGE_COUNTER_GLOBAL=8`,
   `FONT_CODE_GLOBAL_BASE=9`, `DataCountSection`/`MemoryInit` and bulk-memory
-  enabled); runtime `define_font` changes and host image-decoder/rasterizer
-  hooks remain VM-only.  Statically known `image` dictionaries are baked;
-  bounded `repeat`/`loop` runtime images (stack-neutral/static-exit bodies),
-  bounded literal-recursion image dispatch, same-spec dynamic-procedure image
-  dispatch and arbitrary-stack/container runtime booleans (NaN-boxed tag type
-  0) now match VM; mutated runtime image dictionaries, differing image specs
-  at one sequential id, state-mutating/unresolved dynamic repeat bodies, and
-  the PostScript file-table host interface remain gaps (all 16 file operators
-  reject at compile time).
+  enabled).  Runtime `define_font` changes remain VM-only.  Image dictionaries
+  are now baked for static specs and for runtime alternatives selected by
+  array/dict indexing or conditionals; differing specs at one sequential id
+  get sorted distinct host image ids or runtime `Dynamic` dispatch keyed by a
+  canonical dict hash with context-matrix fallback, preserving image matrices
+  and state registers.  Bounded state-mutating `repeat`/`loop`/`for` bodies
+  bake per-execution image spec/matrix sequences and support runtime `exit`
+  targets (queue overflow returns `EVAL_ERROR_COMMAND_QUEUE`), and linear
+  `save`/`restore` image mutations merge.  Still rejected to VM: image fields
+  derived from unbounded runtime input, mixed scalar/non-dict alternatives,
+  images after dynamic-counter loops, and host image-decoder/rasterizer hooks
+  (VM `set_image_decoder` success path is tested; compiled modules state the
+  missing host import explicitly).  All 16 PostScript file operators reject at
+  compile time; the VM `FileTable` host API is public with wasm bindings, but
+  the JIT has no file-table import channel.  The workspace patch points
+  `jpeg-decoder` at `vendor/jpeg-decoder` for staged DCT decoding; this does
+  not alter the JIT ABI.
 - Full Ghostscript/PostScript remains out of scope.

@@ -359,3 +359,18 @@ All cargo commands ran under
 produce no clippy diagnostics.  The rest of `torcular-content` already had
 toolchain-version warnings under `-D warnings` before this branch.
 
+### Dynamic XFA script slice (2026-12-26)
+
+`torcular-xfa/src/script.rs` runs load-time JS events in the existing sandbox
+with a self-contained `xfa.form`/global field environment (`rawValue`,
+`formattedValue`, `value`, `isNull`, `resolveNode`, `xfa.host`), bounded
+sizes and deterministic skip records for FormCalc/host errors.  Lifecycle is
+`initialize` → `formReady` → `calculate` (up to 4 fixpoint passes); returned
+SOM-path values overlay layout/painter text, barcodes, checkboxes, lists and
+date fields via `XfaForm::with_field_values`/`layout_xfa_page_with_updates`.
+Web `xfa_run_load_scripts` uses the host provider or optional QuickJS.
+Rendering still never executes scripts implicitly; FormCalc, validate/click
+triggers, repeated-path collisions, `resetData` restoration and writing values
+back into `/XFA` packets remain open.  Tests: xfa 145, web 71/72 features,
+content forms 7 and xfa_page 25.
+

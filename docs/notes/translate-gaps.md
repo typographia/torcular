@@ -531,3 +531,22 @@ No P0/P1 item may remain open before the translation phase is called done.
 P2 items become the next dispatch wave after the write-back backbone is
 verified.  Every closure records its command, pixel-diff/IoU numbers and
 commit hash in this file.
+
+## M4 remaining-gap wave (2026-12-26)
+
+- `LayoutAnalysis` JSON (`torcular-layout/src/doc_ir/analysis.rs`) is applied
+  by `translate_dual_staged_with_analysis`/`translate_dual_with_layout` before
+  grid/unit association; it carries region/line/table/cell labels, synthesis
+  of OCR lines and table grids into the IR.  CLI accepts `--analysis FILE`.
+- Association `out_region` uses the actual placed output-line boxes
+  (`typeset.rs::output_lines_bbox` → `dual.rs`), clamped to the page and
+  falling back to the source region.
+- Reflow/default translation excludes over-graphic non-background lines and
+  emits anchored `mode:"over_graphic"` placements without painting white
+  covers; `--qa-ink` adds an opt-in bounded text-only ink coverage diagnostic.
+- Still open: TeX engine for `PhRender::Formula` + CDM gating, ORT-Web wasm /
+  native release sidecar channel, coverage gate v2; OCR inference remains
+  external (engine consumes the JSON contract).
+- Verification: layout 128 feature lib, write 299 lib (1 ignored), CLI 77
+  tests plus smoke `translate-dual --analysis`/`--stage pages --analysis` and
+  `--qa-ink`; temporary artifacts removed.

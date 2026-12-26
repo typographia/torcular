@@ -653,11 +653,46 @@ command-stream/register differential
 tests; Ghostscript core differential suite; perf-lint strict gate at 0
 violations.
 
-Open: remaining JIT runtime image/device forms (mutated runtime image
-dictionaries, differing image specs at the same sequential id, state-mutating
-or unresolved dynamic repeat bodies, host image-decoder/rasterizer hook,
-PostScript file-table host I/O); vertical glyph variants and complex shaping
-(Canvas2D run batching and glyph-metric text clip boxes are in place);
+Wave 3 (2026-12-26): closed JIT runtime image/repeat gaps — scanner hashes
+canonical runtime image dictionaries (nested dict/array/string/bool/name),
+merges conditional/dictionary-get alternatives and branch/save-restore state,
+assigns distinct host image ids when specs differ at one sequential site, and
+dispatches by dict hash or baked matrix; state-mutating bounded
+`repeat`/`loop`/`for` bodies bake per-execution specs and execute runtime
+`exit` targets (queue overflow stays `EVAL_ERROR_COMMAND_QUEUE`).  Host
+image-decoder/rasterizer hooks remain VM-only with an explicit JIT diagnostic.
+VM `FileTable` is now a public bounded host API (`define_file`, open/close,
+read/write/seek/positioned I/O, delete/rename, validation, standalone `PSFT`
+v1 codec) with wasm bindings; PDF forms lower once per invocation into VM
+procedure frames stored in `__torcular_pdf_forms /fN { ... }` and execute
+through ordinary `get exec` frames preserving `/Matrix`, BBox clip, `/Group`,
+`gsave`/`grestore` and resource scope, with depth-8/cycle rejection.
+Pure-Rust `rustybuzz` shaping is the default for page/rich text (Arabic
+joining, complex LTR, GPOS, RTL visual order) without native HarfBuzz, and
+1:1 vertical runs substitute `vert`/`vrt2` glyph ids while keeping `/W2`
+advances.  XFA gained a sandboxed JS event/field layer (`xfa.form`, global
+field values, load `initialize`→`formReady`→`calculate` fixpoint, SOM-path
+updates applied to layout/painter), AcroForm JS gained live field/doc/event
+objects and AF helpers with validate/format/calculate value write-back in web
+and CLI.  Translation M4 gained `LayoutAnalysis` JSON/OCR-line/table synthesis,
+real placed `out_region` association boxes, over-graphic line handling and an
+opt-in `--qa-ink` ink-coverage diagnostic.  PubSec now supports encrypted
+PKCS#8/PBES1/PBES2/PKCS#12/legacy PEM keys, PFX data/encryptedData/signed
+authSafe variants (RSA/EC signers), CMS OAEP and P-256/P-384 ECDH recipients,
+and AES/3DES/RC2/RC4 content ciphers; PFX `envelopedData` authSafe returns the
+external-recipient-key diagnostic.  DCT decoding is staged/cancellable through
+the vendored jpeg-decoder; render scratch buffers are pooled.  Verification:
+content 868 lib + 2/10/4/5/4 integration, ps-jit 70 eval + 20 fuzz, render
+123 default/124 `freetype-text` + 12 DCT, freetype 8, layout 128, write 299,
+js 13/28 qjs, xfa 145, cli 77 + integration, web 71/72 xfa+js-qjs, engine 5,
+perf-lint strict 0, sdk-consistency OK, tsc strict OK.
+
+Open: JIT still rejects image fields from unbounded runtime input, mixed
+scalar/non-dict alternatives, images after dynamic-counter control flow and
+host image-decoder hook; no JIT file-table import channel (VM supports it);
+form frames are not deduplicated across differing call-site CTM/resources and
+Type3 CharProcs remain inline-lowered; vertical complex/reordered shaping and
+mixed LTR+RTL show strings remain legacy (vertical GPOS metrics not applied);
 broader DisplayList/LayoutPage parity (VM text `LayoutPage`, top-level and cell
 text/non-text `DisplayList`, knockout + DeviceCMYK groups, `EndText` boundaries
 and FontMetrics metadata are in place; unsupported CMYK group combinations and
@@ -668,10 +703,9 @@ and `exit` inside `for`/`forall` now match Ghostscript,
 with additional `count`/`clear`/`mark`/array/dictionary capacity, bitwise
 `and`/`or`/`not`/`bitshift`, `cvr`, hex/octal string literals, nested
 array/dictionary values and nested `store` cases plus randomized negative
-half-integer `round` expressions)
-and the pre-existing Adobe PubSec encryption gate (now classified as
-`encryption-key-required` when references also fail without a key; CLI
-text/layout/render/xfa honor `--pubsec-key`).
+half-integer `round` expressions) and the pre-existing Adobe PubSec
+encryption gate (now also covering encrypted PEM/PFX/CMS recipients; remaining
+unsupported recipient/key-agreement types reject with explicit diagnostics).
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.
