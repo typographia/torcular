@@ -834,6 +834,7 @@
 - [x] AcroForm `doc.deletePages` / `doc.movePage`（2026-12-26）：JS 记录结构化 page_edits，web 待写回队列合并且 dirty，writer `write_with_document_state_and_info` 在保存前调用 `pages::remove_pages`/`move_pages` 并重排页面树/目标/页面标签；js 67 qjs、write 330（1 ignored）、web 100、perf-lint 0。
 - [x] XFA FormCalc `IsNull`（2026-12-26）：新增 `IsNull(value)` 仅对 Null 返回真（空串/0 为假）；xfa 182、web 100、perf-lint 0。
 - [x] XFA FormCalc `Format` 时间模式（2026-12-26）：`Format("HH:MM:SS"/"h:MM A", ms)` 路由到时间格式化（24/12 小时、分钟、秒、毫秒、AM/PM）；xfa 182、web 100、perf-lint 0。
+- [x] AcroForm `doc.newPage`（2026-12-26）：支持 `-1` 末尾或 0-based 指定位置插入空白页（默认 612×792，可指定宽高并校验），writer 新增 `pages::insert_blank_page` 重建页面树/目标/页面标签；js 67 qjs、write 330（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm `doc.setPageBoxes`（2026-12-26）：支持 Media/Crop/Trim/Bleed/Art 页面框范围设置，JS 归一化矩形并记录 page_box_edits，web 待写回队列合并且 `document_meta` 反映后续动作，writer `write_with_document_state_and_info` 写页面 `/MediaBox` 等；js 66 qjs、write 329（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm `doc.getPrintParams`（2026-12-26）：返回可修改的默认打印参数对象（printerName、页码范围、DPI、shrinkToFit 等）；js 63 qjs、perf-lint 0。
 - [x] AcroForm 文件相关 JS API effect 化（2026-12-26）：`doc.saveAs`、`importAnFDF`/`importAnXFDF`/`importXFAData`/`importTextData`、`exportAsText`、`addWatermarkFromFile`/`addWatermarkFromText`、`importIcon` 改为记录显式 effect（不读写文件）而非抛异常；js 64 qjs、perf-lint 0。
