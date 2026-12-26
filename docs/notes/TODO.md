@@ -831,7 +831,7 @@
 - [x] XFA FormCalc 法语区域名（2026-12-26）：`Num2Date`/`Format`/`Parse` 支持 `fr` 月份与星期全称/缩写（janvier…décembre、dimanche…samedi），按 `fr_FR`/`fr_CA` 图案输出；xfa 182、perf-lint 0（仅本轮 xfa/docs 文件）。
 - [x] XFA FormCalc 负数格式段（2026-12-26）：`Format` 模式按 `;` 分段，负值使用第二段输出绝对值格式（如 `$#,##0.00;($#,##0.00)` → `($1,234.56)`），零值可选第三段；xfa 182、web 100、perf-lint 0。
 - [x] PubSec AEAD / ECMQV 接收者（2026-12-26）：AES-GCM 128/192/256、AES-CCM 128/192/256 CMS 内容解密（非 96-bit nonce、CCM 7–13 字节 nonce、参数边界与常量时间 tag 校验）、P-521 ECMQV（MQVuserKeyingMaterial 共享密钥）、SEC1/PKCS#8 曲线提取与 Camellia-CBC/非支持曲线/ORI 明确诊断；新增 CMS fixture 与已知向量/篡改测试；content 916（pubsec 46）、engine 7、CLI pubsec 12、perf-lint 0。
-- [x] PubSec Camellia-CBC 内容加密（2026-12-26）：Camellia-128/192/256-CBC CMS 内容解密（PKCS#7 校验）、PFX 加密 authSafe 复用同一路径，PKCS#12 PBES2 `1.2.392.200011.61.1.1.1.{2,3,4}` IV/密钥长度解析与解密；更新合法 Camellia-256 夹具；content 916 / pubsec 46、perf-lint 0。
+- [x] PubSec Camellia-CBC 内容加密（2026-12-26）：Camellia-128/192/256-CBC CMS 内容解密（PKCS#7 校验）、PFX 加密 authSafe 复用同一路径，PKCS#12 PBES2 `1.2.392.200011.61.1.1.1.{2,3,4}` IV/密钥长度解析与解密，legacy PEM `Proc-Type` `CAMELLIA-{128,192,256}-CBC` DEK-Info 解密；更新合法 Camellia-256 CMS 夹具并新增 legacy PEM 夹具；content 916 / pubsec 46、perf-lint 0。
 - [x] AcroForm `doc.deletePages` / `doc.movePage`（2026-12-26）：JS 记录结构化 page_edits，web 待写回队列合并且 dirty，writer `write_with_document_state_and_info` 在保存前调用 `pages::remove_pages`/`move_pages` 并重排页面树/目标/页面标签；js 67 qjs、write 330（1 ignored）、web 100、perf-lint 0。
 - [x] XFA FormCalc `IsNull`（2026-12-26）：新增 `IsNull(value)` 仅对 Null 返回真（空串/0 为假）；xfa 182、web 100、perf-lint 0。
 - [x] XFA FormCalc `Format` 时间模式（2026-12-26）：`Format("HH:MM:SS"/"h:MM A", ms)` 路由到时间格式化（24/12 小时、分钟、秒、毫秒、AM/PM）；xfa 182、web 100、perf-lint 0。
