@@ -794,3 +794,4 @@
 - [x] XFA FormCalc 函数提升（2026-12-26）：顶层 `func` 预注册，支持定义前调用与互递归；xfa 181、perf-lint 0。
 - [x] AcroForm sub-8-bit PNG 图标（2026-12-26）：`decode_png` 支持 1/2/4-bit 灰度与索引（含 tRNS 透明与行尾填充、灰度按位深缩放），write 321（1 ignored）、perf-lint 0。
 - [x] AcroForm OCG 状态写回（2026-12-26）：JS `OCG.state` 可写并记录 `ActionResult.ocg_mutations`，web 队列合并后由 writer 更新 `/OCProperties` View/D 配置的 `/ON`/`/OFF` 并清理 `/AS` 覆盖；SDK `ActionRunResult.ocgMutations`；js 57 qjs、write 323、web 100（`xfa,js-qjs`）、tsc OK、perf-lint 0。
+- [x] XFA FormCalc 跨事件函数共享（2026-12-26）：一次脚本运行内 `formReady` 定义的函数可供后续 `calculate` 使用；xfa 182、perf-lint 0。
