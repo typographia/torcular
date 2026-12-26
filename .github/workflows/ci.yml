@@ -36,7 +36,7 @@ jobs:
       - name: System dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libharfbuzz-dev fonts-dejavu-core
+          sudo apt-get install -y libharfbuzz-dev fonts-dejavu-core libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
       - name: SDK npm package dry-run
         run: |
