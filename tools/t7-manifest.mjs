@@ -150,8 +150,28 @@ function renderFile(TorcularDocument, file, dpi, tile) {
 
 function compareManifest(expected, actual) {
   const failures = [];
+  if (expected === null || typeof expected !== 'object' || !Array.isArray(expected.files)) {
+    return ['malformed manifest: expected an object with a files array'];
+  }
   if (expected.schema !== SCHEMA) {
     failures.push(`manifest schema ${expected.schema} != ${SCHEMA}`);
+  }
+  if (
+    typeof expected.dpi !== 'number' ||
+    typeof expected.tile !== 'number' ||
+    typeof expected.wasm_sha256 !== 'string' ||
+    expected.files.some(
+      (entry) =>
+        entry === null ||
+        typeof entry !== 'object' ||
+        typeof entry.file !== 'string' ||
+        !Array.isArray(entry.pages) ||
+        entry.pages.some(
+          (page) => page === null || typeof page !== 'object' || typeof page.sha256 !== 'string',
+        ),
+    )
+  ) {
+    return ['malformed manifest: invalid settings, wasm hash or page entries'];
   }
   if (expected.wasm_sha256 !== actual.wasm_sha256) {
     failures.push(
