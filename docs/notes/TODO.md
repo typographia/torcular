@@ -846,6 +846,7 @@
 - [x] AcroForm `doc.getAnnots` 注释上下文（2026-12-26）：`AnnotInfo` 注入 JS 事件（page/subtype/rect/contents/author/name/flags/颜色/边框/quadPoints），`doc.getAnnots()` 支持全部/页码/`{nPage}` 过滤并暴露 hidden/print/noView/readOnly 等标志；web 按脚本关键字注入注释数据；js 71 qjs、web 101、perf-lint 0。
 - [x] AcroForm `doc.addField` 新建字段（2026-12-26）：JS 创建运行时字段（text/checkbox/radio/pushbutton/combobox/listbox/signature，页/矩形校验与坐标对象）、记录 `add_field` mutation；writer 生成 widget 字典、注册 AcroForm `/Fields`、页面 `/Annots` 与 `/DR /Helv` 字体资源并支持随后赋值；web 待写回字段列表合成新字段与保存；js 72 qjs、write 333（1 ignored）、web 102、perf-lint 0。
 - [x] AcroForm 16-bit JPEG 图标（2026-12-26）：writer 检测 JPEG SOF 精度，16-bit/高精度 lossless 图标解码为 16-bit big-endian 原始样本并嵌入 `/BitsPerComponent 16` Flate 图像（Gray/RGB/CMYK）；write 334（1 ignored）、perf-lint 0。
+- [x] 16-bit lossless 灰度 JPEG 渲染（2026-12-26）：`append_dct_rgba_band` 接受 jpeg-decoder `L16` 原生端序样本，取高 8 位生成灰度 RGBA；新增 1×1 16-bit lossless JPEG 解码回归；render dct_stage 18 项、perf-lint 0。
 - [x] AcroForm `doc.setPageBoxes`（2026-12-26）：支持 Media/Crop/Trim/Bleed/Art 页面框范围设置，JS 归一化矩形并记录 page_box_edits，web 待写回队列合并且 `document_meta` 反映后续动作，writer `write_with_document_state_and_info` 写页面 `/MediaBox` 等；js 66 qjs、write 329（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm `doc.getPrintParams`（2026-12-26）：返回可修改的默认打印参数对象（printerName、页码范围、DPI、shrinkToFit 等）；js 63 qjs、perf-lint 0。
 - [x] AcroForm 文件相关 JS API effect 化（2026-12-26）：`doc.saveAs`、`importAnFDF`/`importAnXFDF`/`importXFAData`/`importTextData`、`exportAsText`、`addWatermarkFromFile`/`addWatermarkFromText`、`importIcon` 改为记录显式 effect（不读写文件）而非抛异常；js 64 qjs、perf-lint 0。
