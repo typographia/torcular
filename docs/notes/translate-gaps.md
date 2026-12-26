@@ -544,6 +544,13 @@ commit hash in this file.
 - Reflow/default translation excludes over-graphic non-background lines and
   emits anchored `mode:"over_graphic"` placements without painting white
   covers; `--qa-ink` adds an opt-in bounded text-only ink coverage diagnostic.
+- Native `torcular layout detect` now exports the portable translation
+  contract directly: `--analysis-out FILE` converts its top-left detector
+  regions into bottom-left page-point `LayoutAnalysis` (`AnalyzedRegion`
+  with y flip, page clamp, reading order and confidence), so the same model
+  output can feed `translate-dual --analysis` without a hand-written adapter;
+  the stale `layout-head` feature import of the removed `open_document`
+  helper is fixed and the feature now `cargo check`s.
 - Still open: TeX engine for `PhRender::Formula` + CDM gating and ORT-Web
   wasm / native release sidecar channel; OCR inference remains external
   (engine consumes the JSON contract).  Coverage gate v2 is now in
