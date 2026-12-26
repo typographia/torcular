@@ -876,7 +876,7 @@ float/CMYK-group links bypass the 8-bit memo cache; wasm worker cross-thread
 cancellation remains host/UI work; remaining AcroForm gaps (buttonImportIcon still does not import/replace
 file-path imports and 16-bit JPEG artwork remain unsupported (inline object/data-URI artwork is accepted), complete
 Acrobat UI scripting API, Boa fallback) and exotic XFA FormCalc
-functions/timezone rendering (`Eval`/`Parse`/`Encode`/`Decode`/`Unit*`/
+functions/timezone rendering (`Eval`/`Parse`/`Encode`/`Decode`/`Unit*`/`JSON`/
 `Uuid` and bounded loops are now closed; remaining UTC-only timezone,
 `do`/`throw`, cross-script function definitions, transient unsupported
 encodings; rendering still intentionally does not execute scripts implicitly);
