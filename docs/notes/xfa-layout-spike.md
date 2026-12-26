@@ -396,10 +396,13 @@ mouse/change triggers and layout updates remain explicit APIs.  Wave 8 adds
 bounded `Eval`/`Parse`, `Encode`/`Decode` (URL/HTML/XML plus Base64/Hex),
 `UnitType`/`UnitValue`, deterministic v4-shaped `Uuid`, local `var`, bounded
 `for`/`while` (1024 iterations) with `break`/`continue`/`elseif`/multiline
-headers, and `Eval` recursion depth 8.  Remaining limits: UTC-only timezone
-semantics, deterministic (non-crypto) `Uuid`, `Parse` date/numeric pattern
-subset, unsupported JSON Encode selector, `foreach`/user functions/`do`/
-`return`/`exit`/`throw`, and the default native clock reading the wall clock.
-Tests: xfa 178, web 98 `xfa,js-qjs` features, content lib 904, CLI 110 with
-`layout-head` + integration.
+headers, and `Eval` recursion depth 8.  Wave 9 adds the defaulted
+`XfaScriptHost::formcalc_timezone_offset_minutes()` hook (default UTC,
+-840..=840), localized Date()/Time() with rollover, GMT±HH:MM zoned
+formatting, Num2GMTime/Time2Num/IsoTime2Num timezone handling, bounded
+`foreach`, and script `return`/`exit`.  Remaining limits: deterministic
+(non-crypto) `Uuid`, `Parse` date/numeric pattern subset, unsupported JSON
+Encode selector, user functions/`do`/`throw`, and the default native clock
+reading the wall clock.  Tests: xfa 180, web 98 `xfa,js-qjs` features, content
+lib 905, CLI 110 with `layout-head` + integration.
 
