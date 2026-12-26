@@ -822,13 +822,13 @@ progressive/multi-scan DCT still retains full-resolution i16 coefficient planes
 until EOI and caps below the 1/8 scale fall back to 1/8 plus box downsample
 (lossless JPEG scaling is rejected); ICC LUT misses (unique photo colours) and
 float/CMYK-group links bypass the 8-bit memo cache; wasm worker cross-thread
-cancellation remains host/UI work; remaining AcroForm gaps (complete Acrobat scripting
-API such as `buttonImportIcon` effects, CMYK/interlaced/16-bit icon artwork,
-checkbox/radio state appearance regeneration, Boa fallback) and exotic XFA
-FormCalc functions/timezone rendering/complete Acrobat UI scripting API
-(finance/date-time/clock builtins, explicit HTTP policy hook, per-instance
-template scripts are closed; rendering still intentionally does not execute
-scripts implicitly);
+cancellation remains host/UI work; remaining AcroForm gaps (buttonImportIcon still does not import/replace
+icons, 16-bit JPEG and sub-8-bit PNG artwork remain rejected, complete
+Acrobat UI scripting API, Boa fallback) and exotic XFA FormCalc
+functions/timezone rendering (`Eval`/`Parse`/`Encode`/`Decode`/`Unit*`/
+`Uuid` and bounded loops are now closed; remaining UTC-only timezone,
+`foreach`/user functions/`do`/`return`/`exit`/`throw`, transient unsupported
+encodings; rendering still intentionally does not execute scripts implicitly);
 non-DeviceCMYK marks in CMYK groups intentionally fall back to the normal
 group path; translation TeX engine/CDM gating and ORT-Web wasm / release
 sidecar channel; broader Ghostscript differential/fuzz coverage (the expanded
