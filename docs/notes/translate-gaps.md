@@ -552,7 +552,10 @@ commit hash in this file.
   `vision_footnote` are mapped by `class_for_label`), so the same model
   output can feed `translate-dual --analysis` without a hand-written adapter;
   the stale `layout-head` feature import of the removed `open_document`
-  helper is fixed and the feature now `cargo check`s.
+  helper is fixed and the feature now `cargo check`s.  Smoke-tested end to end:
+  `layout detect --analysis-out` with `doclayoutv3.onnx` on `tricky.pdf`
+  produced the converted `paragraph_title` region, and `translate-dual
+  --analysis` consumed it (`2 pages, 2 paragraphs translated, 0 overflowed`).
 - Still open: TeX engine for `PhRender::Formula` + CDM gating and ORT-Web
   wasm / native release sidecar channel; OCR inference remains external
   (engine consumes the JSON contract).  Coverage gate v2 is now in
