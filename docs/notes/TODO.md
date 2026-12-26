@@ -808,3 +808,4 @@
 - [x] AcroForm `radiosInUnison` / `commitOnSelChange`（2026-12-26）：JS 字段属性读写 `/Ff` 位 25/26 并写回 flags mutation；js 25/58 qjs、web 100、perf-lint 0。
 - [x] 翻译 shaped 文本：加入阿拉伯连接形（2026-12-26）：`shape_ligature_run` 接受严格递减 cluster 的 RTL run（零 placement），writer 输出 shaped GID、cluster ToUnicode 与 TJ 调整；覆盖 lam-alef 连字；write 324（1 ignored）、perf-lint 0。
 - [x] AcroForm `field.doc`（2026-12-26）：字段对象暴露所属 `doc` 引用；js 25/58 qjs、perf-lint 0。
+- [x] AcroForm `userName` / `submitName`（2026-12-26）：读取继承 `/TU` `/TM`，字段对象读写并写回 mutation，writer 写/清 `/TU` `/TM`，SDK `formFields()` 返回 `userName`/`submitName`；content 910、js 58 qjs、write 325（1 ignored）、web 100、perf-lint 0。
