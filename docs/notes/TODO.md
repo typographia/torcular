@@ -807,3 +807,4 @@
 - [x] AcroForm `field.rect`（2026-12-26）：`FieldEntry.rect` 注入 PDF 用户空间 `[left,bottom,right,top]`，JS 字段对象只读返回副本（未知为 null）；js 25/58 qjs、web 100、perf-lint 0。
 - [x] AcroForm `radiosInUnison` / `commitOnSelChange`（2026-12-26）：JS 字段属性读写 `/Ff` 位 25/26 并写回 flags mutation；js 25/58 qjs、web 100、perf-lint 0。
 - [x] 翻译 shaped 文本：加入阿拉伯连接形（2026-12-26）：`shape_ligature_run` 接受严格递减 cluster 的 RTL run（零 placement），writer 输出 shaped GID、cluster ToUnicode 与 TJ 调整；覆盖 lam-alef 连字；write 324（1 ignored）、perf-lint 0。
+- [x] AcroForm `field.doc`（2026-12-26）：字段对象暴露所属 `doc` 引用；js 25/58 qjs、perf-lint 0。
