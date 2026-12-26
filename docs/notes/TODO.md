@@ -801,3 +801,4 @@
 - [x] AcroForm `buttonImportIcon` 内联图标（2026-12-26）：对象或 data URI 经现有 icon artwork 管线导入并写回，路径字符串保留 unsupported effect；js 57 qjs、perf-lint 0。
 - [x] AcroForm `doc.getPageLabel`（2026-12-26）：`DocumentMeta.page_labels` 注入 `/PageLabels` 有效标签（缺省数字），支持 0-based 数值与 `{nPage}` 参数，越界返回 null；js 25/58 qjs、web 100、perf-lint 0。
 - [x] AcroForm `doc.getPageRotation`（2026-12-26）：`DocumentMeta.page_rotations` 注入每页 `/Rotate`（0/90/180/270），支持可省略页码、数值与 `{nPage}` 参数；js 25/58 qjs、web 100、perf-lint 0。
+- [x] PubSec KEK 标识选择（2026-12-26）：content `unlock_pubsec_with_kek_id`、engine `OpenOptions.pubsec_recipient_kek_id`、CLI `--pubsec-recipient-kek-id HEX`；content PubSec 41、engine 7、CLI pubsec 12、perf-lint 0。

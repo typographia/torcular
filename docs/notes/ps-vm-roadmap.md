@@ -843,7 +843,7 @@ wrap/wrap-pad, CMS3DESwrap, CMSRC2wrap) and PasswordRecipientInfo (PBKDF2
 SHA-1/224/256/384/512 with bounded iterations/salt/keyLength and RFC 3211
 id-alg-PWRI-KEK double-CBC), with engine `OpenOptions.pubsec_recipient_kek` /
 `pubsec_recipient_password` and CLI `--pubsec-recipient-kek` /
-`--pubsec-recipient-password`; fixtures include OpenSSL-generated CMS and
+`--pubsec-recipient-kek-id` (hex) / `--pubsec-recipient-password`; fixtures include OpenSSL-generated CMS and
 encrypted PDFs (content 910, engine 7, CLI pubsec 11).  XFA adds host timezone
 offset hooks with localized Date/Time rollover and bounded foreach/return/exit
 (xfa 180).  XFA FormCalc adds user-defined functions with parameters, hoisting
@@ -891,7 +891,7 @@ hex/octal string literals, nested array/dictionary values and nested `store`
 cases plus randomized negative half-integer `round` expressions) and the pre-existing Adobe PubSec encryption gate (P-521 ECDH is now supported;
 remaining non-NIST curves, OtherRecipientInfo kinds and
 AES-GCM/CCM/Camellia reject with explicit diagnostics; PBKDF2 salt only
-`specified`, CLI KEK selection is raw bytes).  AcroForm remaining gaps include
+`specified`).  AcroForm remaining gaps include
 page-word quads being word-level axis-aligned boxes and no Boa fallback.
 
 Next: close remaining engine gaps in the order above; resolve/document the
