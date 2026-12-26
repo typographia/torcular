@@ -163,6 +163,16 @@ than 8.  A solid-colour image (`bug_1646.pdf`) matches exactly; a 5000×4500
 photo downsampled to 200×200 does not, because pdfium/mutool apply their own
 image filtering.  That is why the text mask and tolerance tiers exist.
 
+`tools/t7-manifest.sh` / `tools/t7-manifest.mjs` is the T7 hash manifest
+gate.  The shell wrapper builds the canonical node-target wasm32 CPU module
+(or reuses `target/wasm-bench-node`) and the Node tool rasterises each page
+through `render_tile` on a fixed tile grid, recording SHA-256 over the page
+dimensions and RGBA tile bytes plus the canonical wasm module hash.  Run
+`tools/t7-manifest.sh --out manifest.json file.pdf ...` to record and
+`tools/t7-manifest.sh --check manifest.json file.pdf ...` to verify; a
+changed wasm module, dpi/tile setting, page size or raster byte fails with
+exit 1.  Manifests contain no timestamps or platform metadata.
+
 ## Writer round-trip
 
 For every C0–C3 sample:

@@ -127,7 +127,7 @@
 - [x] P1（parser/writer，2026-12-03 复核）：xref free/generation（P2）、签名 `/Contents` 保持密文（P3）、增量 header 基址（P4）、恢复跳过流内 trailer（P6）、xref stream trailer 恢复（P7）均已由后续切片关闭；保留 bug_782596/828049 两条 crash 容忍项见下。
 - [x] P1（layout）：合成空格窗口 [0.102, 0.6]·fontSize（D16，2026-11-09）
 - [x] P2（2026-12-03）：`tools/spec-status.py --strict` 为 implemented 121 / partial 0 / missing 0 / violated 0；无剩余 partial 规则。
-- [ ] TODO：T7 hash manifest
+- [x] TODO（2026-12-26）：T7 hash manifest——`tools/t7-manifest.sh`（canonical node-target wasm32 构建/复用）与 `tools/t7-manifest.mjs` 固定 tile 栅格顺序，记录 wasm 模块 SHA-256 与逐页尺寸/RGBA tile 字节 SHA-256，无时间戳/平台元数据；`--check` 校验 wasm、dpi/tile、页尺寸与像素哈希（失配退出 1）；已用 `hello_world_rotated.pdf` 验证生成/复验/篡改/设置不一致/多余文件路径。
 - [x] M4：标准 Helvetica overlay 按 WinAnsi/CP1252 单字节编码，非覆盖字符明确报错
 - [x] 参考集：pdfcraft 更新到 `0839c1e`（行为参考，几何/文本仍以 pdfium/pdf.js 为准）
 - [x] M2：blend mode 按图形状态逐操作合成；`xfermodes*.pdf` 与 pdfium 一致
