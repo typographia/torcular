@@ -59,6 +59,8 @@ pub struct OpenOptions {
     pub pubsec_recipient_key_password: Option<String>,
     /// Raw symmetric KEK bytes for KEKRecipientInfo CMS recipients.
     pub pubsec_recipient_kek: Option<Vec<u8>>,
+    /// Optional KEK identifier selecting one KEKRecipientInfo entry.
+    pub pubsec_recipient_kek_id: Option<Vec<u8>>,
     /// Password for PasswordRecipientInfo CMS recipients.
     pub pubsec_recipient_password: Option<String>,
 }
@@ -628,7 +630,11 @@ fn unlock_pubsec_file_key(
             ),
         }
     } else if let Some(kek) = options.pubsec_recipient_kek.as_deref() {
-        torcular_content::pubsec::unlock_pubsec_with_kek(file, kek)
+        torcular_content::pubsec::unlock_pubsec_with_kek_id(
+            file,
+            kek,
+            options.pubsec_recipient_kek_id.as_deref(),
+        )
     } else if let Some(password) = options.pubsec_recipient_password.as_deref() {
         torcular_content::pubsec::unlock_pubsec_with_password_recipient(file, password)
     } else {
@@ -740,6 +746,24 @@ fn open_with_pubsec_kek_and_password_recipient() {
     let lazy = Document::open_path_lazy(root.join("pubsec_s5_kek.pdf"), &options)
         .expect("lazy kek pubsec");
     assert_eq!(lazy.page_count(), 1);
+    let by_id = OpenOptions {
+        pubsec_recipient_kek: options.pubsec_recipient_kek.clone(),
+        pubsec_recipient_kek_id: Some(vec![0, 1]),
+        ..OpenOptions::default()
+    };
+    let keyed = Document::open_path_lazy(root.join("pubsec_s5_kek.pdf"), &by_id)
+        .expect("lazy kek pubsec by id");
+    assert_eq!(keyed.page_count(), 1);
+    let wrong_id = OpenOptions {
+        pubsec_recipient_kek: options.pubsec_recipient_kek.clone(),
+        pubsec_recipient_kek_id: Some(vec![0, 2]),
+        ..OpenOptions::default()
+    };
+    let error = match Document::open_with(kek_bytes, &wrong_id) {
+        Ok(_) => panic!("wrong KEK identifier must not open the document"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("KEK identifier"), "{error}");
 
     let pwri_path = root.join("pubsec_s5_pwri.pdf");
     let pwri_bytes = std::fs::read(&pwri_path).expect("fixture");
