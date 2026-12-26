@@ -810,3 +810,4 @@
 - [x] AcroForm `field.doc`（2026-12-26）：字段对象暴露所属 `doc` 引用；js 25/58 qjs、perf-lint 0。
 - [x] AcroForm `userName` / `submitName`（2026-12-26）：读取继承 `/TU` `/TM`，字段对象读写并写回 mutation，writer 写/清 `/TU` `/TM`，SDK `formFields()` 返回 `userName`/`submitName`；content 910、js 58 qjs、write 325（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm 字段类型谓词（2026-12-26）：JS 字段/控件对象暴露只读 `isText`/`isButton`/`isPushButton`/`isRadioButton`/`isCheckBox`/`isCombo`/`isListBox`/`isSignature`（按 kind 与 `/Ff` 位 15/16 计算）；js 59 qjs、perf-lint 0。
+- [x] 注释边框数据（2026-12-26）：`Annotation` 提取 `/BS` `/Border` 的宽度、风格、dash 与圆角半径，web `annotations()`/SDK 暴露 `borderWidth`/`borderStyle`/`borderDash`/`borderRadii`，`pdfjs-compat.js` 映射到 pdf.js `borderStyle`；content 910、web 100、perf-lint 0。

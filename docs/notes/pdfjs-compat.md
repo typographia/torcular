@@ -85,10 +85,11 @@ Apache-2.0), `annotation_highlight.pdf` and `annotation_freetext.pdf`
   Torcular's item layer rather than reproducing pdf.js's exact chunk flush
   decisions; the verification checks shape/heading item rather than full
   text equality.
-- `getAnnotations()` supplies pdf.js's core and widget fields; `borderStyle`
-  is a default approximation (Torcular's annotation-data API does not expose
-  `/BS` width/style/dash yet) and destination arrays carry the page ref plus
-  a `Fit` destination rather than pdf.js's full `XYZ` target.
+- `getAnnotations()` supplies pdf.js's core and widget fields; annotation
+  border data now exposes `/BS` `/Border` width/style/dash/radii and
+  `pdfjs-compat.js` maps them to pdf.js `borderStyle`; destination arrays
+  still carry the page ref plus a `Fit` destination rather than pdf.js's full
+  `XYZ` target.
 - `getDestination(id)`, optional-content config, outlines' full destination
   coordinates, and annotation-authoring/annotation-layer DOM APIs are not
   implemented by this compatibility layer.
