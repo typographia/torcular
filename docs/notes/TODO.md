@@ -827,3 +827,4 @@
 - [x] AcroForm `doc.getPrintParams`（2026-12-26）：返回可修改的默认打印参数对象（printerName、页码范围、DPI、shrinkToFit 等）；js 63 qjs、perf-lint 0。
 - [x] AcroForm 文件相关 JS API effect 化（2026-12-26）：`doc.saveAs`、`importAnFDF`/`importAnXFDF`/`importXFAData`/`importTextData`、`exportAsText`、`addWatermarkFromFile`/`addWatermarkFromText`、`importIcon` 改为记录显式 effect（不读写文件）而非抛异常；js 64 qjs、perf-lint 0。
 - [x] AcroForm app/数据对象文件 API effect 化（2026-12-26）：`app.browseForDoc`/`openFDF`/`newFDF`/`mailGetAddrs`/`loadPolicyFile`/`openDataObject` 与 `doc.importDataObject`/`getDataObjectContents`/`openDataObject` 改为显式 effect（不读写文件/数据对象）；js 64 qjs、perf-lint 0。
+- [x] 剩余文件/模板 JS API effect 化（2026-12-26）：`app.openDoc`/`newDoc` 与 `doc.getIcon`/`getSound`/`importSound`/`getTemplate`/`addWeblinks` 改为显式 effect 并返回空结果，unsupported 仅保留结构变更类方法；js 64 qjs、perf-lint 0。
