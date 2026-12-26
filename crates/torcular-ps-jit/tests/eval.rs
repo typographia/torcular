@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use torcular_content::ps_vm::{
@@ -16,6 +18,11 @@ use torcular_ps_jit::{
     text_presence_addr, CompileOptions, Compiled, Error, MemoryMode, EVAL_ERROR_COMMAND_QUEUE,
     EVAL_ERROR_RECURSION_DEPTH, EVAL_ERROR_TYPE, EVAL_ERROR_UNDEFINED, INPUT_OFFSET,
     JIT_HOST_COMMAND_CAPACITY, OUTPUT_OFFSET, SCRATCH_BYTES,
+};
+use torcular_ps_jit::{
+    compile_ir_with_compile_options_fonts_and_decoder, PsJitHost, EVAL_ERROR_HOST_PROTOCOL,
+    EVAL_ERROR_IMAGE_DECODE, EVAL_ERROR_INVALID_ACCESS, EVAL_ERROR_LIMIT, EVAL_ERROR_RANGE,
+    HOST_FILE_OP_IMPORT, HOST_IMAGE_DECODE_IMPORT,
 };
 
 fn host_linker(engine: &wasmi::Engine) -> wasmi::Linker<()> {
@@ -1744,7 +1751,7 @@ fn compile_options_and_page_content_preserve_postscript_protocol() {
     let decoded = PageContent::decode(&content.encode().expect("encode")).expect("decode");
     assert_eq!(decoded.mode(), VmMode::PostScript);
     let lazy = PageContent::from_jit_with_mode(
-        decoded.program().clone(),
+        decoded.shared_program(),
         decoded.context().clone(),
         JitPageState::new(1, 1, false, None).expect("lazy JIT state"),
         VmMode::PostScript,
@@ -3907,4 +3914,890 @@ fn host_image_decoder_hook_is_vm_only_diagnostic() {
             other => panic!("expected host-decoder rejection in {mode:?}: {other:?}"),
         }
     }
+}
+
+type HostedState = Rc<RefCell<PsJitHost>>;
+
+fn host_linker_with_state(engine: &wasmi::Engine) -> wasmi::Linker<HostedState> {
+    let mut linker = wasmi::Linker::new(engine);
+    linker
+        .func_wrap("env", "sin", |_: wasmi::Caller<'_, HostedState>, x: f32| {
+            x.sin()
+        })
+        .unwrap();
+    linker
+        .func_wrap("env", "cos", |_: wasmi::Caller<'_, HostedState>, x: f32| {
+            x.cos()
+        })
+        .unwrap();
+    linker
+        .func_wrap("env", "ln", |_: wasmi::Caller<'_, HostedState>, x: f32| {
+            x.ln()
+        })
+        .unwrap();
+    linker
+        .func_wrap("env", "log", |_: wasmi::Caller<'_, HostedState>, x: f32| {
+            x.log10()
+        })
+        .unwrap();
+    linker
+        .func_wrap("env", "exp", |_: wasmi::Caller<'_, HostedState>, x: f32| {
+            x.exp()
+        })
+        .unwrap();
+    linker
+        .func_wrap(
+            "env",
+            "atan2",
+            |_: wasmi::Caller<'_, HostedState>, y: f32, x: f32| y.atan2(x),
+        )
+        .unwrap();
+    linker
+        .func_wrap(
+            "env",
+            "pow",
+            |_: wasmi::Caller<'_, HostedState>, a: f32, b: f32| a.powf(b),
+        )
+        .unwrap();
+    linker
+        .func_wrap(
+            "env",
+            HOST_IMAGE_DECODE_IMPORT,
+            |mut caller: wasmi::Caller<'_, HostedState>,
+             scratch: i32,
+             dict_word: i32,
+             out_ptr: i32|
+             -> i32 {
+                let host = Rc::clone(caller.data());
+                let memory = caller
+                    .get_export("memory")
+                    .and_then(wasmi::Extern::into_memory)
+                    .expect("hosted memory");
+                let memory = memory.data_mut(&mut caller);
+                let result = host.borrow_mut().call_image_decode(
+                    memory,
+                    scratch as u32,
+                    dict_word as u32,
+                    out_ptr as u32,
+                );
+                result
+            },
+        )
+        .unwrap();
+    linker
+        .func_wrap(
+            "env",
+            HOST_FILE_OP_IMPORT,
+            |mut caller: wasmi::Caller<'_, HostedState>,
+             scratch: i32,
+             op: i32,
+             a: i32,
+             b: i32,
+             out_ptr: i32,
+             out_cap: i32|
+             -> i32 {
+                let host = Rc::clone(caller.data());
+                let memory = caller
+                    .get_export("memory")
+                    .and_then(wasmi::Extern::into_memory)
+                    .expect("hosted memory");
+                let memory = memory.data_mut(&mut caller);
+                let result = host.borrow_mut().call_file_op(
+                    memory,
+                    scratch as u32,
+                    op as u32,
+                    a as u32,
+                    b as u32,
+                    out_ptr as u32,
+                    out_cap as u32,
+                );
+                result
+            },
+        )
+        .unwrap();
+    linker
+}
+
+fn run_hosted(
+    compiled: &Compiled,
+    inputs: usize,
+    outputs: usize,
+    data: &[f32],
+    host: &HostedState,
+    context: Option<&ContextRegisters>,
+) -> (i32, Vec<f32>, Vec<(u16, u16, [f32; 8])>) {
+    assert_eq!(data.len() % inputs, 0);
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid wasm");
+    let mut store = wasmi::Store::new(&engine, Rc::clone(host));
+    let linker = host_linker_with_state(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate hosted");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    if let Some(context) = context {
+        for register in ContextRegister::ALL {
+            memory
+                .write(
+                    &mut store,
+                    context_register_addr(0, register) as usize,
+                    &context.read(register).to_le_bytes(),
+                )
+                .unwrap();
+        }
+    }
+    let mut input_bytes = Vec::with_capacity(data.len() * 4);
+    for value in data {
+        input_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input_bytes)
+        .unwrap();
+    let count = (data.len() / inputs) as i32;
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    let status = eval
+        .call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, count),
+        )
+        .expect("eval call");
+    let mut output_bytes = vec![0u8; count as usize * outputs * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
+        .unwrap();
+    let values = output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect();
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    let command_count = u32::from_le_bytes(word);
+    let mut commands = Vec::new();
+    for index in 0..command_count {
+        let mut bytes = [0u8; 40];
+        memory
+            .read(&store, host_command_addr(0, index) as usize, &mut bytes)
+            .unwrap();
+        let opcode = u16::from_le_bytes([bytes[0], bytes[1]]);
+        let argc = u16::from_le_bytes([bytes[2], bytes[3]]);
+        let mut args = [0.0f32; 8];
+        for (slot, arg) in args.iter_mut().enumerate() {
+            let start = 4 + slot * 4;
+            *arg = f32::from_le_bytes([
+                bytes[start],
+                bytes[start + 1],
+                bytes[start + 2],
+                bytes[start + 3],
+            ]);
+        }
+        commands.push((opcode, argc, args));
+    }
+    (status, values, commands)
+}
+
+fn compiled_view(compiled: &Compiled) -> PsJitHost {
+    PsJitHost::new(compiled.images.clone(), compiled.names.clone())
+}
+
+#[test]
+fn host_image_decoder_compile_hook_bakes_and_preserves_import_abi() {
+    let source = "<< /OnlyHostDecoder 1 >> image";
+    let tokens = parse_ps_program(source).expect("parse host image source");
+    let program = compile_program(&tokens);
+    let expected = ImageSpec {
+        width: 2,
+        height: 1,
+        components: 1,
+        filter: ImageFilter::Raw,
+        data: vec![7, 9],
+        alpha: None,
+    };
+    let mut vm = Vm::<()>::default();
+    let decoded = expected.clone();
+    vm.set_image_decoder(Arc::new(move |_dict| Some(decoded.clone())));
+    vm.push(Value::Number(0.0));
+    vm.push_compiled(program.clone());
+    let outcome = vm.run().expect("run VM host-decoder image source");
+    assert!(matches!(
+        outcome,
+        RunOutcome::Completed | RunOutcome::PageBoundary
+    ));
+    let vm_command = vm
+        .host_commands()
+        .iter()
+        .find(|command| command.opcode == HostCommandOpcode::ShowImage as u16)
+        .expect("VM ShowImage command");
+    let vm_id = vm_command.args[0] as u32;
+    assert_eq!(vm.image_spec(vm_id), Some(&expected));
+
+    let decoder_spec = expected.clone();
+    let decoder: Arc<dyn Fn(&torcular_content::ps_vm::PsDict) -> Option<ImageSpec>> =
+        Arc::new(move |_dict| Some(decoder_spec.clone()));
+    let options = CompileOptions::type4(MemoryMode::Owned).with_host_image_decode();
+    let compiled = compile_ir_with_compile_options_fonts_and_decoder(
+        &program,
+        1,
+        1,
+        options,
+        &[],
+        Some(decoder),
+    )
+    .expect("compile with compile-time decoder");
+    assert_eq!(compiled.images.len(), 1);
+    assert_eq!(compiled.images[0].1, expected);
+    assert_eq!(
+        wasm_imports(&compiled.bytes),
+        ["sin", "cos", "ln", "log", "exp", "atan2", "pow"],
+        "a statically decoded image must keep the seven-import ABI"
+    );
+    let host = Rc::new(RefCell::new(compiled_view(&compiled)));
+    let default_context = ContextRegisters::default();
+    let (status, _, commands) = run_hosted(&compiled, 1, 1, &[0.0], &host, Some(&default_context));
+    assert_eq!(status, 0);
+    let command = commands
+        .iter()
+        .find(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowImage as u16)
+        .expect("JIT ShowImage command");
+    assert_eq!(command.2[0], 1.0);
+    assert_eq!(
+        command.2[1..7]
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>(),
+        vm_command.args[1..7]
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>()
+    );
+}
+
+fn wasm_imports(bytes: &[u8]) -> Vec<String> {
+    fn uleb(bytes: &[u8], pos: &mut usize) -> u32 {
+        let mut result = 0u32;
+        let mut shift = 0u32;
+        loop {
+            let byte = bytes[*pos];
+            *pos += 1;
+            result |= u32::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return result;
+            }
+            shift += 7;
+        }
+    }
+    let mut pos = 8usize;
+    let mut imports = Vec::new();
+    while pos < bytes.len() {
+        let id = bytes[pos];
+        pos += 1;
+        let len = uleb(bytes, &mut pos) as usize;
+        let end = pos + len;
+        if id == 2 {
+            let count = uleb(bytes, &mut pos);
+            for _ in 0..count {
+                let module_len = uleb(bytes, &mut pos) as usize;
+                pos += module_len;
+                let name_len = uleb(bytes, &mut pos) as usize;
+                imports.push(String::from_utf8_lossy(&bytes[pos..pos + name_len]).into_owned());
+                pos += name_len;
+                let kind = bytes[pos];
+                pos += 1;
+                match kind {
+                    0 => {
+                        let _ = uleb(bytes, &mut pos);
+                    }
+                    1 => {
+                        let _ = bytes[pos];
+                        pos += 1;
+                        let _ = uleb(bytes, &mut pos);
+                        let flags = uleb(bytes, &mut pos);
+                        if flags & 1 != 0 {
+                            let _ = uleb(bytes, &mut pos);
+                        }
+                    }
+                    2 => {
+                        let flags = uleb(bytes, &mut pos);
+                        let _ = uleb(bytes, &mut pos);
+                        if flags & 1 != 0 {
+                            let _ = uleb(bytes, &mut pos);
+                        }
+                    }
+                    3 => {
+                        let _ = bytes[pos];
+                        let _ = bytes[pos + 1];
+                        pos += 2;
+                    }
+                    _ => panic!("unknown import kind {kind}"),
+                }
+            }
+            break;
+        }
+        pos = end;
+    }
+    imports
+}
+
+#[test]
+fn host_image_decoder_runtime_import_matches_vm() {
+    let source = "/w exch def << /Width w /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image";
+    let tokens = parse_ps_program(source).expect("parse runtime image source");
+    let program = compile_program(&tokens);
+    let decoder: Arc<dyn Fn(&torcular_content::ps_vm::PsDict) -> Option<ImageSpec>> =
+        Arc::new(|dict| {
+            let width = match dict.get("Width") {
+                Some(Value::Number(number)) if number >= 1.0 => number as u32,
+                _ => return None,
+            };
+            Some(ImageSpec {
+                width,
+                height: 1,
+                components: 1,
+                filter: ImageFilter::Raw,
+                data: vec![7, width as u8],
+                alpha: None,
+            })
+        });
+    let mut vm = Vm::<()>::default();
+    vm.set_image_decoder(Arc::clone(&decoder));
+    vm.push(Value::Number(2.0));
+    vm.push_compiled(program.clone());
+    assert!(matches!(
+        vm.run().expect("run VM runtime image"),
+        RunOutcome::Completed | RunOutcome::PageBoundary
+    ));
+    let vm_command = vm
+        .host_commands()
+        .iter()
+        .find(|command| command.opcode == HostCommandOpcode::ShowImage as u16)
+        .expect("VM ShowImage runtime image");
+    let vm_id = vm_command.args[0] as u32;
+    let vm_spec = vm.image_spec(vm_id).expect("VM image spec").clone();
+
+    let options = CompileOptions::type4(MemoryMode::Owned).with_host_image_decode();
+    let compiled =
+        compile_ir_with_compile_options(&program, 1, 1, options).expect("compile runtime image");
+    let imports = wasm_imports(&compiled.bytes);
+    assert_eq!(imports.len(), 8, "{imports:?}");
+    assert_eq!(imports[7], HOST_IMAGE_DECODE_IMPORT);
+
+    let host = Rc::new(RefCell::new(compiled_view(&compiled)));
+    host.borrow_mut().set_image_decoder(Arc::clone(&decoder));
+    let context = ContextRegisters::default();
+    let (status, _, commands) = run_hosted(&compiled, 1, 1, &[2.0], &host, Some(&context));
+    assert_eq!(status, 0);
+    let jit_command = commands
+        .iter()
+        .find(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowImage as u16)
+        .expect("JIT runtime ShowImage");
+    let jit_id = jit_command.2[0] as u32;
+    assert_eq!(
+        host.borrow()
+            .images()
+            .iter()
+            .find(|(id, _)| *id == jit_id)
+            .map(|(_, spec)| spec),
+        Some(&vm_spec)
+    );
+    assert_eq!(
+        jit_command.2[1..7]
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>(),
+        vm_command.args[1..7]
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>()
+    );
+
+    // Without a host decoder the runtime import declines and the sample
+    // reports the bounded image-decode error instead of trapping.
+    let no_decoder = Rc::new(RefCell::new(compiled_view(&compiled)));
+    let (status, _, commands) = run_hosted(&compiled, 1, 1, &[2.0], &no_decoder, Some(&context));
+    assert_eq!(status, EVAL_ERROR_IMAGE_DECODE);
+    assert!(!commands
+        .iter()
+        .any(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowImage as u16));
+
+    // A decoder that rejects a custom dictionary follows the same path.
+    let declining: Arc<dyn Fn(&torcular_content::ps_vm::PsDict) -> Option<ImageSpec>> =
+        Arc::new(|_| None);
+    let declining_host = Rc::new(RefCell::new(compiled_view(&compiled)));
+    declining_host.borrow_mut().set_image_decoder(declining);
+    let (status, _, _) = run_hosted(&compiled, 1, 1, &[2.0], &declining_host, Some(&context));
+    assert_eq!(status, EVAL_ERROR_IMAGE_DECODE);
+}
+
+#[test]
+fn host_image_decode_option_preserves_imports_for_decodable_images() {
+    let source = "<< /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image";
+    let tokens = parse_ps_program(source).expect("parse static image source");
+    let program = compile_program(&tokens);
+    let options = CompileOptions::type4(MemoryMode::Owned).with_host_image_decode();
+    let compiled =
+        compile_ir_with_compile_options(&program, 1, 1, options).expect("compile static image");
+    assert_eq!(
+        wasm_imports(&compiled.bytes),
+        ["sin", "cos", "ln", "log", "exp", "atan2", "pow"]
+    );
+}
+
+fn vm_numeric_outputs(vm: &Vm<()>, outputs: usize) -> Vec<f32> {
+    let numbers: Vec<f32> = vm.operands().iter().filter_map(Value::as_number).collect();
+    let skip = numbers.len().saturating_sub(outputs);
+    let mut out = numbers[skip..].to_vec();
+    out.resize(outputs, 0.0);
+    out
+}
+
+fn compile_postscript_with_file_table(
+    source: &str,
+    outputs: usize,
+) -> (Arc<torcular_content::ps_ir::PsProgram>, Compiled) {
+    let tokens = parse_ps_program(source).expect("parse file source");
+    let program = compile_program(&tokens);
+    let options = CompileOptions::postscript(MemoryMode::Owned).with_host_file_table();
+    let compiled = compile_ir_with_compile_options(&program, 1, outputs, options)
+        .unwrap_or_else(|error| panic!("compile file source {source}: {error}"));
+    (program, compiled)
+}
+
+fn assert_file_case(source: &str, outputs: usize, input: f32, files: &[(&str, &[u8], bool, bool)]) {
+    let (program, compiled) = compile_postscript_with_file_table(source, outputs);
+    let host = Rc::new(RefCell::new(compiled_view(&compiled)));
+    for (name, data, readable, writable) in files {
+        host.borrow_mut()
+            .file_table_mut()
+            .define_file(name, data, *readable, *writable)
+            .expect("define host file");
+    }
+    let context = ContextRegisters::default();
+    let (status, jit_out, _) = run_hosted(&compiled, 1, outputs, &[input], &host, Some(&context));
+    let mut vm = Vm::<()>::default();
+    for (name, data, readable, writable) in files {
+        vm.define_file(name, data, *readable, *writable)
+            .expect("define VM file");
+    }
+    vm.push(Value::Number(input));
+    vm.push_compiled(program);
+    let outcome = vm.run().expect("run VM file program");
+    assert!(
+        matches!(outcome, RunOutcome::Completed | RunOutcome::PageBoundary),
+        "unexpected VM outcome {outcome:?} for {source}"
+    );
+    assert_eq!(status, 0, "JIT status for {source}");
+    let vm_out = vm_numeric_outputs(&vm, outputs);
+    assert_eq!(jit_out, vm_out, "outputs for {source}");
+    let host_files = host.borrow().file_table().clone();
+    assert_eq!(
+        host_files.file_names(),
+        vm.file_names(),
+        "file names for {source}"
+    );
+    for name in host_files.file_names() {
+        assert_eq!(
+            host_files.file_contents(name),
+            vm.file_contents(name),
+            "contents of {name} for {source}"
+        );
+    }
+}
+
+#[test]
+fn host_file_table_operators_match_vm_and_bounded_host_interface() {
+    // file_procedure_case
+    assert_file_case(
+        "pop (m) (w) file /h exch def /p { h (pq) writestring } def p p h fileposition h closefile",
+        1,
+        0.0,
+        &[("m", b"", true, true)],
+    );
+    assert_file_case(
+        "pop (m) (w) file /h exch def h (xy) writestring h fileposition h flushfile h closefile",
+        1,
+        0.0,
+        &[("m", b"old", true, true)],
+    );
+    assert_file_case(
+        "pop (m) (a) file /h exch def h 1 setfileposition h (Z) writestring h fileposition h closefile",
+        1,
+        0.0,
+        &[("m", b"abc", true, true)],
+    );
+    assert_file_case(
+        "pop (ab) (r) file /h exch def h read h read h read",
+        5,
+        0.0,
+        &[("ab", b"ab", true, false)],
+    );
+    assert_file_case(
+        "pop (text) (r) file /h exch def h (012) readstring exch length exch h (0) readstring exch length exch",
+        4,
+        0.0,
+        &[("text", b"ab\ncd", true, false)],
+    );
+    assert_file_case(
+        "pop (sf) (r+) file /h exch def h 1 setfileposition save /s exch def h (Z) writestring h fileposition s restore h fileposition h status h (Q) writestring 0",
+        4,
+        0.0,
+        &[("sf", b"abc", true, true)],
+    );
+    assert_file_case(
+        "pop /buf (012) def (text) (r) file /h exch def h buf readstring pop pop buf 0 get",
+        1,
+        0.0,
+        &[("text", b"xyz", true, false)],
+    );
+    assert_file_case(
+        "pop (rl) (r) file /h exch def h (0123456789) readline exch length exch h (0123456789) readline exch length exch h (0123456789) readline exch length exch",
+        6,
+        0.0,
+        &[("rl", b"hello\nworld\nlast", true, false)],
+    );
+    assert_file_case(
+        "pop (hx) (r) file /h exch def h (01234567) readhexstring exch length exch h (0) readhexstring exch length exch",
+        4,
+        0.0,
+        &[("hx", b"0A ff10 2 123G", true, false)],
+    );
+    assert_file_case(
+        "pop (w) (w) file /h exch def h 65 write h (BC) writestring h (D) writehexstring h fileposition h closefile",
+        1,
+        0.0,
+        &[("w", b"", true, true)],
+    );
+    assert_file_case(
+        "pop (del) status /a exch def (missing) status /b exch def (del) (renamed) renamefile (del) status (renamed) status (renamed) deletefile (renamed) status",
+        5,
+        0.0,
+        &[("del", b"x", true, true)],
+    );
+    assert_file_case(
+        "pop currentfile (01) readstring exch length exch currentfile read",
+        4,
+        0.0,
+        &[("%stdin", b"xy", true, false)],
+    );
+    assert_file_case(
+        "pop (d) (r+) file /h exch def h (01) readstring pop pop h 1 setfileposition h (AB) writestring h fileposition h closefile",
+        1,
+        0.0,
+        &[("d", b"1234", true, true)],
+    );
+    assert_file_case(
+        "pop (d) (r+) file /h exch def h (hello) writestring 1",
+        1,
+        0.0,
+        &[("d", b"", true, true)],
+    );
+
+    let (_, compiled) = compile_postscript_with_file_table("pop (x) (r) file", 1);
+    let imports = wasm_imports(&compiled.bytes);
+    assert_eq!(imports.len(), 8, "{imports:?}");
+    assert_eq!(imports[7], HOST_FILE_OP_IMPORT);
+
+    let tokens = parse_ps_program("pop (x) (r) file").expect("parse");
+    let program = compile_program(&tokens);
+    let type4 = CompileOptions::type4(MemoryMode::Owned).with_host_file_table();
+    let compiled_type4 = compile_ir_with_compile_options(&program, 1, 1, type4)
+        .expect("Type 4 file operator stays a safe no-op");
+    assert_eq!(
+        wasm_imports(&compiled_type4.bytes),
+        ["sin", "cos", "ln", "log", "exp", "atan2", "pow"]
+    );
+}
+
+#[test]
+fn host_file_table_error_paths_return_bounded_status_codes() {
+    let cases = [
+        ("pop (%missing) (r) file", EVAL_ERROR_UNDEFINED),
+        ("pop (%stdout) (r) file", EVAL_ERROR_INVALID_ACCESS),
+        ("pop (ro) (rer) file", EVAL_ERROR_INVALID_ACCESS),
+        ("pop 1 2 file", EVAL_ERROR_TYPE),
+        (
+            "pop (ro) (r) file /h exch def h (x) writestring",
+            EVAL_ERROR_INVALID_ACCESS,
+        ),
+        (
+            "pop (f) (r) file /h exch def h () readstring",
+            EVAL_ERROR_RANGE,
+        ),
+        (
+            "pop (f) (r) file /h exch def h -1 setfileposition",
+            EVAL_ERROR_RANGE,
+        ),
+        (
+            "pop (f) (r) file /h exch def h 999999999999 setfileposition",
+            EVAL_ERROR_LIMIT,
+        ),
+        (
+            "pop (f) (r) file /h exch def h closefile h read",
+            EVAL_ERROR_INVALID_ACCESS,
+        ),
+        (
+            "pop (f) (r) file /h exch def h read pop h 1 write",
+            EVAL_ERROR_INVALID_ACCESS,
+        ),
+        ("pop (f) (r) file /h exch def h 999 close", EVAL_ERROR_TYPE),
+        (
+            "pop (f) (r) file /h exch def h (01) readline",
+            EVAL_ERROR_RANGE,
+        ),
+        (
+            "pop (f) (r) file /h exch def h () readhexstring",
+            EVAL_ERROR_RANGE,
+        ),
+        ("pop 1 status", EVAL_ERROR_TYPE),
+    ];
+    for (source, expected) in cases {
+        let (_, compiled) = compile_postscript_with_file_table(source, 1);
+        let host = Rc::new(RefCell::new(compiled_view(&compiled)));
+        host.borrow_mut()
+            .file_table_mut()
+            .define_file("ro", b"abc", true, false)
+            .unwrap();
+        host.borrow_mut()
+            .file_table_mut()
+            .define_file("f", b"abc\n", true, false)
+            .unwrap();
+        let context = ContextRegisters::default();
+        let engine = wasmi::Engine::default();
+        if let Err(error) = wasmi::Module::new(&engine, &compiled.bytes) {
+            panic!("invalid wasm for {source}: {error}");
+        }
+        let (status, _, _) = run_hosted(&compiled, 1, 1, &[0.0], &host, Some(&context));
+        if source == "pop (f) (r) file /h exch def h 999 close" {
+            // `close` is an unknown operator, not a file-table error.
+            assert_ne!(status, 0, "{source}");
+            continue;
+        }
+        assert_eq!(status, expected, "status for {source}");
+    }
+}
+
+#[test]
+fn host_image_decode_option_handles_runtime_image_edges() {
+    let expected = ImageSpec {
+        width: 1,
+        height: 1,
+        components: 1,
+        filter: ImageFilter::Raw,
+        data: vec![3],
+        alpha: None,
+    };
+    let decoder_spec = expected.clone();
+    let checked_decoder: Arc<dyn Fn(&torcular_content::ps_vm::PsDict) -> Option<ImageSpec>> =
+        Arc::new(move |dict| {
+            match dict.get("DataSource") {
+                Some(Value::String(bytes)) if bytes.borrow().as_slice() == b"host" => {}
+                Some(Value::String(bytes)) if bytes.borrow().as_slice() == b"ab" => {}
+                _ => return None,
+            }
+            match dict.get("Tag") {
+                Some(Value::String(bytes)) if bytes.borrow().as_slice() == b"ok" => {}
+                Some(_) => return None,
+                None => {}
+            }
+            Some(decoder_spec.clone())
+        });
+    for source in [
+        "<< /Width 1 /Height 1 /BitsPerComponent 3 /DataSource (host) /Tag (ok) >> image",
+        "/w exch def << /Width w /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image",
+    ] {
+        let tokens = parse_ps_program(source).expect("parse edge image source");
+        let program = compile_program(&tokens);
+        let mut vm = Vm::<()>::default();
+        vm.set_image_decoder(Arc::clone(&checked_decoder));
+        vm.push(Value::Number(2.0));
+        vm.push_compiled(program.clone());
+        let outcome = vm.run().expect("run VM edge image source");
+        assert!(matches!(
+            outcome,
+            RunOutcome::Completed | RunOutcome::PageBoundary
+        ));
+        let vm_command = vm
+            .host_commands()
+            .iter()
+            .find(|command| command.opcode == HostCommandOpcode::ShowImage as u16)
+            .expect("VM edge ShowImage");
+        let vm_id = vm_command.args[0] as u32;
+        let vm_spec = vm.image_spec(vm_id).expect("VM edge spec").clone();
+
+        let options = CompileOptions::type4(MemoryMode::Owned).with_host_image_decode();
+        let compiled = compile_ir_with_compile_options(&program, 1, 1, options)
+            .unwrap_or_else(|error| panic!("compile edge source {source}: {error}"));
+        assert!(wasm_imports(&compiled.bytes).contains(&HOST_IMAGE_DECODE_IMPORT.to_string()));
+        let host = Rc::new(RefCell::new(compiled_view(&compiled)));
+        host.borrow_mut()
+            .set_image_decoder(Arc::clone(&checked_decoder));
+        let context = ContextRegisters::default();
+        let (status, _, commands) = run_hosted(&compiled, 1, 1, &[2.0], &host, Some(&context));
+        assert_eq!(status, 0, "edge source {source}");
+        let jit_command = commands
+            .iter()
+            .find(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowImage as u16)
+            .expect("JIT edge ShowImage");
+        let jit_id = jit_command.2[0] as u32;
+        assert_eq!(
+            host.borrow()
+                .images()
+                .iter()
+                .find(|(id, _)| *id == jit_id)
+                .map(|(_, spec)| spec),
+            Some(&vm_spec),
+            "edge spec {source}"
+        );
+        assert_eq!(
+            jit_command.2[1..7]
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>(),
+            vm_command.args[1..7]
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    let choice =
+        "[ << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> 5 ] exch get image";
+    let tokens = parse_ps_program(choice).expect("parse choice image source");
+    let program = compile_program(&tokens);
+    let options = CompileOptions::postscript(MemoryMode::Owned).with_host_image_decode();
+    let compiled = compile_ir_with_compile_options(&program, 1, 1, options)
+        .expect("compile dynamic choice with host fallback");
+    assert!(wasm_imports(&compiled.bytes).contains(&HOST_IMAGE_DECODE_IMPORT.to_string()));
+    let host = Rc::new(RefCell::new(compiled_view(&compiled)));
+    let context = ContextRegisters::default();
+    let (status, _, commands) = run_hosted(&compiled, 1, 1, &[0.0], &host, Some(&context));
+    assert_eq!(status, 0);
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowImage as u16)
+            .count(),
+        1
+    );
+    let (status, _, commands) = run_hosted(&compiled, 1, 1, &[1.0], &host, Some(&context));
+    assert_eq!(status, EVAL_ERROR_TYPE);
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowImage as u16)
+            .count(),
+        0
+    );
+    let mut vm = Vm::<()>::default();
+    vm.push(Value::Number(0.0));
+    vm.push_compiled(program.clone());
+    assert_eq!(
+        vm.run().expect("run VM choice image"),
+        RunOutcome::Completed
+    );
+    let mut vm_error = Vm::<()>::default();
+    vm_error.push(Value::Number(1.0));
+    vm_error.push_compiled(program);
+    assert!(vm_error.run().is_err());
+}
+
+#[test]
+fn host_image_protocol_error_maps_to_host_protocol_status() {
+    let source = "/w exch def << /Width w /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image";
+    let tokens = parse_ps_program(source).expect("parse runtime image source");
+    let program = compile_program(&tokens);
+    let options = CompileOptions::type4(MemoryMode::Owned).with_host_image_decode();
+    let compiled =
+        compile_ir_with_compile_options(&program, 1, 1, options).expect("compile runtime image");
+    assert!(wasm_imports(&compiled.bytes).contains(&HOST_IMAGE_DECODE_IMPORT.to_string()));
+    let decoder: Arc<dyn Fn(&torcular_content::ps_vm::PsDict) -> Option<ImageSpec>> =
+        Arc::new(|_| {
+            Some(ImageSpec {
+                width: 1,
+                height: 1,
+                components: 1,
+                filter: ImageFilter::Raw,
+                data: vec![1],
+                alpha: None,
+            })
+        });
+    let host = Rc::new(RefCell::new(PsJitHost::new(
+        compiled.images.clone(),
+        Vec::new(),
+    )));
+    host.borrow_mut().set_image_decoder(decoder);
+    let context = ContextRegisters::default();
+    let (status, _, _) = run_hosted(&compiled, 1, 1, &[2.0], &host, Some(&context));
+    assert_eq!(status, EVAL_ERROR_HOST_PROTOCOL);
+}
+
+#[test]
+fn combined_image_and_file_host_imports_shift_helpers() {
+    let source = "(f) (r) file /h exch def h (ab) readstring pop pop /w exch def << /Width w /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image";
+    let tokens = parse_ps_program(source).expect("parse combined host source");
+    let program = compile_program(&tokens);
+    let options = CompileOptions::postscript(MemoryMode::Owned)
+        .with_host_image_decode()
+        .with_host_file_table();
+    let compiled = compile_ir_with_compile_options(&program, 1, 1, options)
+        .expect("compile combined host source");
+    assert_eq!(
+        wasm_imports(&compiled.bytes),
+        [
+            "sin",
+            "cos",
+            "ln",
+            "log",
+            "exp",
+            "atan2",
+            "pow",
+            HOST_IMAGE_DECODE_IMPORT,
+            HOST_FILE_OP_IMPORT,
+        ]
+    );
+    let decoder: Arc<dyn Fn(&torcular_content::ps_vm::PsDict) -> Option<ImageSpec>> =
+        Arc::new(|dict| {
+            let width = match dict.get("Width") {
+                Some(Value::Number(number)) => number as u32,
+                _ => return None,
+            };
+            Some(ImageSpec {
+                width,
+                height: 1,
+                components: 1,
+                filter: ImageFilter::Raw,
+                data: vec![9, 8],
+                alpha: None,
+            })
+        });
+    let host = Rc::new(RefCell::new(compiled_view(&compiled)));
+    host.borrow_mut()
+        .file_table_mut()
+        .define_file("f", b"ab", true, false)
+        .unwrap();
+    host.borrow_mut().set_image_decoder(decoder);
+    let context = ContextRegisters::default();
+    let (status, _, commands) = run_hosted(&compiled, 1, 1, &[2.0], &host, Some(&context));
+    assert_eq!(status, 0);
+    let image = commands
+        .iter()
+        .find(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowImage as u16)
+        .expect("combined ShowImage");
+    let id = image.2[0] as u32;
+    assert_eq!(
+        host.borrow()
+            .images()
+            .iter()
+            .find(|(candidate, _)| *candidate == id)
+            .map(|(_, spec)| spec.width),
+        Some(2)
+    );
+    assert_eq!(
+        host.borrow().file_table().file_contents("f"),
+        Some(&b"ab"[..])
+    );
 }

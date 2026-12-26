@@ -4,18 +4,23 @@
 //! pseudo-random Type 4 subset program, compiles it for wasm and evaluates the
 //! exact same IR through the VM, then compares every output sample.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use torcular_content::ps_egraph::optimize_program;
 use torcular_content::ps_ir::PsProgram;
 use torcular_content::ps_vm::{
-    compile_program, parse_ps_program, CodespaceRange, ContextRegister, FontMetrics, HostCommand,
-    HostRegister, ImageSpec, RunOutcome, Value, Vm, VmMode,
+    compile_program, parse_ps_program, CodespaceRange, ContextRegister, ContextRegisters,
+    FontMetrics, HostCommand, HostRegister, ImageFilter, ImageSpec, PsDict, RunOutcome, Value, Vm,
+    VmError, VmMode,
 };
 use torcular_ps_jit::{
-    compile_ir, compile_ir_for_mode_with_fonts, compile_with_mode, context_register_addr,
-    host_command_addr, host_command_count_addr, host_register_addr, MemoryMode,
-    EVAL_ERROR_COMMAND_QUEUE, EVAL_ERROR_RECURSION_DEPTH, INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY,
-    OUTPUT_OFFSET,
+    compile_ir, compile_ir_for_mode_with_fonts, compile_ir_with_compile_options, compile_with_mode,
+    context_register_addr, host_command_addr, host_command_count_addr, host_register_addr,
+    CompileOptions, MemoryMode, PsJitHost, EVAL_ERROR_COMMAND_QUEUE, EVAL_ERROR_IMAGE_DECODE,
+    EVAL_ERROR_INVALID_ACCESS, EVAL_ERROR_LIMIT, EVAL_ERROR_RANGE, EVAL_ERROR_RECURSION_DEPTH,
+    EVAL_ERROR_TYPE, EVAL_ERROR_UNDEFINED, HOST_FILE_OP_IMPORT, HOST_IMAGE_DECODE_IMPORT,
+    INPUT_OFFSET, JIT_HOST_COMMAND_CAPACITY, OUTPUT_OFFSET,
 };
 
 struct Rng(u64);
@@ -2092,6 +2097,417 @@ fn vm_and_jit_agree_on_generated_dynamic_image_shapes() {
         };
         for mode in [VmMode::Type4, VmMode::PostScript] {
             assert_image_state_matches(&source, mode, input, case);
+        }
+    }
+}
+
+type HostedState = Rc<RefCell<PsJitHost>>;
+
+fn hosted_linker(engine: &wasmi::Engine) -> wasmi::Linker<HostedState> {
+    let mut linker = wasmi::Linker::new(engine);
+    for (name, f) in [
+        ("sin", (|x: f32| x.sin()) as fn(f32) -> f32),
+        ("cos", (|x: f32| x.cos()) as fn(f32) -> f32),
+        ("ln", (|x: f32| x.ln()) as fn(f32) -> f32),
+        ("log", (|x: f32| x.log10()) as fn(f32) -> f32),
+        ("exp", (|x: f32| x.exp()) as fn(f32) -> f32),
+    ] {
+        linker
+            .func_wrap(
+                "env",
+                name,
+                move |_: wasmi::Caller<'_, HostedState>, x: f32| f(x),
+            )
+            .unwrap();
+    }
+    linker
+        .func_wrap(
+            "env",
+            "atan2",
+            |_: wasmi::Caller<'_, HostedState>, y: f32, x: f32| y.atan2(x),
+        )
+        .unwrap();
+    linker
+        .func_wrap(
+            "env",
+            "pow",
+            |_: wasmi::Caller<'_, HostedState>, a: f32, b: f32| a.powf(b),
+        )
+        .unwrap();
+    linker
+        .func_wrap(
+            "env",
+            HOST_IMAGE_DECODE_IMPORT,
+            |mut caller: wasmi::Caller<'_, HostedState>,
+             scratch: i32,
+             dict_word: i32,
+             out_ptr: i32|
+             -> i32 {
+                let host = Rc::clone(caller.data());
+                let memory = caller
+                    .get_export("memory")
+                    .and_then(wasmi::Extern::into_memory)
+                    .expect("hosted memory");
+                let memory = memory.data_mut(&mut caller);
+                let result = host.borrow_mut().call_image_decode(
+                    memory,
+                    scratch as u32,
+                    dict_word as u32,
+                    out_ptr as u32,
+                );
+                result
+            },
+        )
+        .unwrap();
+    linker
+        .func_wrap(
+            "env",
+            HOST_FILE_OP_IMPORT,
+            |mut caller: wasmi::Caller<'_, HostedState>,
+             scratch: i32,
+             op: i32,
+             a: i32,
+             b: i32,
+             out_ptr: i32,
+             out_cap: i32|
+             -> i32 {
+                let host = Rc::clone(caller.data());
+                let memory = caller
+                    .get_export("memory")
+                    .and_then(wasmi::Extern::into_memory)
+                    .expect("hosted memory");
+                let memory = memory.data_mut(&mut caller);
+                let result = host.borrow_mut().call_file_op(
+                    memory,
+                    scratch as u32,
+                    op as u32,
+                    a as u32,
+                    b as u32,
+                    out_ptr as u32,
+                    out_cap as u32,
+                );
+                result
+            },
+        )
+        .unwrap();
+    linker
+}
+
+fn hosted_run(
+    compiled: &torcular_ps_jit::Compiled,
+    input: f32,
+    outputs: usize,
+    host: &HostedState,
+) -> (i32, Vec<f32>, Vec<(u16, u16, [f32; 8])>) {
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &compiled.bytes).expect("valid hosted wasm");
+    let mut store = wasmi::Store::new(&engine, Rc::clone(host));
+    let linker = hosted_linker(&engine);
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .expect("instantiate hosted");
+    let memory = instance.get_memory(&store, "memory").expect("memory");
+    let context = ContextRegisters::default();
+    for register in ContextRegister::ALL {
+        memory
+            .write(
+                &mut store,
+                context_register_addr(0, register) as usize,
+                &context.read(register).to_le_bytes(),
+            )
+            .unwrap();
+    }
+    memory
+        .write(&mut store, INPUT_OFFSET as usize, &input.to_le_bytes())
+        .unwrap();
+    let eval = instance
+        .get_typed_func::<(i32, i32, i32, i32), i32>(&store, "eval")
+        .expect("eval export");
+    let status = eval
+        .call(
+            &mut store,
+            (0, INPUT_OFFSET as i32, OUTPUT_OFFSET as i32, 1),
+        )
+        .expect("hosted eval");
+    let mut output_bytes = vec![0u8; outputs * 4];
+    memory
+        .read(&store, OUTPUT_OFFSET as usize, &mut output_bytes)
+        .unwrap();
+    let values = output_bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect();
+    let mut word = [0u8; 4];
+    memory
+        .read(&store, host_command_count_addr(0) as usize, &mut word)
+        .unwrap();
+    let command_count = u32::from_le_bytes(word);
+    let mut commands = Vec::with_capacity(command_count as usize);
+    for index in 0..command_count {
+        let base = host_command_addr(0, index) as usize;
+        memory.read(&store, base, &mut word).unwrap();
+        let header = u32::from_le_bytes(word);
+        let opcode = (header & 0xffff) as u16;
+        let argc = (header >> 16) as u16;
+        let mut args = [0.0f32; 8];
+        for (slot, value) in args.iter_mut().enumerate() {
+            let mut bytes = [0u8; 4];
+            memory
+                .read(&store, base + 4 + slot * 4, &mut bytes)
+                .unwrap();
+            *value = f32::from_le_bytes(bytes);
+        }
+        commands.push((opcode, argc, args));
+    }
+    (status, values, commands)
+}
+
+fn vm_error_status(error: &VmError) -> i32 {
+    match error {
+        VmError::TypeMismatch(_) | VmError::StackUnderflow(_) => EVAL_ERROR_TYPE,
+        VmError::UndefinedFilename(_) => EVAL_ERROR_UNDEFINED,
+        VmError::InvalidAccess(_) => EVAL_ERROR_INVALID_ACCESS,
+        VmError::RangeError(_) => EVAL_ERROR_RANGE,
+        VmError::LimitExceeded => EVAL_ERROR_LIMIT,
+        _ => 0,
+    }
+}
+
+fn vm_scalar_outputs(vm: &Vm<()>, outputs: usize) -> Vec<f32> {
+    let numbers: Vec<f32> = vm.operands().iter().filter_map(Value::as_number).collect();
+    let skip = numbers.len().saturating_sub(outputs);
+    let mut out = numbers[skip..].to_vec();
+    out.resize(outputs, 0.0);
+    out
+}
+
+fn define_files(files: &[(&str, &[u8], bool, bool)], host: &HostedState, vm: &mut Vm<()>) {
+    for (name, data, readable, writable) in files {
+        host.borrow_mut()
+            .file_table_mut()
+            .define_file(name, *data, *readable, *writable)
+            .unwrap();
+        vm.define_file(name, *data, *readable, *writable).unwrap();
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_host_file_operations() {
+    let mut rng = Rng(0x5d2e_81a4_0f77_c3b9);
+    for case in 0..64 {
+        let initial_len = rng.below(8);
+        let initial: Vec<u8> = (0..initial_len)
+            .map(|_| match rng.below(5) {
+                0 => b'\n',
+                _ => b'a' + rng.below(26) as u8,
+            })
+            .collect();
+        let ops_count = 1 + rng.below(6);
+        let mut source = String::from("pop (f) (r+) file /h exch def ");
+        for _ in 0..ops_count {
+            let string_len = 1 + rng.below(4);
+            let literal: String = (0..string_len)
+                .map(|_| char::from(b'a' + rng.below(26) as u8))
+                .collect();
+            let target: String = (0..string_len).map(|_| '0').collect();
+            let position = rng.below(10);
+            let byte = rng.below(256);
+            let op = match rng.below(13) {
+                0 => format!("h {byte} write"),
+                1 => format!("h ({literal}) writestring"),
+                2 => format!("h ({literal}) writehexstring"),
+                3 => format!("h {position} setfileposition"),
+                4 => "h fileposition".to_string(),
+                5 => "h read".to_string(),
+                6 => format!("h ({target}) readstring exch length exch"),
+                7 => format!("h ({target}) readline exch length exch"),
+                8 => format!("h ({target}) readhexstring exch length exch"),
+                9 => "h flushfile".to_string(),
+                10 => "h status".to_string(),
+                11 => "h closefile".to_string(),
+                _ => format!("h ({literal}) writestring"),
+            };
+            source.push_str(&op);
+            source.push(' ');
+        }
+        let outputs = 4;
+        let tokens = parse_ps_program(&source).expect("parse generated file source");
+        let program = compile_program(&tokens);
+        let options = CompileOptions::postscript(MemoryMode::Owned).with_host_file_table();
+        let compiled = match compile_ir_with_compile_options(&program, 1, outputs, options) {
+            Ok(compiled) => compiled,
+            Err(error) => panic!("compile generated file source {source}: {error}"),
+        };
+        let host = Rc::new(RefCell::new(PsJitHost::new(
+            compiled.images.clone(),
+            compiled.names.clone(),
+        )));
+        let mut vm = Vm::<()>::default();
+        define_files(&[("f", &initial, true, true)], &host, &mut vm);
+        let input = rng.below(5) as f32;
+        let (jit_status, jit_values, _) = hosted_run(&compiled, input, outputs, &host);
+        vm.push(Value::Number(input));
+        vm.push_compiled(program);
+        let vm_result = vm.run();
+        let (expected_status, compare_outputs) = match vm_result {
+            Ok(outcome) => {
+                assert!(matches!(
+                    outcome,
+                    RunOutcome::Completed | RunOutcome::PageBoundary
+                ));
+                (0, true)
+            }
+            Err(error) => (vm_error_status(&error), false),
+        };
+        assert_eq!(
+            jit_status, expected_status,
+            "case {case} status\nsource: {source}\ninitial: {initial:?}"
+        );
+        if compare_outputs {
+            assert_eq!(
+                jit_values,
+                vm_scalar_outputs(&vm, outputs),
+                "case {case} outputs\nsource: {source}"
+            );
+        }
+        assert_eq!(
+            host.borrow().file_table().file_contents("f"),
+            vm.file_contents("f"),
+            "case {case} file contents\nsource: {source}\ninitial: {initial:?}"
+        );
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_host_image_decodes() {
+    let mut rng = Rng(0x19c4_7f2b_6a80_d5e3);
+    for case in 0..48 {
+        let width = 1 + rng.below(4);
+        let height = 1 + rng.below(3);
+        let data_len = width * height;
+        let data: Vec<u8> = (0..data_len).map(|_| rng.below(256) as u8).collect();
+        let data_hex: String = data.iter().map(|byte| format!("{byte:02x}")).collect();
+        let matrix = if rng.below(2) == 0 {
+            format!(
+                "[{} {} {} {} {} {}]",
+                (rng.below(5) as i32 - 2) as f32 * 0.5,
+                (rng.below(5) as i32 - 2) as f32 * 0.25,
+                (rng.below(5) as i32 - 2) as f32 * 0.5,
+                (rng.below(5) as i32 - 2) as f32 * 0.25,
+                (rng.below(21) as i32 - 10) as f32,
+                (rng.below(21) as i32 - 10) as f32,
+            )
+        } else {
+            String::new()
+        };
+        let matrix_field = if matrix.is_empty() {
+            String::new()
+        } else {
+            format!(" /ImageMatrix {matrix}")
+        };
+        let source = format!(
+            "/w exch def << /Width w /Height {height} /BitsPerComponent 8 /DataSource <{data_hex}>{matrix_field} >> image"
+        );
+        let tokens = parse_ps_program(&source).expect("parse generated host image source");
+        let program = compile_program(&tokens);
+        let options = CompileOptions::type4(MemoryMode::Owned).with_host_image_decode();
+        let compiled = compile_ir_with_compile_options(&program, 1, 1, options)
+            .unwrap_or_else(|error| panic!("compile host image source {source}: {error}"));
+        let decoder: Arc<dyn Fn(&PsDict) -> Option<ImageSpec>> = Arc::new(move |dict| {
+            let width = match dict.get("Width") {
+                Some(Value::Number(number)) if number >= 1.0 => number as u32,
+                _ => return None,
+            };
+            let height = match dict.get("Height") {
+                Some(Value::Number(number)) if number >= 1.0 => number as u32,
+                _ => return None,
+            };
+            let data = match dict.get("DataSource") {
+                Some(Value::String(bytes)) => bytes.borrow().clone(),
+                _ => return None,
+            };
+            Some(ImageSpec {
+                width,
+                height,
+                components: 1,
+                filter: ImageFilter::Raw,
+                data,
+                alpha: None,
+            })
+        });
+        let input = width as f32;
+        let host = Rc::new(RefCell::new(PsJitHost::new(
+            compiled.images.clone(),
+            compiled.names.clone(),
+        )));
+        host.borrow_mut().set_image_decoder(Arc::clone(&decoder));
+        let (jit_status, _, jit_commands) = hosted_run(&compiled, input, 1, &host);
+        assert_eq!(jit_status, 0, "case {case} JIT status\nsource: {source}");
+
+        let mut vm = Vm::new_type4();
+        vm.set_image_decoder(decoder);
+        vm.push(Value::Number(input));
+        vm.push_compiled(program);
+        assert_eq!(vm.run().expect("run VM host image"), RunOutcome::Completed);
+        let vm_commands = vm.host_commands().to_vec();
+        assert_eq!(
+            jit_commands.len(),
+            vm_commands.len(),
+            "case {case} command count\nsource: {source}"
+        );
+        for (index, (vm_command, jit_command)) in
+            vm_commands.iter().zip(jit_commands.iter()).enumerate()
+        {
+            assert_eq!(
+                jit_command.0, vm_command.opcode,
+                "case {case} command {index} opcode\nsource: {source}"
+            );
+            if vm_command.opcode == torcular_content::ps_vm::HostCommandOpcode::ShowImage as u16 {
+                let vm_id = vm_command.args[0] as u32;
+                let jit_id = jit_command.2[0] as u32;
+                let vm_spec = vm.image_spec(vm_id).expect("VM image spec");
+                let jit_spec = host
+                    .borrow()
+                    .images()
+                    .iter()
+                    .find(|(id, _)| *id == jit_id)
+                    .map(|(_, spec)| spec.clone())
+                    .expect("hosted image spec");
+                assert_eq!(
+                    jit_spec, *vm_spec,
+                    "case {case} image spec\nsource: {source}"
+                );
+                assert_eq!(
+                    jit_command.2[1..7]
+                        .iter()
+                        .map(|value| value.to_bits())
+                        .collect::<Vec<_>>(),
+                    vm_command.args[1..7]
+                        .iter()
+                        .map(|value| value.to_bits())
+                        .collect::<Vec<_>>(),
+                    "case {case} image matrix\nsource: {source}"
+                );
+            } else {
+                assert_eq!(
+                    jit_command.2.map(f32::to_bits),
+                    vm_command.args.map(f32::to_bits),
+                    "case {case} command {index} args\nsource: {source}"
+                );
+            }
+        }
+        if case % 8 == 0 {
+            let declining = Rc::new(RefCell::new(PsJitHost::new(
+                compiled.images.clone(),
+                compiled.names.clone(),
+            )));
+            let (status, _, _) = hosted_run(&compiled, input, 1, &declining);
+            assert_eq!(
+                status, EVAL_ERROR_IMAGE_DECODE,
+                "case {case} declined decode\nsource: {source}"
+            );
         }
     }
 }
