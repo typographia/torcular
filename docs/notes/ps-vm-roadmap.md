@@ -252,7 +252,7 @@ host protocol.
       `imageInfo` exposes `imageMask`/`mask`/`filterName` and `defineImageMask`.
       Non-device `/SMask` spaces that resolve to a single gray component
       (Indexed/Separation/DeviceN) and CMYK-base `/SMask`/`/Matte` convert to
-      RGBA through the shared image path.  DCT, JPX, CCITT Group 4 and JBIG2
+      RGBA through the shared image path.  DCT, JPX, CCITT Group 3/4 and JBIG2
       payloads with non-device colour spaces decode content-side
       (`jpeg-decoder`/`hayro-jpeg2000`/`fax`/`hayro-jbig2`) and reuse the raw
       conversion path (for example Indexed/Lab/DeviceN); a JPX embedded alpha
