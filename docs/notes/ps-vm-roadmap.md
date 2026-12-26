@@ -687,25 +687,57 @@ content 868 lib + 2/10/4/5/4 integration, ps-jit 70 eval + 20 fuzz, render
 js 13/28 qjs, xfa 145, cli 77 + integration, web 71/72 xfa+js-qjs, engine 5,
 perf-lint strict 0, sdk-consistency OK, tsc strict OK.
 
+Wave 4 (2026-12-26): shaping now splits mixed LTR/RTL show strings into bidi
+runs, shapes vertical complex/reordered scripts, applies vertical
+`vpal`/`vkrn` metrics and clamps offsets while keeping PDF `/W2` advances and
+logical extraction.  PubSec decrypts PFX `envelopedData` authSafe with an
+external recipient key (RSA PKCS#1/OAEP, ECDH P-256/P-384, AES/3DES/RC2/RC4
+content ciphers, MAC checks; CLI `--pubsec-recipient-key[-password]`,
+`TORCULAR_PUBSEC_RECIPIENT_KEY_PASSWORD`, engine `OpenOptions` fields) and
+unwraps RSA-KEM/KDF2/KDF3, `id-alg-CMSRC2wrap` and one-pass ECMQV/MQV
+recipients.  XFA gained a bounded Rust FormCalc interpreter (field paths,
+arithmetic/comparison/logic, `if/then/else`, `rawValue` assignment),
+explicit validate/click/mouse-enter/mouse-exit/change triggers, `resetData`
+template-default restoration, per-instance repeated-field SOM updates and web
+trigger APIs; script-updated controls/repeated instances are painted through
+layout updates.  AcroForm JS now executes catalog `/OpenAction` and `/AA`
+events plus page `/AA` open/close, exposes rich-text event/field properties,
+`app`/`doc` bulk helpers, `getArray`/button helpers and `AFDate_*`/
+`AFParseDateEx`, with explicit wasm `runOpenAction`/`runDocumentAction`/
+`runPageAction` and pending form-state updates.  Renderer large layer regions
+always crop to exact device bounds (no >=90% full-canvas fallback), pooled
+scratch masks/vectors cover clip/stroke/glyph/stencil paths, and large
+soft-mask/clip/tinted-image/nested/knockout cases have full-canvas pixel
+parity tests.  Verification: content 883 lib + 2/10/4/5/4 integration, render
+129 default/130 `freetype-text` + 12 DCT, js 16/37 qjs, xfa 156, cli 77 +
+integration (8 PubSec), web 76 xfa+js-qjs, engine 5, perf-lint strict 0.
+CI test job was repaired: apt X11/xkbcommon dev libs, link tests outside the
+4G limiter, `--exclude torcular-cli` default-feature workspace tests plus a
+separate CLI run, and Python/refs prepared before tests; native macOS/Windows
+jobs passed the macOS CJK fallback fix (`origin` candidate markers for
+PingFang/Songti/Heiti/Hiragino/Kaiti).
+
 Open: JIT still rejects image fields from unbounded runtime input, mixed
 scalar/non-dict alternatives, images after dynamic-counter control flow and
 host image-decoder hook; no JIT file-table import channel (VM supports it);
 form frames are not deduplicated across differing call-site CTM/resources and
-Type3 CharProcs remain inline-lowered; vertical complex/reordered shaping and
-mixed LTR+RTL show strings remain legacy (vertical GPOS metrics not applied);
-broader DisplayList/LayoutPage parity (VM text `LayoutPage`, top-level and cell
-text/non-text `DisplayList`, knockout + DeviceCMYK groups, `EndText` boundaries
-and FontMetrics metadata are in place; unsupported CMYK group combinations and
-broader differential tests remain open); broader Ghostscript differential/fuzz
-coverage (the expanded suite has 2 documented ignored engine/reference gaps;
-dictionary `maxlength` capacity, `store` operand order, negative-half `round`
-and `exit` inside `for`/`forall` now match Ghostscript,
-with additional `count`/`clear`/`mark`/array/dictionary capacity, bitwise
-`and`/`or`/`not`/`bitshift`, `cvr`, hex/octal string literals, nested
-array/dictionary values and nested `store` cases plus randomized negative
-half-integer `round` expressions) and the pre-existing Adobe PubSec
-encryption gate (now also covering encrypted PEM/PFX/CMS recipients; remaining
-unsupported recipient/key-agreement types reject with explicit diagnostics).
+Type3 CharProcs remain inline-lowered; broader DisplayList/LayoutPage parity
+(VM text `LayoutPage`, top-level and cell text/non-text `DisplayList`,
+knockout + DeviceCMYK groups, `EndText` boundaries and FontMetrics metadata
+are in place; ICCBased/DeviceN CMYK groups, CMYK shadings/soft masks, nested
+CMYK groups and broader differential tests remain open); remaining AcroForm
+gaps (full page/document action side effects, complete rich-text editing
+model, Boa fallback) and advanced XFA FormCalc/triggers; translation TeX
+engine/CDM, ORT-Web wasm / release sidecar channel and coverage gate v2;
+broader Ghostscript differential/fuzz coverage (the expanded suite has 2
+documented ignored engine/reference gaps; dictionary `maxlength` capacity,
+`store` operand order, negative-half `round` and `exit` inside
+`for`/`forall` now match Ghostscript, with additional `count`/`clear`/`mark`/
+array/dictionary capacity, bitwise `and`/`or`/`not`/`bitshift`, `cvr`,
+hex/octal string literals, nested array/dictionary values and nested `store`
+cases plus randomized negative half-integer `round` expressions) and the
+pre-existing Adobe PubSec encryption gate (remaining unusual recipient key
+agreements / AEAD ciphers reject with explicit diagnostics).
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.

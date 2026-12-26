@@ -716,3 +716,18 @@ cells/tinted image clones, and unpooled small/stroke clip masks.
   from `libstdc++-6.dll`); CI native jobs build the release CLI and run
   content/render lib tests on `windows-latest`/`macos-latest` (local macOS
   cross-check remains blocked by the missing Apple SDK).
+
+## Large-layer cropping and scratch mask/vector reuse (2026-12-26)
+
+`bounded_layer_region`/`group_device_bounds` no longer expand regions above
+90% of the canvas back to full canvas: only an exact full-canvas rectangle
+skips translation, while large partial layers crop to their exact device
+bbox.  Canvas-region copies and cropped masks use pooled `ScratchPixmap`/
+`ScratchMask` buffers; stencil coverage, cropped stroke/general clip masks and
+combined clip masks reuse `ScratchMask`, and glyph-run shift/coverage scratch
+vectors are pooled thread-locally.  New pixel-parity tests compare cropped
+output with forced full-canvas layers for large soft masks, general/stroke
+clips, tinted SMask images, nested groups and knockout groups (render 129
+default / 130 `freetype-text`, plus 12 DCT tests).  Remaining temporary
+allocations: exact-full-canvas layers/clips necessarily allocate their buffer,
+and tiny-skia scan conversion still owns its internal mask allocation.

@@ -369,8 +369,14 @@ sizes and deterministic skip records for FormCalc/host errors.  Lifecycle is
 SOM-path values overlay layout/painter text, barcodes, checkboxes, lists and
 date fields via `XfaForm::with_field_values`/`layout_xfa_page_with_updates`.
 Web `xfa_run_load_scripts` uses the host provider or optional QuickJS.
-Rendering still never executes scripts implicitly; FormCalc, validate/click
-triggers, repeated-path collisions, `resetData` restoration and writing values
-back into `/XFA` packets remain open.  Tests: xfa 145, web 71/72 features,
-content forms 7 and xfa_page 25.
+Rendering still never executes scripts implicitly; validate/click/change/hover
+triggers are explicit APIs.  A bounded Rust FormCalc interpreter (field paths,
+arithmetic/comparison/logic, `if`/`then`/`else`/`endif`, `rawValue` writes)
+runs without a JS host, `resetData` restores template defaults, repeated
+field updates target one SOM instance, and web exposes
+`xfa_run_validate`/`xfa_run_click`/`xfa_run_mouse_enter`/`xfa_run_mouse_exit`/
+`xfa_run_change`/`xfa_run_trigger`/`xfa_run_hover`; advanced FormCalc syntax,
+host/form scripting, repeated-path collisions, writing values back into
+`/XFA` packets and paint-time implicit scripts remain open.  Tests: xfa 156,
+web 76 features, content xfa_page (883 lib total).
 
