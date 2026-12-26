@@ -482,7 +482,8 @@ ative_prose` matches both), so a
   (`tricky.pdf`, both mocks) while a reordered page differs; the log records
   `reordered=true` on the reordered pages only (`a11y_160f.pdf`).
 - Role protection is the same predicate: formula/code/table/header/footer stay
-  skip_policy (role_table_skips_furniture_formulas_code_and_tables); XY-Cut
+  skip_policy (
+role_table_skips_furniture_formulas_code_and_tables); XY-Cut
   column order is pinned by xy_cut_orders_two_columns_after_a_full_width_band
   (header band, then left column, then right column; second call is a no-op).
 - Evidence: write 277 lib tests + 3 decisions tests green; CLI 73 tests green.
@@ -550,7 +551,9 @@ commit hash in this file.
   with y flip, page clamp, reading order and confidence; DocLayoutV4 labels
   `display_formula`/`inline_formula`/`vertical_text`/`reference_content`/
   `vision_footnote` are mapped by `class_for_label`), so the same model
-  output can feed `translate-dual --analysis` without a hand-written adapter;
+  output can feed `translate-dual --analysis` without a hand-written adapter
+  (`--analysis` also accepts raw single-/multi-page `layout detect` JSON
+  directly);
   the stale `layout-head` feature import of the removed `open_document`
   helper is fixed and the feature now `cargo check`s.  Smoke-tested end to end:
   `layout detect --analysis-out` with `doclayoutv3.onnx` on `tricky.pdf`
