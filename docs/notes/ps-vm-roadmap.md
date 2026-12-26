@@ -785,9 +785,11 @@ differences, and runtime `define_font` changes; form frames are not
 deduplicated across differing call-site CTM/resources and Type3 CharProcs
 remain inline-lowered; remaining AcroForm gaps (complete Acrobat scripting
 API, `event.richValue` setter tracking, embedded icon artwork beyond `/MK`
-names, full widget geometry/rotation editing, Boa fallback) and advanced XFA
-FormCalc/host scripting/nondeterministic or finance/HTTP builtins,
-per-instance template scripts and implicit render-time script execution;
+names, full widget geometry/rotation editing, Boa fallback) and exotic XFA
+FormCalc functions/timezone rendering/complete Acrobat UI scripting API
+(finance/date-time/clock builtins, explicit HTTP policy hook, per-instance
+template scripts are closed; rendering still intentionally does not execute
+scripts implicitly);
 non-DeviceCMYK marks in CMYK groups intentionally fall back to the normal
 group path; translation TeX engine/CDM gating and ORT-Web wasm / release
 sidecar channel; broader Ghostscript differential/fuzz coverage (the expanded

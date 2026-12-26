@@ -381,8 +381,20 @@ field updates target one SOM instance, and web exposes
 (including repeated `[n]` siblings), XFDF `data` packets and template
 field/draw defaults, and CLI `torcular xfa --run-load|--trigger|--update
 --out` writes the same.  FormCalc covers aggregates, string/date/time
-builtins, indexed/wildcard refs and `resolveNode`; advanced finance/HTTP/
-nondeterministic functions, exotic grammar, per-instance template scripts and
-paint-time implicit execution remain open.  Tests: xfa 168, web 86 features,
-content xfa_page (894 lib total), CLI 77 + integration.
+builtins, finance functions (`Apr`, `Cterm`, `FV`, `Ipmt`, `NPV`, `Pmt`,
+`PPmt`, `PV`, `Rate`, `Term`) with bounded periods/iterations, `Date()`/
+`Time()` through the host clock (UTC; wasm falls back to 1970-01-01),
+`Num2GMTime`, indexed/wildcard refs and `resolveNode`.  `Get`/`Post`/`Put`
+go through an explicit `XfaScriptHost::formcalc_host_call` policy hook; the
+default rejects them with an explicit network-disabled error, and no code in
+this crate performs network I/O (calls are capped at 8, arguments at 256 KiB).
+Repeated-subform template events expand per concrete indexed SOM instance
+(`Items[n].V`), so relative writes and `[n]` triggers update one sibling
+without clobbering others and write back to the matching datasets leaf.
+Rendering still never executes scripts implicitly: load/validate/click/
+mouse/change triggers and layout updates remain explicit APIs.  Remaining
+limits: exotic FormCalc grammar/functions (`Eval`, `Parse`, `Encode`,
+`Decode`, `UnitType`, `UnitValue`, `Uuid`), UTC-only timezone semantics, and
+the default native clock reading the wall clock.  Tests: xfa 174, web 86
+features, content lib 901, CLI 77 + integration.
 
