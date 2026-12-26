@@ -822,3 +822,4 @@
 - [x] AcroForm `doc.exportAsFDFStr`（2026-12-26）：按 FDF 1.2 目录/字段/xref/trailer 结构生成字段级 FDF（PDF 字符串转义、多选值数组），`doc.exportAsFDF(path, bAnnotations)` 记录显式导出 effect；js 62 qjs、perf-lint 0。
 - [x] XFA FormCalc JSON 编码（2026-12-26）：`Encode(value, "json")` / `Decode(value, "json")` 支持引号、反斜杠、控制字符转义与 `\uXXXX`（含代理对）解码，边界受长度上限约束；xfa 182、web 100、perf-lint 0。
 - [x] XFA FormCalc `throw` 与日期星期模式（2026-12-26）：支持 `throw expression` 中止脚本并返回错误文本，`Parse` 日期模式支持 `E`/`EE`/`EEE`/`EEEE` 星期名跳过与校验；xfa 182、web 100、perf-lint 0。
+- [x] AcroForm `doc.getPrintParams`（2026-12-26）：返回可修改的默认打印参数对象（printerName、页码范围、DPI、shrinkToFit 等）；js 63 qjs、perf-lint 0。
