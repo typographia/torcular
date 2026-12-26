@@ -717,27 +717,58 @@ separate CLI run, and Python/refs prepared before tests; native macOS/Windows
 jobs passed the macOS CJK fallback fix (`origin` candidate markers for
 PingFang/Songti/Heiti/Hiragino/Kaiti).
 
-Open: JIT still rejects image fields from unbounded runtime input, mixed
-scalar/non-dict alternatives, images after dynamic-counter control flow and
-host image-decoder hook; no JIT file-table import channel (VM supports it);
-form frames are not deduplicated across differing call-site CTM/resources and
-Type3 CharProcs remain inline-lowered; broader DisplayList/LayoutPage parity
-(VM text `LayoutPage`, top-level and cell text/non-text `DisplayList`,
-knockout + DeviceCMYK groups, `EndText` boundaries and FontMetrics metadata
-are in place; ICCBased/DeviceN CMYK groups, CMYK shadings/soft masks, nested
-CMYK groups and broader differential tests remain open); remaining AcroForm
-gaps (full page/document action side effects, complete rich-text editing
-model, Boa fallback) and advanced XFA FormCalc/triggers; translation TeX
-engine/CDM, ORT-Web wasm / release sidecar channel and coverage gate v2;
-broader Ghostscript differential/fuzz coverage (the expanded suite has 2
-documented ignored engine/reference gaps; dictionary `maxlength` capacity,
-`store` operand order, negative-half `round` and `exit` inside
-`for`/`forall` now match Ghostscript, with additional `count`/`clear`/`mark`/
-array/dictionary capacity, bitwise `and`/`or`/`not`/`bitshift`, `cvr`,
-hex/octal string literals, nested array/dictionary values and nested `store`
-cases plus randomized negative half-integer `round` expressions) and the
-pre-existing Adobe PubSec encryption gate (remaining unusual recipient key
-agreements / AEAD ciphers reject with explicit diagnostics).
+Wave 5 (2026-12-26): JIT now has optional host imports for compiled
+PostScript: `env.__torcular_ps_image_decode(scratch, dict_word, out_ptr)`
+lets hosts decode runtime/unbaked image dictionaries through a
+VM-compatible decoder (returns `[image_id, matrix[6]]`, 28 bytes), and
+`env.__torcular_ps_file_op(scratch, op, a, b, out_ptr, out_cap)` implements
+sandboxed PostScript file operators against the VM `FileTable` (including
+save/restore file state and bounded error codes); the 7-math-import ABI
+stays unchanged when unused, optional imports shift helper indices
+coherently, and `CompileOptions::with_host_image_decode` /
+`with_host_file_table` gate them (examples in `ps-jit-host.mjs` and web).
+VM colour/group metadata now carries ICC profiles, intent/BPC, group
+profiles, shading source ink samples, image ICC profiles and soft-mask
+metadata (protocol **PSVC v22 / PSPS v19 / PSPC v21**, IR/host opcodes
+148–152 `setfillprofile`, `setstrokeprofile`, `setrenderintent`,
+`setblackpoint`, `begingroupmeta`, host registers extended to 60); PDF lowering
+supports ICCBased/DeviceN CMYK groups, CMYK shadings and soft masks, nested
+CMYK groups and ICC fill/image/shading parity, with non-DeviceCMYK marks using
+the documented normal-group fallback.  XFA scripting now writes script/UI field
+updates back into `/XFA` datasets and template defaults (including repeated
+`[n]` siblings and XFDF packets), adds FormCalc aggregates/string/date/time
+builtins and indexed/wildcard references, explicit trigger APIs and CLI
+`torcular xfa --run-load|--trigger|--update --out`, plus web
+`xfa_write_updates`/`xfa_run_load_scripts_and_write`/
+`xfa_run_trigger_and_write`.  AcroForm JS adds `/AA /DP`, doc/page metadata,
+recorded non-executed side effects, rich-text/widget properties, calculate →
+validate → format chains with rollback, utility/color helpers and provider
+error classification.  Verification: content 894 lib + integration, ps-jit
+78 eval + 22 fuzz + 3 host unit, render 130 + 12 DCT, js 18/42 qjs, xfa 168,
+write 300, cli 77 + integration, web 79/86 xfa+js-qjs, engine 5, perf-lint
+strict 0, sdk-consistency OK (166/157), tsc strict OK.  wasm bundle rebuilt
+(15 MiB), page 175 worker cold visible 34.7 ms (display 19.8/raster 10.6),
+scanned page 2 88.3 ms (raster 80.0).
+
+Open: JIT still rejects image dictionaries whose fields derive from unbounded
+runtime input or mixed scalar/non-dict alternatives; form frames are not
+deduplicated across differing call-site CTM/resources and Type3 CharProcs
+remain inline-lowered; remaining AcroForm gaps (full page/document action
+side effects, rich-text/choice/button write-back, complete rich-text editing
+model, Boa fallback) and advanced XFA FormCalc/host scripting/nondeterministic
+or finance/HTTP builtins, per-instance template scripts and implicit
+render-time script execution; non-DeviceCMYK marks in CMYK groups intentionally
+fall back to the normal group path; translation TeX engine/CDM gating and
+ORT-Web wasm / release sidecar channel; broader Ghostscript differential/fuzz
+coverage (the expanded suite has 2 documented ignored engine/reference gaps;
+dictionary `maxlength` capacity, `store` operand order, negative-half `round`
+and `exit` inside `for`/`forall` now match Ghostscript, with additional
+`count`/`clear`/`mark`/array/dictionary capacity, bitwise
+`and`/`or`/`not`/`bitshift`, `cvr`, hex/octal string literals, nested
+array/dictionary values and nested `store` cases plus randomized negative
+half-integer `round` expressions) and the pre-existing Adobe PubSec
+encryption gate (remaining unusual recipient key agreements / AEAD ciphers
+reject with explicit diagnostics).
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.

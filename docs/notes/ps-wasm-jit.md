@@ -630,14 +630,20 @@ Still open:
   canonical dict hash with context-matrix fallback, preserving image matrices
   and state registers.  Bounded state-mutating `repeat`/`loop`/`for` bodies
   bake per-execution image spec/matrix sequences and support runtime `exit`
-  targets (queue overflow returns `EVAL_ERROR_COMMAND_QUEUE`), and linear
-  `save`/`restore` image mutations merge.  Still rejected to VM: image fields
-  derived from unbounded runtime input, mixed scalar/non-dict alternatives,
-  images after dynamic-counter loops, and host image-decoder/rasterizer hooks
-  (VM `set_image_decoder` success path is tested; compiled modules state the
-  missing host import explicitly).  All 16 PostScript file operators reject at
-  compile time; the VM `FileTable` host API is public with wasm bindings, but
-  the JIT has no file-table import channel.  The workspace patch points
-  `jpeg-decoder` at `vendor/jpeg-decoder` for staged DCT decoding; this does
-  not alter the JIT ABI.
+  targets (  queue overflow returns `EVAL_ERROR_COMMAND_QUEUE`), and linear
+  `save`/`restore` image mutations merge.  Optional host imports extend the
+  ABI without changing the 7-math-import shape when unused:
+  `env.__torcular_ps_image_decode(scratch, dict_word, out_ptr) -> i32`
+  (VM-compatible host decoder for runtime/unbaked image dictionaries; writes
+  `[image_id, matrix[6]]`, returns 1/0/negative) and
+  `env.__torcular_ps_file_op(scratch, op, a, b, out_ptr, out_cap) -> i32`
+  (sandboxed PostScript file operators over the VM `FileTable`, including
+  save/restore file state and bounded `HOST_FILE_ERROR_*` statuses).  Import
+  and helper ordinal shifting is tested; `CompileOptions` gates them with
+  `with_host_image_decode` / `with_host_file_table`; hosts that do not supply
+  the imports keep the legacy module shape.  Still rejected to VM: image
+  fields derived from unbounded runtime input, mixed scalar/non-dict
+  alternatives, images after dynamic-counter loops, and runtime `define_font`
+  changes.  The workspace patch points `jpeg-decoder` at `vendor/jpeg-decoder`
+  for staged DCT decoding; this does not alter the JIT ABI.
 - Full Ghostscript/PostScript remains out of scope.

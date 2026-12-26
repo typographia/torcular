@@ -375,8 +375,14 @@ arithmetic/comparison/logic, `if`/`then`/`else`/`endif`, `rawValue` writes)
 runs without a JS host, `resetData` restores template defaults, repeated
 field updates target one SOM instance, and web exposes
 `xfa_run_validate`/`xfa_run_click`/`xfa_run_mouse_enter`/`xfa_run_mouse_exit`/
-`xfa_run_change`/`xfa_run_trigger`/`xfa_run_hover`; advanced FormCalc syntax,
-host/form scripting, repeated-path collisions, writing values back into
-`/XFA` packets and paint-time implicit scripts remain open.  Tests: xfa 156,
-web 76 features, content xfa_page (883 lib total).
+`xfa_run_change`/`xfa_run_trigger`/`xfa_run_hover` plus
+`xfa_write_updates`/`xfa_run_load_scripts_and_write`/
+`xfa_run_trigger_and_write`; script/UI updates persist into `/XFA` datasets
+(including repeated `[n]` siblings), XFDF `data` packets and template
+field/draw defaults, and CLI `torcular xfa --run-load|--trigger|--update
+--out` writes the same.  FormCalc covers aggregates, string/date/time
+builtins, indexed/wildcard refs and `resolveNode`; advanced finance/HTTP/
+nondeterministic functions, exotic grammar, per-instance template scripts and
+paint-time implicit execution remain open.  Tests: xfa 168, web 86 features,
+content xfa_page (894 lib total), CLI 77 + integration.
 
