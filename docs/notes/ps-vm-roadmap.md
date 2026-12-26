@@ -878,7 +878,7 @@ file-path imports and 16-bit JPEG artwork remain unsupported (inline object/data
 Acrobat UI scripting API, Boa fallback) and exotic XFA FormCalc
 functions/timezone rendering (`Eval`/`Parse`/`Encode`/`Decode`/`Unit*`/`JSON`/
 `Uuid` and bounded loops are now closed; remaining UTC-only timezone,
-`do`/`throw`, cross-script function definitions, transient unsupported
+`do`, cross-script function definitions, transient unsupported
 encodings; rendering still intentionally does not execute scripts implicitly);
 non-DeviceCMYK marks in CMYK groups intentionally fall back to the normal
 group path; translation TeX engine/CDM gating and ORT-Web wasm / release
