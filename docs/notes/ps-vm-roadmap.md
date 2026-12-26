@@ -848,7 +848,9 @@ encrypted PDFs (content 910, engine 7, CLI pubsec 11).  XFA adds host timezone
 offset hooks with localized Date/Time rollover and bounded foreach/return/exit
 (xfa 180).  XFA FormCalc adds user-defined functions with parameters, recursion bounds and
 job state writes (xfa 181).  AcroForm JS expands document/page-word/OCG/app/field/widget APIs
-and persists widget annotation `/F` flags through the mutation queue
+and persists per-widget annotation `/F` flags independently of field-level
+flags through the mutation queue (`WidgetInfo.annotationFlags` in the SDK;
+content 910, js 57 qjs, write 320, web 100)
 (js 25/56 qjs, write 319 + 1 ignored, web 90/100 `xfa,js-qjs`).  TeX formula
 rendering helper hardens kpathsea paranoid file modes and shell escape
 environment.  Verification: engine/CLI/content/JS/write/web/XFA suites as
@@ -888,7 +890,7 @@ remaining non-NIST curves, OtherRecipientInfo kinds and
 AES-GCM/CCM/Camellia reject with explicit diagnostics; PBKDF2 salt only
 `specified`, CLI KEK selection is raw bytes).  AcroForm remaining gaps include
 page-word quads being word-level axis-aligned boxes, read-only OCG state,
-field-level rather than per-widget visibility flags, and no Boa fallback.
+and no Boa fallback.
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.
