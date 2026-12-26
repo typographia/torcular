@@ -43,6 +43,9 @@ jobs:
           cd crates/torcular-web/sdk
           npm pack --dry-run
 
+      - name: ORT-Web layout helper tests
+        run: node --test crates/torcular-web/examples/layout-ort-web.test.mjs
+
       - name: Python oracle dependencies
         run: python3 -m pip install --upgrade pip pillow numpy pymupdf
 
