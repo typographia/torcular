@@ -59,10 +59,15 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
 
 ## P3 — 分发与平台
 
-- [ ] npm 发布（结构就绪：sdk/package.json + 一致性检查器；发布到
-  私有 registry 一步之遥）。
-- [ ] Windows/macOS native 构建验证（浏览器场景被 wasm 绕过；
-  native 嵌入才需要）。iOS/Android 同理更后。
+- [~] npm 发布（结构就绪：sdk/package.json + 一致性检查器；本地已
+  通过 `npm pack --dry-run`、`tsc 5.2.2 --strict` 与
+  `tools/sdk-consistency.py`；实际 publish 仍需目标 registry 与凭证）。
+- [~] Windows/macOS native 构建验证（浏览器场景被 wasm 绕过；
+  native 嵌入才需要）：Windows GNU 交叉
+  `cargo check --target x86_64-pc-windows-gnu -p torcular-cli --bin torcular`
+  通过（设 mingw CC/CXX/AR；默认 release 链接需 MinGW libstdc++ 导入库
+  或安装 g++）；CI 新增 `windows-latest`/`macos-latest` native job；
+  本地 macOS 交叉因缺少 Apple SDK 未通过。iOS/Android 同理更后。
 - [ ] wasm 体积：10.0MB 偏大（pdf.js 核心 ~2-4MB）。可选项：
   freetype-hinting/cjk-bundled-fonts 已是 feature 关闭默认；
   进一步可做 wasm-opt LTO + 按需拆分 worker 包。
