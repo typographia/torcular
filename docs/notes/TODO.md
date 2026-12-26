@@ -842,6 +842,7 @@
 - [x] AcroForm `field.getAction` / `deleteAction`（2026-12-26）：读取当前触发器最后脚本、删除触发器并记录 remove action mutation，writer 删除对应 `/AA` 项，web 待写回 overlay 同步字段动作；js 69 qjs、write 331（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm 初始动作暴露与 `doc.closeDoc`（2026-12-26）：JS 上下文注入字段初始 `/AA` 脚本并按 Keystroke/Format/Validate/Calculate 归一化触发器；`doc.closeDoc()` 记录显式关闭效果；js 69 qjs、web 100、perf-lint 0。
 - [x] AcroForm `doc.removeField` 删除（2026-12-26）：JS 删除字段/缓存/名称表并记录 `remove_field` mutation（含 `getField` 返回 null、`numFields` 更新），writer 从 `/Fields`/`/Kids` 摘除并清理页面 `/Annots`、删除字段与 widget 对象，web 待写回字段列表隐藏并清除待填值；js 70 qjs、write 332（1 ignored）、web 100、perf-lint 0。
+- [x] AcroForm `doc.getAnnots` 注释上下文（2026-12-26）：`AnnotInfo` 注入 JS 事件（page/subtype/rect/contents/author/name/flags/颜色/边框/quadPoints），`doc.getAnnots()` 支持全部/页码/`{nPage}` 过滤并暴露 hidden/print/noView/readOnly 等标志；web 按脚本关键字注入注释数据；js 71 qjs、web 101、perf-lint 0。
 - [x] AcroForm `doc.setPageBoxes`（2026-12-26）：支持 Media/Crop/Trim/Bleed/Art 页面框范围设置，JS 归一化矩形并记录 page_box_edits，web 待写回队列合并且 `document_meta` 反映后续动作，writer `write_with_document_state_and_info` 写页面 `/MediaBox` 等；js 66 qjs、write 329（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm `doc.getPrintParams`（2026-12-26）：返回可修改的默认打印参数对象（printerName、页码范围、DPI、shrinkToFit 等）；js 63 qjs、perf-lint 0。
 - [x] AcroForm 文件相关 JS API effect 化（2026-12-26）：`doc.saveAs`、`importAnFDF`/`importAnXFDF`/`importXFAData`/`importTextData`、`exportAsText`、`addWatermarkFromFile`/`addWatermarkFromText`、`importIcon` 改为记录显式 effect（不读写文件）而非抛异常；js 64 qjs、perf-lint 0。
