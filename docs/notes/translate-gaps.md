@@ -559,6 +559,7 @@ commit hash in this file.
   `layout detect --analysis-out` with `doclayoutv3.onnx` on `tricky.pdf`
   produced the converted `paragraph_title` region, and `translate-dual
   --analysis` consumed it (`2 pages, 2 paragraphs translated, 0 overflowed`).
+- Formula subprocess helper landed: `tools/tex-formula-render.py` compiles a LaTeX math body with an external pdflatex standalone document (`-no-shell-escape`, timeout/size caps) and can render-check ink; hooking it into `PhRender::Formula`/CDM gating remains open.
 - Still open: TeX engine for `PhRender::Formula` + CDM gating and ORT-Web
   wasm / native release sidecar channel; OCR inference remains external
   (engine consumes the JSON contract).  Coverage gate v2 is now in
