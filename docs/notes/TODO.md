@@ -863,3 +863,4 @@
 - [x] 剩余文件/模板 JS API effect 化（2026-12-26）：`app.openDoc`/`newDoc` 与 `doc.getIcon`/`getSound`/`importSound`/`getTemplate`/`addWeblinks` 改为显式 effect 并返回空结果，unsupported 仅保留结构变更类方法；js 64 qjs、perf-lint 0。
 - [x] XFA `layout="lr-tb"`（2026-12-26）：容器按子元素宽度从左到右排布并自动换行成行，记录行高与超宽警告，位置布局/流式布局高度返回实际内容高度；新增换行回归；xfa 184 tests、perf-lint 0。
 - [x] CCITT Group 3 1D 解码（2026-12-26）：renderer 与 PS VM 支持 `/K 0` 的 T.4 一维行解码（自动识别 EOL 帧与无 EOL 宽度约束两种布局，支持 `/BlackIs1`、流末尾填充与逐行取消），`/K > 0` 的两维混合模式仍明确报不支持；新增 EOL/裸流与 Indexed 非设备色彩空间回归；render 134、content 918、perf-lint 0。
+- [x] PubSec P-192/P-224 ECDH 接收者（2026-12-26）：新增 `p192`/`p224` 曲线依赖（共享 elliptic-curve 0.14.3），支持 PKCS#8/SEC1 私钥解析、证书公钥匹配、ECDH 共享密钥与 MQV 标量派生、`ecPrivateKey` 曲线参数校验及 originator 公钥解析；新增 OpenSSL 生成的 P-192/P-224 CMS 接收者夹具与解密回归；content 919 / pubsec 47、perf-lint 0（`pubsec.rs` 拆出 `parse_recipient_key_der` 至 `pubsec_cms.rs`）。
