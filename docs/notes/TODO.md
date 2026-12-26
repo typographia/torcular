@@ -867,3 +867,4 @@
 - [x] XFA 动态 repeat `instanceManager`（2026-12-26）：JS 节点暴露 `instanceManager.addInstance`/`removeInstance`/`setInstances` 与动态 `count`/`length`，脚本结果新增 `instanceUpdates` 并以 `TJSX1` `i=` 行回传；`XfaForm::with_instance_updates` 在布局 repeat 计数中优先生效并按 `occur` min/max 约束，新增 `paint/layout_xfa_page_with_updates_and_instances`，web/CLI 结果 JSON 同步输出；xfa 186、web 104（`xfa,js-qjs`）、content 920、perf-lint 0。
 - [x] XFA 表格 `colSpan`/`rowSpan`（2026-12-26）：表格按网格占用排布单元格，跨列取列宽和、跨行占用后续行空列并累加行高补足跨行单元格；分页分段时跨行高度按当前页截断；移除未实现警告并新增跨列跨行回归；xfa 187、perf-lint 0。
 - [x] 翻译 shaped 文本偏移量（2026-12-26）：`shape_ligature_run` 接受带 GPOS 偏移的替换 run，writer 对含 `x_offset`/`y_offset` 的 shaped run 改发逐 glyph `Tm`+`Tj` 绝对定位（其余路径保持 TJ/单 Tj 字节不变），ToUnicode/子集映射沿用 cluster 文本；write 335（1 ignored）、perf-lint 0。
+- [x] XFA `layout="rl-tb"` 与嵌套表格/行单元格（2026-12-26）：容器从右向左按子元素宽度排布并换行，单元格内 `layout="table"`/`"row"` 子表单按各自布局而非 tb 回退；新增 RTL 换行回归；xfa 188、perf-lint 0。
