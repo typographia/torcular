@@ -89,6 +89,7 @@ jobs:
         run: |
           cargo test -p torcular-js --lib --features qjs
           cargo test -p torcular-web --lib --features xfa,js-qjs
+          cargo test -p torcular-layout --features translation-doc-ir
 
       - name: Add wasm32 target
         run: rustup target add wasm32-unknown-unknown
