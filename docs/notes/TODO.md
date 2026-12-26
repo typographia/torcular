@@ -804,3 +804,4 @@
 - [x] PubSec KEK 标识选择（2026-12-26）：content `unlock_pubsec_with_kek_id`、engine `OpenOptions.pubsec_recipient_kek_id`、CLI `--pubsec-recipient-kek-id HEX`；content PubSec 41、engine 7、CLI pubsec 12、perf-lint 0。
 - [x] AcroForm `doc.getPageBox`（2026-12-26）：`DocumentMeta` 注入 MediaBox/CropBox（`[left, top, right, bottom]` 点），支持默认/数值页码/`{cBox,nPage}` 参数，Trim/Bleed/Art 回退 CropBox；js 25/58 qjs、web 100、perf-lint 0。
 - [x] AcroForm `field.page`（2026-12-26）：JS 字段对象暴露只读 0-based 页索引（缺失按 0）；js 25/58 qjs、perf-lint 0。
+- [x] AcroForm `field.rect`（2026-12-26）：`FieldEntry.rect` 注入 PDF 用户空间 `[left,bottom,right,top]`，JS 字段对象只读返回副本（未知为 null）；js 25/58 qjs、web 100、perf-lint 0。
