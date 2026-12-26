@@ -18,6 +18,7 @@ the requested recall/precision thresholds are not met.
 """
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -114,6 +115,11 @@ def main() -> int:
     parser.add_argument("--min-precision", type=float, default=0.0)
     parser.add_argument("--max-failures", type=int, default=0)
     parser.add_argument("--json-out", type=Path, default=None)
+    parser.add_argument(
+        "--no-memory-scope",
+        action="store_true",
+        help="skip systemd-run --user --scope MemoryMax=4G (also automatic when systemd-run is unavailable)",
+    )
     args = parser.parse_args()
 
     pdfs = sorted(args.samples.glob("*.pdf"))
@@ -152,16 +158,17 @@ def main() -> int:
                 skipped += 1
                 continue
             out = tmp / (pdf.stem + ".head.json")
-            result = subprocess.run(
-                [
+            command = [
+                str(args.torcular), "layout-head", str(pdf), "1",
+                "--model", str(args.model), "--dylib", str(args.dylib),
+                "--score", str(args.score), "--out", str(out),
+            ]
+            if not args.no_memory_scope and shutil.which("systemd-run"):
+                command = [
                     "systemd-run", "--user", "--scope", "-q",
                     "-p", "MemoryMax=4G", "-p", "MemorySwapMax=0",
-                    str(args.torcular), "layout-head", str(pdf), "1",
-                    "--model", str(args.model), "--dylib", str(args.dylib),
-                    "--score", str(args.score), "--out", str(out),
-                ],
-                capture_output=True,
-            )
+                ] + command
+            result = subprocess.run(command, capture_output=True)
             if result.returncode != 0 or not out.exists():
                 failures += 1
                 per_page.append({"pdf": pdf.name, "status": "failed"})
