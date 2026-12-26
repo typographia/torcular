@@ -731,3 +731,33 @@ clips, tinted SMask images, nested groups and knockout groups (render 129
 default / 130 `freetype-text`, plus 12 DCT tests).  Remaining temporary
 allocations: exact-full-canvas layers/clips necessarily allocate their buffer,
 and tiny-skia scan conversion still owns its internal mask allocation.
+
+## Wave 7: scaled DCT, ICC caches and VM frame reuse (2026-12-26)
+
+- **Scaled DCT decode**: `vendor/jpeg-decoder` adds `DecodeScale`
+  (`Full`/`Half`/`Quarter`/`Eighth`, ceil dimensions) and `scale_to_fit`;
+  `torcular-render` uses it in `decode_jpeg` and staged `decode_jpeg_with_bands`
+  when `with_image_decode_cap` is active, falling back to 1/8 plus the existing
+  box post-pass when a cap is smaller than 1/8.  Uncapped/full-resolution
+  pixels are unchanged.  A 4000x3000 4:2:0 photo at cap=1024: old `scale()`
+  cover decode produced 2000x1500 RGB24 (9 MB; RGBA transient 12 MB, 26.5 ms
+  best); `scale_to_fit` produces 1000x750 (RGBA 3 MB, 21.6 ms); uncapped
+  path is 4000x3000 (48 MB RGBA, 108.9 ms).  Progressive/multi-scan streams
+  still keep i16 coefficient planes until EOI; lossless scaling is rejected.
+- **ICC caches**: `torcular-display::icc_cache` adds exact Gray 256-entry
+  tables, shared Matrix/TRC linearization/matrix tables, allocation-free LUT
+  evaluation and 4096-slot lock-free exact memo caches for 8-bit RGB/CMYK LUT
+  transforms.  Release microbenchmarks: 1M repeated RGB LUT 415.0 -> 5.88 ms,
+  Matrix/TRC 112.2 -> 27.2 ms, Gray 73.1 -> 1.48 ms, CMYK 200k repeated
+  112.1 -> 17.4 ms; unique-colour RGB 200k 84.6 -> 77.6 ms (miss path gains
+  from allocation removal).  Float inputs and CMYK group links bypass the
+  8-bit memo.
+- **VM PDF frame reuse**: bounded per-invocation LRU caches (64 Form XObject,
+  256 Type3 CharProc keys with resource/soft-mask/depth/dependency variants)
+  replace repeated lowering.  Synthetic 400 forms: 127.8 -> 9.2 ms lowering
+  and 257,897 -> 18,599 encoded bytes; 4000 Type3 glyphs: 1069.5 -> 93.2 ms
+  and 2,081,774 -> 210,328 bytes.  Caches are not shared across pages yet;
+  CTM-anchored patterns/shadings/soft masks still need variants.
+- **Bundle**: wasm release rebuilt at 16 MiB (was 15 MiB after scaled-DCT,
+  scripting and safety additions); T7 manifest regenerates/checks with the
+  new module.
