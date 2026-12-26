@@ -809,6 +809,34 @@ tsc strict OK; wasm release bundle rebuilt (16 MiB); T7 manifest generate/check
 verified; `layout detect --analysis-out` → `translate-dual --analysis` smoke
 on `tricky.pdf` translated 2/2 paragraphs.
 
+Wave 8 (2026-12-26): JIT bounded stack-shape analysis (16 shapes/512 depth)
+preserves per-shape stacks across unequal-depth branches, merges shared
+dict/arena state, handles empty/non-empty image operands and
+`clear`/`pop`/`repeat`; runtime image fields add finite booleans/tracked
+integers, bounded bitwise `and`/power-of-two modulo (<=64), nested `Choice`
+containers/string-index bytes and `-0.0`-preserving matrix variants (ps-jit 91
+eval + 27 fuzz).  XFA adds bounded `Eval`/`Parse`, URL/HTML/XML plus
+Base64/Hex `Encode`/`Decode`, `UnitType`/`UnitValue`, deterministic v4 `Uuid`,
+`var`/`for`/`while`/`break`/`continue`/`elseif` (xfa 178).  AcroForm
+regenerates checkbox/radio per-state `/AP /N` streams on geometry/rotation
+edits, embeds CMYK JPEG and 16-bit/Adam7 PNG artwork, and records
+`buttonImportIcon` as an explicit unsupported effect (js 23/51 qjs, write 318
+(1 ignored), web 89/98 `xfa,js-qjs`).  PubSec gains P-521 ECDH recipients
+(PKCS#8/SEC1 keys, SPKI match, OpenSSL CMS fixture) and lazy text scans:
+`LazyDocument::open_file_with_pubsec_key` + engine shared unlock helper after
+a transient full-file key unwrap (content 905, engine 6, CLI pubsec 8).
+`crates/torcular-web/examples/layout-ort-web.mjs` provides the injectable
+ORT-Web layout channel with 800×800 BGR preprocessing and `LayoutAnalysis`
+decoding (3 Node tests); `tools/doclaynet-coverage.py` gains direct-mode
+fallback; T7 tooling hardens malformed manifests and `--bindings=DIR`.  CI now
+checks layout-head feature/release build, vendored JPEG tests, JS/XFA/layout
+feature tests, wasm core and ORT-Web helper tests.  Verification: content 905
+lib; ps-jit 91+27; render 133; display 56; xfa 178; js 23/51; write 318 (1
+ignored); web 89/98; syntax 56; engine 6; layout 100/128 feature; CLI 110;
+workspace check all-targets; perf-lint strict 0; sdk-consistency OK (166/158);
+tsc strict OK; wasm release 16 MiB rebuilt/deployed; T7 manifest regenerated;
+release CLI with layout-head ran `doclayoutv3.onnx` on `tricky.pdf`.
+
 Open: JIT still rejects image dictionaries whose fields derive from truly
 unbounded runtime operands or opaque `Unknown` dictionaries (host-decoder
 fallback only), bounded stack-shape analysis beyond 16 shapes/512 depth,
@@ -837,9 +865,9 @@ capacity, `store` operand order, negative-half `round` and `exit` inside
 `for`/`forall` now match Ghostscript, with additional `count`/`clear`/`mark`/
 array/dictionary capacity, bitwise `and`/`or`/`not`/`bitshift`, `cvr`,
 hex/octal string literals, nested array/dictionary values and nested `store`
-cases plus randomized negative half-integer `round` expressions) and the
-pre-existing Adobe PubSec encryption gate (remaining unusual recipient key
-agreements / AEAD ciphers reject with explicit diagnostics).
+cases plus randomized negative half-integer `round` expressions) and the pre-existing Adobe PubSec encryption gate (P-521 ECDH is now supported;
+remaining non-NIST curves, KEK/password/other recipientInfo kinds and
+AES-GCM/CCM/Camellia reject with explicit diagnostics).
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.
