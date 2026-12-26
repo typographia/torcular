@@ -544,9 +544,12 @@ commit hash in this file.
 - Reflow/default translation excludes over-graphic non-background lines and
   emits anchored `mode:"over_graphic"` placements without painting white
   covers; `--qa-ink` adds an opt-in bounded text-only ink coverage diagnostic.
-- Still open: TeX engine for `PhRender::Formula` + CDM gating, ORT-Web wasm /
-  native release sidecar channel, coverage gate v2; OCR inference remains
-  external (engine consumes the JSON contract).
+- Still open: TeX engine for `PhRender::Formula` + CDM gating and ORT-Web
+  wasm / native release sidecar channel; OCR inference remains external
+  (engine consumes the JSON contract).  Coverage gate v2 is now in
+  `tools/doclaynet-coverage.py` (per-class cell recall when cells carry
+  class/category, structured `--json-out`, `--min-recall`/`--min-precision`/
+  `--max-failures` with non-zero exit on failure).
 - Verification: layout 128 feature lib, write 299 lib (1 ignored), CLI 77
   tests plus smoke `translate-dual --analysis`/`--stage pages --analysis` and
   `--qa-ink`; temporary artifacts removed.
