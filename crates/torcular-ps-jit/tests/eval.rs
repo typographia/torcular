@@ -2909,7 +2909,6 @@ fn unsupported_image_dictionaries_are_rejected_for_vm_fallback() {
         "/d 1 dict def /d /Width 1 put /d /Height 1 put /d /BitsPerComponent 8 put /d /DataSource (x) put /d load image",
         "1 dict dup /Width 3 index put dup /Height 1 put dup /BitsPerComponent 8 put dup /DataSource (x) put exch pop image",
         "<< /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace [/Indexed /DeviceRGB 1 <000000FFFFFF>] /Filter /DCTDecode /DataSource <FFD8FFD9> /SMask << /Width 1 /Height 1 /DataSource <80> >> >> image",
-        "dup image",
         "/p {/p load exec} def /p load exec << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image",
     ];
     for source in sources {
@@ -3062,14 +3061,6 @@ fn ambiguous_runtime_images_still_reject_to_vm() {
             "image dictionary contains non-static values",
         ),
         (
-            "[ << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> 5 ] exch get image",
-            "requires a statically known dictionary",
-        ),
-        (
-            "dup { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } repeat << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image",
-            "after dynamic control flow",
-        ),
-        (
             "<< /OnlyHostDecoder 1 >> image",
             "host image decoder/rasterizer import",
         ),
@@ -3083,6 +3074,302 @@ fn ambiguous_runtime_images_still_reject_to_vm() {
                 ),
                 other => {
                     panic!("expected rejection ({expected}) for {source} in {mode:?}: {other:?}")
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn unbounded_image_fields_report_precise_diagnostics() {
+    let rejected = [
+        (
+            "/w exch def << /Width w /Height 1 /BitsPerComponent 8 /DataSource (x) >> image",
+            "image dictionary contains non-static values",
+        ),
+        (
+            "/h exch def << /Width 1 /Height h /BitsPerComponent 8 /DataSource (x) >> image",
+            "unbounded runtime value",
+        ),
+        (
+            "/b exch def << /Width 1 /Height 1 /BitsPerComponent b /DataSource (x) >> image",
+            "image dictionary contains non-static values",
+        ),
+        (
+            "/s exch def << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource s >> image",
+            "unbounded runtime value",
+        ),
+        (
+            "/m exch def << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) /ImageMatrix m >> image",
+            "image dictionary contains non-static values",
+        ),
+    ];
+    for (source, expected) in rejected {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            match compile_with_mode(source, 1, 1, MemoryMode::Owned, mode) {
+                Err(Error::Unsupported(message)) => {
+                    assert!(
+                        message.contains(expected) && message.contains("host image decoder"),
+                        "unexpected diagnostic for {source} in {mode:?}: {message}"
+                    );
+                }
+                other => panic!("expected rejection for {source} in {mode:?}: {other:?}"),
+            }
+        }
+    }
+
+    let values: Vec<String> = (1..=300).map(|value| value.to_string()).collect();
+    let oversized = format!(
+        "/idx exch def << /Width [{}] idx get /Height 1 /BitsPerComponent 8 /DataSource (xx) >> image",
+        values.join(" ")
+    );
+    for mode in [VmMode::Type4, VmMode::PostScript] {
+        match compile_with_mode(&oversized, 1, 1, MemoryMode::Owned, mode) {
+            Err(Error::Unsupported(message)) => assert!(
+                message.contains("bounded choice expansion")
+                    && message.contains("static limit of 256 variants"),
+                "unexpected bounded-limit diagnostic in {mode:?}: {message}"
+            ),
+            other => panic!("expected bounded choice rejection in {mode:?}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn mixed_runtime_image_alternatives_match_vm() {
+    let dict =
+        "<< /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) /ImageMatrix [1 0 0 1 3 4] >>";
+    let cases: &[String] = &[
+        format!("[ {dict} 5 ] exch get image"),
+        format!("[ 5 {dict} ] exch get image"),
+        format!("dup 0 gt {{ {dict} }} {{ 5 }} ifelse image"),
+        format!("dup 0 gt {{ {dict} }} {{ (abc) }} ifelse image"),
+        format!("dup 0 gt {{ {dict} }} {{ /name }} ifelse image"),
+        format!("dup 0 gt {{ {dict} }} {{ [1 2] }} ifelse image"),
+        format!("dup 0 gt {{ {dict} }} {{ false }} ifelse image"),
+        format!("dup 0 gt {{ {dict} }} {{ 1 array 0 get }} ifelse image"),
+        "dup image".to_string(),
+        format!("dup 0 gt {{ {dict} }} if image"),
+        format!("dup 0 gt {{ }} {{ {dict} }} ifelse image"),
+    ];
+    for source in cases {
+        for input in [0.0f32, 1.0] {
+            for mode in [VmMode::Type4, VmMode::PostScript] {
+                let tokens = parse_ps_program(source).expect("parse mixed image source");
+                let program = compile_program(&tokens);
+                let mut vm = match mode {
+                    VmMode::PostScript => Vm::<()>::default(),
+                    VmMode::Type4 => Vm::new_type4(),
+                };
+                vm.push(Value::Number(input));
+                vm.push_compiled(program.clone());
+                let outcome = vm.run();
+                match outcome {
+                    Ok(outcome) => {
+                        assert!(matches!(
+                            outcome,
+                            RunOutcome::Completed | RunOutcome::PageBoundary
+                        ));
+                        assert_dynamic_image_stream_matches(source, mode, input, None);
+                    }
+                    Err(torcular_content::ps_vm::VmError::TypeMismatch(_)) => {
+                        assert_eq!(mode, VmMode::PostScript);
+                        let (status, _) = eval_status_for_mode(source, 1, 1, &[input], mode);
+                        assert_eq!(status, EVAL_ERROR_TYPE, "source {source}");
+                    }
+                    Err(error) => panic!("unexpected VM error {error:?} for {source}"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bounded_runtime_image_fields_match_vm() {
+    let sources = [
+        "/idx exch def << /Width [1 2] idx get /Height 1 /BitsPerComponent 8 /DataSource (xx) >> image",
+        "/idx exch def << /Width 2 /Height [1 2] idx get /BitsPerComponent 8 /DataSource (xxxx) >> image",
+        "/idx exch def << /Width 2 /Height 1 /BitsPerComponent [4 8] idx get /DataSource (xx) >> image",
+        "/idx exch def << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource [(a) (bbb)] idx get >> image",
+        "/idx exch def << /Width [1 2] idx get 1 add /Height 1 /BitsPerComponent 8 /DataSource (xxx) >> image",
+        "/idx exch def << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource [(ab) (cd)] idx get /ImageMatrix [[1 0 0 1 3 4] [1 0 0 1 5 6]] idx get >> image",
+        "/idx exch def << /Width [1 2] idx get /Height [1 2] idx get /BitsPerComponent 8 /DataSource (xxxx) >> image",
+        "/idx exch def /w idx 0 gt { 1 } { 2 } ifelse def << /Width w /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image",
+        "/idx exch def /s idx 0 gt { (ab) } { (cd) } ifelse def << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource s >> image",
+    ];
+    for source in sources {
+        for input in [0.0f32, 1.0] {
+            for mode in [VmMode::Type4, VmMode::PostScript] {
+                assert_dynamic_image_stream_matches(source, mode, input, None);
+            }
+        }
+    }
+}
+
+#[test]
+fn dynamic_for_and_post_loop_images_match_vm() {
+    let dict_a = "<< /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >>";
+    let dict_b = "<< /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >>";
+    let cases: &[(&str, &[f32])] = &[
+        (
+            "0 1 2 index { pop << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } for",
+            &[0.0, 1.0, 3.0, 5.0],
+        ),
+        (
+            "dup 1 2 { pop << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } for",
+            &[0.0, 1.0, 2.0],
+        ),
+        (
+            "0 1 2 index { /w exch def << /Width w 1 add /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } for",
+            &[0.0, 1.0, 3.0],
+        ),
+        (
+            "dup { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } repeat << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image",
+            &[-2.0, 0.0, 1.0, 3.0],
+        ),
+        (
+            "0 1 2 index { pop << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } for << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image",
+            &[-1.0, 0.0, 1.0, 2.0],
+        ),
+        (
+            "0 -1 2 index { pop << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } for << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image",
+            &[-1.0, 0.0, 1.0],
+        ),
+        (
+            "/i 0 def dup { /i i 1 add def << /Width i 1 add /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } repeat << /Width 9 /Height 1 /BitsPerComponent 8 /DataSource (123456789) >> image",
+            &[0.0, 1.0, 3.0],
+        ),
+        (
+            "/i 0 def dup { /i i 1 add def i 2 ge { << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image } if } repeat << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image",
+            &[0.0, 1.0, 2.0, 3.0],
+        ),
+        (
+            "0 { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } repeat << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image",
+            &[0.0],
+        ),
+        (
+            "0 1 2 index { /w exch def << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image } for << /Width 3 /Height 1 /BitsPerComponent 8 /DataSource (abc) >> image",
+            &[0.0, 2.0],
+        ),
+        (
+            "/i 0 def { /i i 1 add def << /Width i 1 add /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image i 3 ge { exit } if } loop << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image",
+            &[0.0],
+        ),
+        (
+            "/idx exch def [[ << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> ] [ << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> ]] idx get { image } forall",
+            &[0.0, 1.0],
+        ),
+        (
+            "/idx exch def [[ << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> ] [ << /Width 3 /Height 1 /BitsPerComponent 8 /DataSource (xyz) >> ]] idx get { image } forall",
+            &[0.0, 1.0],
+        ),
+    ];
+    for (source, inputs) in cases {
+        for input in *inputs {
+            for mode in [VmMode::Type4, VmMode::PostScript] {
+                assert_dynamic_image_stream_matches(source, mode, *input, None);
+            }
+        }
+    }
+    let capacity = JIT_HOST_COMMAND_CAPACITY as f32;
+    for (source, exact_input, overflow_input) in [
+        (
+            format!("dup {{ {dict_a} image }} repeat {dict_b} image"),
+            capacity - 1.0,
+            capacity,
+        ),
+        (
+            format!("0 1 2 index {{ pop {dict_a} image }} for {dict_b} image"),
+            capacity - 2.0,
+            capacity - 1.0,
+        ),
+    ] {
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let (full_status, _) = eval_status_for_mode(&source, 1, 1, &[exact_input], mode);
+            assert_eq!(
+                full_status, 0,
+                "exact capacity success for {mode:?} input {exact_input}\n{source}"
+            );
+            let (status, _) = eval_status_for_mode(&source, 1, 1, &[overflow_input], mode);
+            assert_eq!(
+                status, EVAL_ERROR_COMMAND_QUEUE,
+                "expected queue overflow for {mode:?} input {overflow_input}\n{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dynamic_image_ids_match_vm_for_sequential_loops() {
+    let cases: &[(&str, &[f32])] = &[
+        (
+            "dup { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } repeat",
+            &[0.0, 1.0, 3.0],
+        ),
+        (
+            "0 1 2 index { pop << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } for",
+            &[0.0, 1.0, 3.0],
+        ),
+        (
+            "/i 0 def dup { /i i 1 add def << /Width i 1 add /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } repeat",
+            &[0.0, 1.0, 3.0],
+        ),
+        (
+            "0 1 2 index { /w exch def << /Width w 1 add /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } for",
+            &[0.0, 1.0, 3.0],
+        ),
+    ];
+    for (source, inputs) in cases {
+        for input in *inputs {
+            for mode in [VmMode::Type4, VmMode::PostScript] {
+                let tokens = parse_ps_program(source).expect("parse id image source");
+                let program = compile_program(&tokens);
+                let compiled =
+                    compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+                        .expect("compile id image source");
+                let ids: Vec<u32> = compiled.images.iter().map(|(id, _)| *id).collect();
+                assert!(
+                    ids.windows(2).all(|pair| pair[0] < pair[1]),
+                    "baked ids not increasing for {source}: {ids:?}"
+                );
+                let mut vm = match mode {
+                    VmMode::PostScript => Vm::<()>::default(),
+                    VmMode::Type4 => Vm::new_type4(),
+                };
+                vm.push(Value::Number(*input));
+                vm.push_compiled(program);
+                assert!(matches!(
+                    vm.run().expect("run VM id image source"),
+                    RunOutcome::Completed | RunOutcome::PageBoundary
+                ));
+                let vm_commands = vm.host_commands().to_vec();
+                let (jit_commands, _, _) =
+                    jit_page_state_with_context(&compiled, 1, 1, &[*input], None);
+                assert_eq!(
+                    jit_commands.len(),
+                    vm_commands.len(),
+                    "command count for {source} input {input} {mode:?}"
+                );
+                for (index, (jit, vm_command)) in
+                    jit_commands.iter().zip(vm_commands.iter()).enumerate()
+                {
+                    assert_eq!(jit.0, vm_command.opcode);
+                    assert_eq!(
+                        jit.2.map(f32::to_bits).to_vec(),
+                        vm_command.args.map(f32::to_bits).to_vec(),
+                        "command {index} args/id for {source} input {input} {mode:?}"
+                    );
+                    if vm_command.opcode == HostCommandOpcode::ShowImage as u16 {
+                        let jit_id = jit.2[0] as u32;
+                        let vm_id = vm_command.args[0] as u32;
+                        assert_eq!(jit_id, vm_id);
+                        let jit_spec = compiled
+                            .images
+                            .iter()
+                            .find(|(id, _)| *id == jit_id)
+                            .map(|(_, spec)| spec);
+                        assert_eq!(jit_spec, vm.image_spec(vm_id));
+                    }
                 }
             }
         }
@@ -4799,5 +5086,267 @@ fn combined_image_and_file_host_imports_shift_helpers() {
     assert_eq!(
         host.borrow().file_table().file_contents("f"),
         Some(&b"ab"[..])
+    );
+}
+
+fn width_decoder() -> Arc<dyn Fn(&torcular_content::ps_vm::PsDict) -> Option<ImageSpec>> {
+    Arc::new(|dict| {
+        let width = match dict.get("Width") {
+            Some(Value::Number(number)) if number >= 1.0 => number as u32,
+            _ => return None,
+        };
+        let data = match dict.get("DataSource") {
+            Some(Value::String(bytes)) => bytes.borrow().clone(),
+            _ => return None,
+        };
+        Some(ImageSpec {
+            width,
+            height: 1,
+            components: 1,
+            filter: ImageFilter::Raw,
+            data,
+            alpha: None,
+        })
+    })
+}
+
+#[test]
+fn host_image_decoder_save_restore_matches_vm_and_import_abi() {
+    let source = "/w exch def /d << /Width w /Height 1 /BitsPerComponent 8 /DataSource (abc) >> def save /s exch def d /Width 2 put d image /s load restore d image";
+    let tokens = parse_ps_program(source).expect("parse save/restore image source");
+    let program = compile_program(&tokens);
+    let options = CompileOptions::postscript(MemoryMode::Owned).with_host_image_decode();
+    let compiled = compile_ir_with_compile_options(&program, 1, 1, options)
+        .expect("compile save/restore image source");
+    assert_eq!(
+        wasm_imports(&compiled.bytes),
+        [
+            "sin",
+            "cos",
+            "ln",
+            "log",
+            "exp",
+            "atan2",
+            "pow",
+            HOST_IMAGE_DECODE_IMPORT,
+        ]
+    );
+    assert_eq!(compiled.images.len(), 1);
+    assert_eq!(compiled.images[0].1.width, 2);
+
+    let decoder = width_decoder();
+    let host = Rc::new(RefCell::new(compiled_view(&compiled)));
+    host.borrow_mut().set_image_decoder(Arc::clone(&decoder));
+    let context = ContextRegisters::default();
+    let (status, _, jit_commands) = run_hosted(&compiled, 1, 1, &[3.0], &host, Some(&context));
+    assert_eq!(status, 0);
+
+    let mut vm = Vm::<()>::default();
+    vm.set_image_decoder(decoder);
+    vm.push(Value::Number(3.0));
+    vm.push_compiled(program);
+    assert!(matches!(
+        vm.run().expect("run VM save/restore image source"),
+        RunOutcome::Completed | RunOutcome::PageBoundary
+    ));
+    let vm_commands = vm.host_commands().to_vec();
+    let jit_images: Vec<_> = jit_commands
+        .iter()
+        .filter(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowImage as u16)
+        .map(|(_, _, args)| {
+            (
+                args[0] as u32,
+                args[1..7]
+                    .iter()
+                    .map(|value| value.to_bits())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let vm_images: Vec<_> = vm_commands
+        .iter()
+        .filter(|command| command.opcode == HostCommandOpcode::ShowImage as u16)
+        .map(|command| {
+            (
+                command.args[0] as u32,
+                command.args[1..7]
+                    .iter()
+                    .map(|value| value.to_bits())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(jit_images, vm_images);
+    assert_eq!(
+        jit_images.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    for (index, (id, _)) in jit_images.iter().enumerate() {
+        let jit_spec = host
+            .borrow()
+            .images()
+            .iter()
+            .find(|(candidate, _)| candidate == id)
+            .map(|(_, spec)| spec.clone())
+            .expect("JIT saved image spec");
+        let vm_id = vm_images[index].0;
+        assert_eq!(Some(&jit_spec), vm.image_spec(vm_id));
+        assert_eq!(jit_spec.width, if index == 0 { 2 } else { 3 });
+    }
+}
+
+#[test]
+fn combined_host_imports_preserve_save_restore_file_and_image_state() {
+    let source = "/w exch def (f) (r+) file /h exch def /d << /Width w /Height 1 /BitsPerComponent 8 /DataSource (abc) >> def h (XY) writestring save /s exch def h (ZZ) writestring d /Width 2 put d image /s load restore d image h fileposition";
+    let tokens = parse_ps_program(source).expect("parse combined save/restore source");
+    let program = compile_program(&tokens);
+    let options = CompileOptions::postscript(MemoryMode::Owned)
+        .with_host_image_decode()
+        .with_host_file_table();
+    let compiled = compile_ir_with_compile_options(&program, 1, 1, options)
+        .expect("compile combined save/restore source");
+    assert_eq!(
+        wasm_imports(&compiled.bytes),
+        [
+            "sin",
+            "cos",
+            "ln",
+            "log",
+            "exp",
+            "atan2",
+            "pow",
+            HOST_IMAGE_DECODE_IMPORT,
+            HOST_FILE_OP_IMPORT,
+        ]
+    );
+    let decoder = width_decoder();
+    let host = Rc::new(RefCell::new(compiled_view(&compiled)));
+    host.borrow_mut()
+        .file_table_mut()
+        .define_file("f", b"", true, true)
+        .unwrap();
+    host.borrow_mut().set_image_decoder(Arc::clone(&decoder));
+    let context = ContextRegisters::default();
+    let (status, jit_out, jit_commands) =
+        run_hosted(&compiled, 1, 1, &[3.0], &host, Some(&context));
+    assert_eq!(status, 0);
+    assert_eq!(jit_out, vec![2.0]);
+
+    let mut vm = Vm::<()>::default();
+    vm.define_file("f", b"", true, true).unwrap();
+    vm.set_image_decoder(decoder);
+    vm.push(Value::Number(3.0));
+    vm.push_compiled(program);
+    assert!(matches!(
+        vm.run().expect("run VM combined save/restore source"),
+        RunOutcome::Completed | RunOutcome::PageBoundary
+    ));
+    assert_eq!(
+        host.borrow().file_table().file_contents("f"),
+        vm.file_contents("f")
+    );
+    assert_eq!(
+        host.borrow().file_table().file_contents("f"),
+        Some(&b"XY"[..])
+    );
+    let vm_images: Vec<_> = vm
+        .host_commands()
+        .iter()
+        .filter(|command| command.opcode == HostCommandOpcode::ShowImage as u16)
+        .collect();
+    let jit_images: Vec<_> = jit_commands
+        .iter()
+        .filter(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowImage as u16)
+        .collect();
+    assert_eq!(jit_images.len(), vm_images.len());
+    for (jit, vm_command) in jit_images.iter().zip(vm_images.iter()) {
+        assert_eq!(jit.2[0] as u32, vm_command.args[0] as u32);
+        assert_eq!(
+            jit.2[1..7]
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>(),
+            vm_command.args[1..7]
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn combined_host_imports_shift_procedure_helpers() {
+    let source = "(f) (r) file /h exch def /p { h read pop /w exch def << /Width w /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image } def /p load exec";
+    let tokens = parse_ps_program(source).expect("parse combined helper source");
+    let program = compile_program(&tokens);
+    let options = CompileOptions::postscript(MemoryMode::Owned)
+        .with_host_image_decode()
+        .with_host_file_table();
+    let compiled = compile_ir_with_compile_options(&program, 1, 1, options)
+        .expect("compile combined helper source");
+    assert_eq!(
+        wasm_imports(&compiled.bytes),
+        [
+            "sin",
+            "cos",
+            "ln",
+            "log",
+            "exp",
+            "atan2",
+            "pow",
+            HOST_IMAGE_DECODE_IMPORT,
+            HOST_FILE_OP_IMPORT,
+        ]
+    );
+    let decoder = width_decoder();
+    let host = Rc::new(RefCell::new(compiled_view(&compiled)));
+    host.borrow_mut()
+        .file_table_mut()
+        .define_file("f", b"a", true, false)
+        .unwrap();
+    host.borrow_mut().set_image_decoder(Arc::clone(&decoder));
+    let context = ContextRegisters::default();
+    let (status, _, jit_commands) = run_hosted(&compiled, 1, 1, &[0.0], &host, Some(&context));
+    assert_eq!(status, 0);
+
+    let mut vm = Vm::<()>::default();
+    vm.define_file("f", b"a", true, false).unwrap();
+    vm.set_image_decoder(decoder);
+    vm.push(Value::Number(0.0));
+    vm.push_compiled(program);
+    assert!(matches!(
+        vm.run().expect("run VM combined helper source"),
+        RunOutcome::Completed | RunOutcome::PageBoundary
+    ));
+    let vm_commands = vm.host_commands();
+    let jit_images: Vec<_> = jit_commands
+        .iter()
+        .filter(|(opcode, _, _)| *opcode == HostCommandOpcode::ShowImage as u16)
+        .collect();
+    let vm_images: Vec<_> = vm_commands
+        .iter()
+        .filter(|command| command.opcode == HostCommandOpcode::ShowImage as u16)
+        .collect();
+    assert_eq!(jit_images.len(), 1);
+    assert_eq!(vm_images.len(), 1);
+    let jit_id = jit_images[0].2[0] as u32;
+    let jit_spec = host
+        .borrow()
+        .images()
+        .iter()
+        .find(|(id, _)| *id == jit_id)
+        .map(|(_, spec)| spec.clone())
+        .expect("helper imported image spec");
+    assert_eq!(Some(&jit_spec), vm.image_spec(vm_images[0].args[0] as u32));
+    assert_eq!(jit_spec.width, 97);
+    assert_eq!(
+        jit_images[0].2[1..7]
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>(),
+        vm_images[0].args[1..7]
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>()
     );
 }

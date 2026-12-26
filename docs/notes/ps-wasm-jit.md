@@ -641,9 +641,17 @@ Still open:
   save/restore file state and bounded `HOST_FILE_ERROR_*` statuses).  Import
   and helper ordinal shifting is tested; `CompileOptions` gates them with
   `with_host_image_decode` / `with_host_file_table`; hosts that do not supply
-  the imports keep the legacy module shape.  Still rejected to VM: image
-  fields derived from unbounded runtime input, mixed scalar/non-dict
-  alternatives, images after dynamic-counter loops, and runtime `define_font`
+  the imports keep the legacy module shape.  Runtime image lowering also
+  covers mixed dict/scalar alternatives (Type 4 non-dict no-op and
+  PostScript type errors; typed runtime numeric/bool stay non-dict), bounded
+  dynamic `for` / state-changing `repeat`/`loop`/`forall` bodies with
+  post-loop fixed-mode dispatch, finite `Choice` image fields expanded to
+  concrete dictionaries (256-variant cap), and procedure-local host-decoded
+  image sites with helper-index shifting.  Still rejected to VM: image fields
+  derived from unbounded raw runtime input (`Width`/`Height`/`Bits`/
+  `DataSource`/`ImageMatrix`), opaque `Unknown` values that may be unbaked
+  dictionaries (host-decoder fallback only), arbitrary stack-polymorphic
+  branches beyond one-slot depth differences, and runtime `define_font`
   changes.  The workspace patch points `jpeg-decoder` at `vendor/jpeg-decoder`
   for staged DCT decoding; this does not alter the JIT ABI.
 - Full Ghostscript/PostScript remains out of scope.

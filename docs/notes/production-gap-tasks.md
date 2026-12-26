@@ -57,8 +57,10 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
 
 - [~] 动态 XFA（静态包读取已有；pdf.js 同样不完整）：已加入纯 Rust
   JS 对象模型、`xfa.form`/字段覆盖层、initialize/formReady/calculate
-  生命周期与校验/格式化写回（web/CLI）；FormCalc、完整 Acrobat API、
-  click/validate 触发与把脚本值写回 `/XFA` 仍开放。
+  生命周期、显式 validate/click/mouse/change 触发、有界 FormCalc、SOM 逐实例
+  更新与 `/XFA` datasets/XFDF/template 写回（web/CLI）；高级 FormCalc
+  （财务/HTTP/时钟）、逐实例模板脚本、渲染时隐式脚本与完整 Acrobat API
+  仍开放。
 - [ ] 签名验证（pdf.js 无、pdfium 有基础 API；阅读器场景可缓）。
 - [ ] 长尾 PDF 2.0 特性：靠常驻 fuzz + 线上回流兜底（见 P1）。
 

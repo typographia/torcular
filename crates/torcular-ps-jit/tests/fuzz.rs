@@ -2511,3 +2511,212 @@ fn vm_and_jit_agree_on_generated_host_image_decodes() {
         }
     }
 }
+
+#[test]
+fn vm_and_jit_agree_on_generated_mixed_image_alternatives() {
+    let mut rng = Rng(0x3c9a_71e5_d024_8fb6);
+    for case in 0..48 {
+        let width = 1 + rng.below(3);
+        let height = 1 + rng.below(2);
+        let bytes: Vec<u8> = (0..width * height).map(|_| rng.below(256) as u8).collect();
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let matrix = format!(
+            "[{} {} {} {} {} {}]",
+            (rng.below(5) as i32 - 2) as f32 * 0.5,
+            (rng.below(5) as i32 - 2) as f32 * 0.25,
+            (rng.below(5) as i32 - 2) as f32 * 0.5,
+            (rng.below(5) as i32 - 2) as f32 * 0.25,
+            (rng.below(21) as i32 - 10) as f32,
+            (rng.below(21) as i32 - 10) as f32,
+        );
+        let dict = format!(
+            "<< /Width {width} /Height {height} /BitsPerComponent 8 /DataSource <{hex}> /ImageMatrix {matrix} >>"
+        );
+        let scalar = match rng.below(8) {
+            0 => "5",
+            1 => "false",
+            2 => "true",
+            3 => "(abc)",
+            4 => "/someName",
+            5 => "[1 2]",
+            6 => "7.5",
+            _ => "1 array 0 get",
+        };
+        let source = match rng.below(3) {
+            0 => format!("[ {dict} {scalar} ] exch get image"),
+            1 => format!("dup 0 gt {{ {dict} }} {{ {scalar} }} ifelse image"),
+            _ => format!("dup 0 gt {{ {dict} }} if image"),
+        };
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            let tokens = parse_ps_program(&source).expect("parse mixed image source");
+            let program = compile_program(&tokens);
+            let compiled =
+                compile_ir_for_mode_with_fonts(&program, 1, 1, MemoryMode::Owned, mode, &[])
+                    .unwrap_or_else(|error| panic!("compile mixed case {case}: {error}"));
+            for input in [0.0f32, 1.0] {
+                let mut vm = match mode {
+                    VmMode::PostScript => Vm::<()>::default(),
+                    VmMode::Type4 => Vm::new_type4(),
+                };
+                vm.push(Value::Number(input));
+                vm.push_compiled(program.clone());
+                let vm_result = vm.run();
+                let host = Rc::new(RefCell::new(PsJitHost::new(
+                    compiled.images.clone(),
+                    compiled.names.clone(),
+                )));
+                let (status, _, jit_commands) = hosted_run(&compiled, input, 1, &host);
+                match vm_result {
+                    Ok(outcome) => {
+                        assert!(matches!(
+                            outcome,
+                            RunOutcome::Completed | RunOutcome::PageBoundary
+                        ));
+                        assert_eq!(status, 0, "case {case} {mode:?} input {input}\n{source}");
+                        let vm_commands = vm.host_commands();
+                        assert_eq!(
+                            jit_commands.len(),
+                            vm_commands.len(),
+                            "case {case} {mode:?} input {input}\n{source}"
+                        );
+                        for (index, (jit, vm_command)) in
+                            jit_commands.iter().zip(vm_commands.iter()).enumerate()
+                        {
+                            assert_eq!(jit.0, vm_command.opcode);
+                            assert_eq!(
+                                jit.2.map(f32::to_bits).to_vec(),
+                                vm_command.args.map(f32::to_bits).to_vec(),
+                                "case {case} command {index}\n{source}"
+                            );
+                            if vm_command.opcode
+                                == torcular_content::ps_vm::HostCommandOpcode::ShowImage as u16
+                            {
+                                let jit_id = jit.2[0] as u32;
+                                let jit_spec = host
+                                    .borrow()
+                                    .images()
+                                    .iter()
+                                    .find(|(id, _)| *id == jit_id)
+                                    .map(|(_, spec)| spec.clone())
+                                    .expect("mixed image spec");
+                                assert_eq!(
+                                    Some(&jit_spec),
+                                    vm.image_spec(vm_command.args[0] as u32)
+                                );
+                            }
+                        }
+                    }
+                    Err(VmError::TypeMismatch(_)) => {
+                        assert_eq!(mode, VmMode::PostScript);
+                        assert_eq!(status, EVAL_ERROR_TYPE, "case {case}\n{source}");
+                        assert!(jit_commands.is_empty(), "case {case}\n{source}");
+                    }
+                    Err(error) => panic!("unexpected VM error {error:?} for case {case}\n{source}"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_bounded_image_fields() {
+    let mut rng = Rng(0x4f21_b8d3_65a9_10e4);
+    for case in 0..48 {
+        let source = match case % 6 {
+            0 => {
+                let matrix = if rng.below(2) == 0 {
+                    String::new()
+                } else {
+                    format!(
+                        " /ImageMatrix [{} 0 0 1 {} {}]",
+                        (rng.below(3) + 1),
+                        rng.below(7),
+                        rng.below(7)
+                    )
+                };
+                format!(
+                    "/idx exch def << /Width [1 2] idx get /Height 1 /BitsPerComponent 8 /DataSource (ab){matrix} >> image"
+                )
+            }
+            1 => {
+                format!(
+                    "/idx exch def << /Width 2 /Height [1 2] idx get /BitsPerComponent 8 /DataSource (ab) >> image"
+                )
+            }
+            2 => {
+                let byte = rng.below(256);
+                format!(
+                    "/idx exch def << /Width 1 /Height 1 /BitsPerComponent [4 8] idx get /DataSource <{byte:02x}> >> image"
+                )
+            }
+            3 => {
+                let a = rng.below(256);
+                let b = rng.below(256);
+                format!(
+                    "/idx exch def << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource [<{a:02x}> <{a:02x}{b:02x}>] idx get >> image"
+                )
+            }
+            4 => {
+                let t = rng.below(9);
+                format!(
+                    "/idx exch def << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) /ImageMatrix [[1 0 0 1 0 {t}] [2 0 0 2 3 4]] idx get >> image"
+                )
+            }
+            _ => {
+                format!(
+                    "/idx exch def /w [1 2] idx get def << /Width w /Height 1 /BitsPerComponent 8 /DataSource (ab) >> image"
+                )
+            }
+        };
+        for input in [0.0f32, 1.0] {
+            for mode in [VmMode::Type4, VmMode::PostScript] {
+                assert_image_state_matches(&source, mode, input, case);
+            }
+        }
+    }
+}
+
+#[test]
+fn vm_and_jit_agree_on_generated_dynamic_for_and_suffix_images() {
+    let mut rng = Rng(0x7d15_2a6c_e903_b4f8);
+    for case in 0..48 {
+        let width = 1 + rng.below(3);
+        let height = 1 + rng.below(2);
+        let bytes: Vec<u8> = (0..width * height).map(|_| rng.below(256) as u8).collect();
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let dict_a = format!(
+            "<< /Width {width} /Height {height} /BitsPerComponent 8 /DataSource <{hex}> >>"
+        );
+        let dict_b = format!(
+            "<< /Width {} /Height {height} /BitsPerComponent 8 /DataSource <{hex}> >>",
+            width + 1
+        );
+        let source = match case % 7 {
+            0 => format!("dup {{ {dict_a} image }} repeat {dict_b} image"),
+            1 => format!("0 1 2 index {{ pop {dict_a} image }} for {dict_b} image"),
+            2 => format!(
+                "0 1 2 index {{ /w exch def << /Width w 1 add /Height {height} /BitsPerComponent 8 /DataSource <{hex}> >> image }} for"
+            ),
+            3 => format!(
+                "/i 0 def dup {{ /i i 1 add def << /Width i 1 add /Height {height} /BitsPerComponent 8 /DataSource <{hex}> >> image }} repeat {dict_b} image"
+            ),
+            4 => format!(
+                "/i 0 def dup {{ /i i 1 add def << /Width i 1 add /Height {height} /BitsPerComponent 8 /DataSource <{hex}> >> image exch 1 sub dup 0 le {{ pop exit }} if }} loop {dict_b} image"
+            ),
+            5 => format!(
+                "/idx exch def [[ {dict_a} ] [ {dict_b} ]] idx get {{ image }} forall"
+            ),
+            _ => format!(
+                "/i 0 def {{ /i i 1 add def << /Width i 1 add /Height {height} /BitsPerComponent 8 /DataSource <{hex}> >> image i 3 ge {{ exit }} if }} loop {dict_b} image"
+            ),
+        };
+        let input = if case % 7 == 5 {
+            rng.below(2) as f32
+        } else {
+            rng.below(4) as f32
+        };
+        for mode in [VmMode::Type4, VmMode::PostScript] {
+            assert_image_state_matches(&source, mode, input, case);
+        }
+    }
+}

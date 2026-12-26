@@ -750,25 +750,55 @@ strict 0, sdk-consistency OK (166/157), tsc strict OK.  wasm bundle rebuilt
 (15 MiB), page 175 worker cold visible 34.7 ms (display 19.8/raster 10.6),
 scanned page 2 88.3 ms (raster 80.0).
 
+Wave 6 (2026-12-26): JIT runtime image lowering now handles mixed
+dict/scalar alternatives with VM parity (Type 4 non-dict no-op, PostScript
+type errors for other image types; typed runtime numeric/bool values stay
+non-dict operands, while unbounded dict operands still reject or use the
+host decoder), bounded dynamic `for` / state-changing `repeat`/`loop`/
+`forall` bodies (including early no-emission iterations and post-loop
+fixed-mode dispatch), finite `Choice` image fields expanded into concrete
+dictionaries with hash dispatch (256-variant cap), and host-decoded image
+sites inside procedures with image+file helper-index shifting and
+save/restore, sequential-id and queue-capacity parity.  AcroForm JS action
+results now carry typed `FieldMutation`/`WidgetMutation` edits (`mutations`
+JS array, `ChoiceItem`, `FaceText`) and `torcular-write` exposes
+`apply_field_mutation`/`apply_field_mutations`/`write_with_form_state`;
+web queues mutations from field/document/page actions and
+calculate→validate→format chains into pending form state, applying them to
+`form_fields`/`collected_form_fields`/XFDF/save while rolling back rejected
+validate mutations and preserving read-only guards.  Writeback covers
+rich-text `/RV`+derived `/V`, choice `/Opt`/`/I`/`/V` including multi-select,
+checkbox/radio exports `/V`+`/AS` (fallback when a widget lacks `/AP`
+states), widget `/MK` CA/RC/AC, C/BG/BC, button captions/icons and
+push-button appearance regeneration, and flags/readOnly/required/maxLen/Q/DV/
+DA, in both incremental and full saves with appearance baking.  Verification:
+content 894 lib + integration, ps-jit 86 eval + 25 fuzz, js 21/46 qjs, web
+84/91 xfa+js-qjs, write 307 (1 ignored), cli 77 + integration, engine 5,
+perf-lint strict 0, sdk-consistency OK (166/157), tsc strict OK; wasm release
+bundle rebuilt (15 MiB).
+
 Open: JIT still rejects image dictionaries whose fields derive from unbounded
-runtime input or mixed scalar/non-dict alternatives; form frames are not
+raw runtime input (`Width`/`Height`/`Bits`/`DataSource`/`ImageMatrix`),
+opaque `Unknown` values that may be unbaked dictionaries (host-decoder
+fallback only), arbitrary stack-polymorphic branches beyond one-slot depth
+differences, and runtime `define_font` changes; form frames are not
 deduplicated across differing call-site CTM/resources and Type3 CharProcs
-remain inline-lowered; remaining AcroForm gaps (full page/document action
-side effects, rich-text/choice/button write-back, complete rich-text editing
-model, Boa fallback) and advanced XFA FormCalc/host scripting/nondeterministic
-or finance/HTTP builtins, per-instance template scripts and implicit
-render-time script execution; non-DeviceCMYK marks in CMYK groups intentionally
-fall back to the normal group path; translation TeX engine/CDM gating and
-ORT-Web wasm / release sidecar channel; broader Ghostscript differential/fuzz
-coverage (the expanded suite has 2 documented ignored engine/reference gaps;
-dictionary `maxlength` capacity, `store` operand order, negative-half `round`
-and `exit` inside `for`/`forall` now match Ghostscript, with additional
-`count`/`clear`/`mark`/array/dictionary capacity, bitwise
-`and`/`or`/`not`/`bitshift`, `cvr`, hex/octal string literals, nested
-array/dictionary values and nested `store` cases plus randomized negative
-half-integer `round` expressions) and the pre-existing Adobe PubSec
-encryption gate (remaining unusual recipient key agreements / AEAD ciphers
-reject with explicit diagnostics).
+remain inline-lowered; remaining AcroForm gaps (complete Acrobat scripting
+API, `event.richValue` setter tracking, embedded icon artwork beyond `/MK`
+names, full widget geometry/rotation editing, Boa fallback) and advanced XFA
+FormCalc/host scripting/nondeterministic or finance/HTTP builtins,
+per-instance template scripts and implicit render-time script execution;
+non-DeviceCMYK marks in CMYK groups intentionally fall back to the normal
+group path; translation TeX engine/CDM gating and ORT-Web wasm / release
+sidecar channel; broader Ghostscript differential/fuzz coverage (the expanded
+suite has 2 documented ignored engine/reference gaps; dictionary `maxlength`
+capacity, `store` operand order, negative-half `round` and `exit` inside
+`for`/`forall` now match Ghostscript, with additional `count`/`clear`/`mark`/
+array/dictionary capacity, bitwise `and`/`or`/`not`/`bitshift`, `cvr`,
+hex/octal string literals, nested array/dictionary values and nested `store`
+cases plus randomized negative half-integer `round` expressions) and the
+pre-existing Adobe PubSec encryption gate (remaining unusual recipient key
+agreements / AEAD ciphers reject with explicit diagnostics).
 
 Next: close remaining engine gaps in the order above; resolve/document the
 encryption gate failures.
