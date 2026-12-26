@@ -861,3 +861,4 @@
 - [x] AcroForm 文件相关 JS API effect 化（2026-12-26）：`doc.saveAs`、`importAnFDF`/`importAnXFDF`/`importXFAData`/`importTextData`、`exportAsText`、`addWatermarkFromFile`/`addWatermarkFromText`、`importIcon` 改为记录显式 effect（不读写文件）而非抛异常；js 64 qjs、perf-lint 0。
 - [x] AcroForm app/数据对象文件 API effect 化（2026-12-26）：`app.browseForDoc`/`openFDF`/`newFDF`/`mailGetAddrs`/`loadPolicyFile`/`openDataObject` 与 `doc.importDataObject`/`getDataObjectContents`/`openDataObject` 改为显式 effect（不读写文件/数据对象）；js 64 qjs、perf-lint 0。
 - [x] 剩余文件/模板 JS API effect 化（2026-12-26）：`app.openDoc`/`newDoc` 与 `doc.getIcon`/`getSound`/`importSound`/`getTemplate`/`addWeblinks` 改为显式 effect 并返回空结果，unsupported 仅保留结构变更类方法；js 64 qjs、perf-lint 0。
+- [x] XFA `layout="lr-tb"`（2026-12-26）：容器按子元素宽度从左到右排布并自动换行成行，记录行高与超宽警告，位置布局/流式布局高度返回实际内容高度；新增换行回归；xfa 184 tests、perf-lint 0。
