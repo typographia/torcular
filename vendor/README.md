@@ -63,6 +63,25 @@ payload.  `fax_derive` 0.2.0 still comes from crates.io.
 - Its decoded rows were checked against pdfium's fax module and libtiff on
   the corpus sample (`fx/other/3bigpreview.pdf` object 212); re-check with a
   second engine before changing or replacing the decoder.
+# vendor/jpeg-decoder
+
+Source fork of [`jpeg-decoder`](https://github.com/image-rs/jpeg-decoder)
+0.3.2, MIT OR Apache-2.0, selected by the workspace `[patch.crates-io]` entry.
+It adds row-band (`decode_with_bands`) and cancel-callback APIs so
+`torcular-render` can stream large sequential baseline JPEGs without full
+planes/output and interrupt DCT work inside the codec; progressive and
+multi-scan streams still retain coefficient planes until EOI.  See
+`CHANGELOG.torcular.md` for the exact changes.
+
+## Rules
+
+- Keep the upstream `README.md`, `Cargo.toml.orig` and licenses.
+- Record every local change in `CHANGELOG.torcular.md`.
+- Keep the staged output byte-identical to `decode()` for every supported
+  sampling/scaled mode; a staged decode that rejects must leave the caller
+  free to retry the full path (`torcular-render/tests/dct_stage.rs`).
+- The upstream crate is not yet mirrored under Typographia; move the patch
+  there before external hosts reference it by git.
 # vendor/image
 
 Source fork of [`image`](https://github.com/image-rs/image) 0.25.10, MIT OR

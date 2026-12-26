@@ -62,6 +62,9 @@ gif = { path = "vendor/gif" }
 [patch."https://github.com/typographia/tiff.git"]
 tiff = { path = "vendor/tiff" }
 
+[patch.crates-io]
+jpeg-decoder = { path = "vendor/jpeg-decoder" }
+
 
 [patch."https://github.com/typographia/torcular-display-svg.git"]
 torcular-display-svg = { path = "crates/torcular-display-svg" }
