@@ -547,7 +547,9 @@ commit hash in this file.
 - Native `torcular layout detect` now exports the portable translation
   contract directly: `--analysis-out FILE` converts its top-left detector
   regions into bottom-left page-point `LayoutAnalysis` (`AnalyzedRegion`
-  with y flip, page clamp, reading order and confidence), so the same model
+  with y flip, page clamp, reading order and confidence; DocLayoutV4 labels
+  `display_formula`/`inline_formula`/`vertical_text`/`reference_content`/
+  `vision_footnote` are mapped by `class_for_label`), so the same model
   output can feed `translate-dual --analysis` without a hand-written adapter;
   the stale `layout-head` feature import of the removed `open_document`
   helper is fixed and the feature now `cargo check`s.
