@@ -874,7 +874,7 @@ until EOI and caps below the 1/8 scale fall back to 1/8 plus box downsample
 (lossless JPEG scaling is rejected); ICC LUT misses (unique photo colours) and
 float/CMYK-group links bypass the 8-bit memo cache; wasm worker cross-thread
 cancellation remains host/UI work; remaining AcroForm gaps (buttonImportIcon still does not import/replace
-file-path imports and 16-bit JPEG artwork remain unsupported (inline object/data-URI artwork is accepted), complete
+file-path imports and 16-bit/high-bit-depth lossless JPEG artwork now embeds as 16-bit Flate images, complete
 Acrobat UI scripting API, Boa fallback) and exotic XFA FormCalc
 functions/timezone rendering (`Eval`/`Parse`/`Encode`/`Decode`/`percent-format`/`Unit*`/`JSON`/
 `Uuid` and bounded loops are now closed; remaining UTC-only timezone,
