@@ -870,3 +870,4 @@
 - [x] XFA `layout="rl-tb"` 与嵌套表格/行单元格（2026-12-26）：容器从右向左按子元素宽度排布并换行，单元格内 `layout="table"`/`"row"` 子表单按各自布局而非 tb 回退；新增 RTL 换行回归；xfa 188、perf-lint 0。
 - [x] CCITT Group 3 混合 2D（2026-12-26）：renderer 与 PS VM 支持 `/K > 0` 的 T.4 混合 1D/2D 行（每行 EOL+tag，1D 游程、2D Pass/Vertical/Horizontal 相对参考行解码，RTC/填充兼容，`BlackIs1` 与取消检查）；content CCITT 解码抽至 `pdf_resources/ccitt.rs` 避免模块循环；新增混合行与 Indexed 色彩空间回归；render 135、content 921、perf-lint 0。
 - [x] ORT 原生 sidecar 发现（2026-12-27）：`layout detect` 在未显式 `--dylib` 时优先查找可执行文件同目录的 `onnxruntime.dll`/`libonnxruntime.dylib`/`libonnxruntime.so[.N]`，再回退系统 `ort::init`；新增临时目录发现回归；cargo test layout-head 通过、perf-lint 0。
+- [x] XFA JS `xfa.event.target` 上下文（2026-12-27）：每次 XFA JS 事件执行前将 `xfa.event.target` 指向目标节点，并用目标当前 rawValue 填充 `fullText`/`prevText`，`xfa.host.getFocus` 与 `setFocus` 可观察；xfa 189、perf-lint 0。
