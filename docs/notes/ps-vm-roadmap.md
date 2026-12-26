@@ -781,11 +781,14 @@ Open: JIT still rejects image dictionaries whose fields derive from unbounded
 raw runtime input (`Width`/`Height`/`Bits`/`DataSource`/`ImageMatrix`),
 opaque `Unknown` values that may be unbaked dictionaries (host-decoder
 fallback only), arbitrary stack-polymorphic branches beyond one-slot depth
-differences, and runtime `define_font` changes; form frames are not
-deduplicated across differing call-site CTM/resources and Type3 CharProcs
-remain inline-lowered; remaining AcroForm gaps (complete Acrobat scripting
-API, `event.richValue` setter tracking, embedded icon artwork beyond `/MK`
-names, full widget geometry/rotation editing, Boa fallback) and exotic XFA
+differences, and runtime `define_font` changes; PDF Form XObject and Type3
+CharProc frames now reuse bounded per-invocation caches (64 form / 256 Type3
+keys, dependency-gated variants; measured ~14x/~11.5x lower time and ~93%/~90%
+smaller encoded content), but caches are not shared across pages/documents and
+CTM-anchored patterns/shadings/soft masks still need separate variants;
+remaining AcroForm gaps (complete Acrobat scripting
+API such as `buttonImportIcon` effects, CMYK/interlaced/16-bit icon artwork,
+checkbox/radio state appearance regeneration, Boa fallback) and exotic XFA
 FormCalc functions/timezone rendering/complete Acrobat UI scripting API
 (finance/date-time/clock builtins, explicit HTTP policy hook, per-instance
 template scripts are closed; rendering still intentionally does not execute
