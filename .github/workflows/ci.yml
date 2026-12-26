@@ -92,7 +92,9 @@ jobs:
       - name: Build the feature CLI
         # Compilation needs more address space than a test run; the limiter is
         # for tests, where a damaged fixture can allocate without bound.
-        run: cargo build --release -p torcular-cli --features harfbuzz
+        # layout-head is load-dynamic (libonnxruntime.so is an optional runtime
+        # sidecar), so the release CLI builds on every host without linking ORT.
+        run: cargo build --release -p torcular-cli --features harfbuzz,layout-head
 
       - name: Cache pdfium oracle
         uses: actions/cache@v4
