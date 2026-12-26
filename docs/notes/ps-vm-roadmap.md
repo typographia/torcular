@@ -809,11 +809,11 @@ tsc strict OK; wasm release bundle rebuilt (16 MiB); T7 manifest generate/check
 verified; `layout detect --analysis-out` → `translate-dual --analysis` smoke
 on `tricky.pdf` translated 2/2 paragraphs.
 
-Open: JIT still rejects image dictionaries whose fields derive from unbounded
-raw runtime input (`Width`/`Height`/`Bits`/`DataSource`/`ImageMatrix`),
-opaque `Unknown` values that may be unbaked dictionaries (host-decoder
-fallback only), arbitrary stack-polymorphic branches beyond one-slot depth
-differences, and runtime `define_font` changes; PDF Form XObject and Type3
+Open: JIT still rejects image dictionaries whose fields derive from truly
+unbounded runtime operands or opaque `Unknown` dictionaries (host-decoder
+fallback only), bounded stack-shape analysis beyond 16 shapes/512 depth,
+non-power-of-two PostScript modulo / arbitrary runtime arithmetic, and
+runtime `define_font` changes; PDF Form XObject and Type3
 CharProc frames now reuse bounded per-invocation caches (64 form / 256 Type3
 keys, dependency-gated variants; measured ~14x/~11.5x lower time and ~93%/~90%
 smaller encoded content), but caches are not shared across pages/documents and
