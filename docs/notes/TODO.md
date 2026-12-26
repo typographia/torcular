@@ -849,6 +849,7 @@
 - [x] 16-bit lossless JPEG 渲染（2026-12-26）：解析 JPEG SOF 精度，高精度 lossless（Gray/RGB/CMYK）走原生端序 16-bit 样本转换并右移缩放至 RGBA，绕过 8-bit band 路径并支持 decode cap 后置箱式下采样；新增 1×1 16-bit lossless 灰度与 RGB 解码回归；render dct_stage 19 项、perf-lint 0。
 - [x] AcroForm Widget 辅助（2026-12-26）：`widget.buttonGetCaption`/`buttonSetCaption`/`buttonGetIcon`/`buttonImportIcon` 委托到字段实现，与字段按钮 API 一致；js 72 qjs、perf-lint 0。
 - [x] AcroForm `field.signatureInfo()`（2026-12-26）：JS `SignatureInfo` 携带 signed/filter/subFilter/signer/date/reason/location/contactInfo/byteRange/contentsLength，web 从 `document_signatures` 注入签名字段，`signatureInfo()` 返回字段元数据与状态别名；js 73 qjs、web 102、perf-lint 0。
+- [x] AcroForm 签名 JS 方法补全（2026-12-26）：`signatureGetModifications()` 返回 `[]`、`signatureGetSeedValue()` 返回 `null`，`signatureSetSeedValue`/`signatureSign`/`signatureValidate` 以显式效果记录（validate 返回 signed 状态），不再抛出 unsupported；js 74 qjs、perf-lint 0。
 - [x] AcroForm `doc.setPageBoxes`（2026-12-26）：支持 Media/Crop/Trim/Bleed/Art 页面框范围设置，JS 归一化矩形并记录 page_box_edits，web 待写回队列合并且 `document_meta` 反映后续动作，writer `write_with_document_state_and_info` 写页面 `/MediaBox` 等；js 66 qjs、write 329（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm `doc.getPrintParams`（2026-12-26）：返回可修改的默认打印参数对象（printerName、页码范围、DPI、shrinkToFit 等）；js 63 qjs、perf-lint 0。
 - [x] AcroForm 文件相关 JS API effect 化（2026-12-26）：`doc.saveAs`、`importAnFDF`/`importAnXFDF`/`importXFAData`/`importTextData`、`exportAsText`、`addWatermarkFromFile`/`addWatermarkFromText`、`importIcon` 改为记录显式 effect（不读写文件）而非抛异常；js 64 qjs、perf-lint 0。
