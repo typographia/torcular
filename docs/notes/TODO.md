@@ -838,6 +838,7 @@
 - [x] AcroForm 剩余页面/文件 JS API effect 化（2026-12-26）：`doc.extractPages`/`insertPages`/`replacePages` 记录显式 effect（不执行隐式文件 I/O），`__doc_unsupported` 与 `__app_unsupported` 清空；js 67 qjs、perf-lint 0。
 - [x] AcroForm 按钮初始标题（2026-12-26）：`FormWidget` 提取 `/MK /CA`、`/RC`、`/AC`，JS `field.buttonGetCaption(0..2)` 与 `widget.caption` 初始可见，widget mutation 的 caption/caption_face 覆盖对应面；content 916、js 68 qjs、write 330（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm 按钮初始图标名（2026-12-26）：`FormWidget` 提取 `/MK /I`、`/RI`、`/IX`，JS `field.buttonGetIcon(0..2)` 与 `widget.icon` 初始可见，widget mutation 的 icon/icon_face 覆盖对应面；content 916、js 68 qjs、write 330（1 ignored）、web 100、perf-lint 0。
+- [x] AcroForm `field.setAction` 写回（2026-12-26）：JS 记录 action mutation（Keystroke/Format/Validate/Calculate），writer 更新字段 `/AA` JavaScript action 字典（`/S`、`/JS`），web 结果 JSON 序列化 actions；js 69 qjs、write 331（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm `doc.setPageBoxes`（2026-12-26）：支持 Media/Crop/Trim/Bleed/Art 页面框范围设置，JS 归一化矩形并记录 page_box_edits，web 待写回队列合并且 `document_meta` 反映后续动作，writer `write_with_document_state_and_info` 写页面 `/MediaBox` 等；js 66 qjs、write 329（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm `doc.getPrintParams`（2026-12-26）：返回可修改的默认打印参数对象（printerName、页码范围、DPI、shrinkToFit 等）；js 63 qjs、perf-lint 0。
 - [x] AcroForm 文件相关 JS API effect 化（2026-12-26）：`doc.saveAs`、`importAnFDF`/`importAnXFDF`/`importXFAData`/`importTextData`、`exportAsText`、`addWatermarkFromFile`/`addWatermarkFromText`、`importIcon` 改为记录显式 effect（不读写文件）而非抛异常；js 64 qjs、perf-lint 0。
