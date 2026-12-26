@@ -849,7 +849,7 @@ offset hooks with localized Date/Time rollover and bounded foreach/return/exit
 (xfa 180).  XFA FormCalc adds user-defined functions with parameters, hoisting
 (call-before-definition/mutual recursion), cross-event script sharing (including separate trigger runs),
 `do ... end` block statements, recursion bounds and job state writes (xfa
-182).  AcroForm JS expands document/page-label/page-word/OCG/app/field/widget APIs,
+182).  AcroForm JS expands document/page-label/page-rotation/page-word/OCG/app/field/widget APIs,
 persists per-widget annotation `/F` flags independently of field-level
 flags, and queues OCG visibility changes into `/OCProperties` (including OCG
 `/Usage /View /ViewState`) through the mutation queue (`WidgetInfo.annotationFlags` in the SDK;
