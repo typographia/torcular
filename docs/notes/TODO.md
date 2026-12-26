@@ -818,3 +818,4 @@
 - [x] AcroForm 控件初始旋转（2026-12-26）：`FormWidget` 从 `/MK /R` 提取并归一化 0/90/180/270，JS `widget.rotation` / `field.rotation` 与 SDK `formFields()` 控件 `rotation` 返回初值；content 911、js 61 qjs、write 327（1 ignored）、web 100、perf-lint 0。
 - [x] SDK 控件样式字段（2026-12-26）：`formFields()` 的 `WidgetInfo` 暴露 `textColor`/`backgroundColor`/`borderColor`/`lineWidth`/`borderStyle`，反映初值与待写回 mutation；web 100、sdk-consistency OK、tsc OK、perf-lint 0。
 - [x] AcroForm `doc.getPageBoxes`（2026-12-26）：支持 `doc.getPageBoxes(cBox, nStart, nEnd)` 与对象参数，按页返回盒子数组（越界页为 null、范围截断）；js 61 qjs、perf-lint 0。
+- [x] AcroForm `doc.exportAsXFDFStr`（2026-12-26）：从当前字段对象生成字段级 XFDF（多选列表逐值、按钮 Off 省略、XML 转义），`doc.exportAsXFDF(path, bAnnotations)` 记录显式导出 effect 不做文件 I/O；js 62 qjs、perf-lint 0。
