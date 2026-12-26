@@ -825,3 +825,4 @@
 - [x] XFA FormCalc 星期格式化（2026-12-26）：`Num2Date`/`Format` 的日期模式支持 `E`/`EE`/`EEE`（短星期）与 `EEEE`（全星期），提供英文/德语（en/de）星期名表；xfa 182、web 100、perf-lint 0。
 - [x] XFA FormCalc `Parse` 日期时间模式（2026-12-26）：`YYYY-MM-DDTHH:MM:SS` 等带 `T` 的日期时间模式按日期+时间拆分解析并输出规范 ISO 本地时间；xfa 182、perf-lint 0。
 - [x] AcroForm `doc.getPrintParams`（2026-12-26）：返回可修改的默认打印参数对象（printerName、页码范围、DPI、shrinkToFit 等）；js 63 qjs、perf-lint 0。
+- [x] AcroForm 文件相关 JS API effect 化（2026-12-26）：`doc.saveAs`、`importAnFDF`/`importAnXFDF`/`importXFAData`/`importTextData`、`exportAsText`、`addWatermarkFromFile`/`addWatermarkFromText`、`importIcon` 改为记录显式 effect（不读写文件）而非抛异常；js 64 qjs、perf-lint 0。
