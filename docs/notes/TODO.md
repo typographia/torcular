@@ -816,3 +816,4 @@
 - [x] AcroForm 控件初始颜色（2026-12-26）：`FormWidget` 提取 `/MK /C`、`/MK /BG`、`/MK /BC`，JS 控件对象 `color`/`textColor`/`fillColor`/`backgroundColor`/`borderColor`/`strokeColor` 读取初值并写回 widget mutation；content 911、js 61 qjs、write 326（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm 控件 `lineWidth` / `borderStyle`（2026-12-26）：`FormWidget` 提取各控件 `/BS`，JS 控件对象读写独立 `lineWidth`/`borderStyle` 并写回 widget mutation，writer 按控件更新 `/BS /W`/`/S`/`/D` 并触发对应外观再生；content 911、js 61 qjs、write 327（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm 控件初始旋转（2026-12-26）：`FormWidget` 从 `/MK /R` 提取并归一化 0/90/180/270，JS `widget.rotation` / `field.rotation` 与 SDK `formFields()` 控件 `rotation` 返回初值；content 911、js 61 qjs、write 327（1 ignored）、web 100、perf-lint 0。
+- [x] SDK 控件样式字段（2026-12-26）：`formFields()` 的 `WidgetInfo` 暴露 `textColor`/`backgroundColor`/`borderColor`/`lineWidth`/`borderStyle`，反映初值与待写回 mutation；web 100、sdk-consistency OK、tsc OK、perf-lint 0。
