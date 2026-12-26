@@ -888,10 +888,10 @@ capacity, `store` operand order, negative-half `round` and `exit` inside
 `for`/`forall` now match Ghostscript, with additional `count`/`clear`/`mark`/
 array/dictionary capacity, bitwise `and`/`or`/`not`/`bitshift`, `cvr`,
 hex/octal string literals, nested array/dictionary values and nested `store`
-cases plus randomized negative half-integer `round` expressions) and the pre-existing Adobe PubSec encryption gate (P-521 ECDH is now supported;
-remaining non-NIST curves, OtherRecipientInfo kinds and
-AES-GCM/CCM/Camellia reject with explicit diagnostics; PBKDF2 salt only
-`specified`).  AcroForm remaining gaps include
+cases plus randomized negative half-integer `round` expressions) and the pre-existing Adobe PubSec encryption gate (P-521 ECDH/ECMQV plus AES-GCM/CCM and
+KEKRecipientInfo/PasswordRecipientInfo are now supported; Camellia-CBC,
+P-192/P-224 and non-NIST curves, OtherRecipientInfo kinds and other KARI
+schemes reject with explicit diagnostics; PBKDF2 salt only `specified`; content 916 / pubsec 46).  AcroForm remaining gaps include
 page-word quads being word-level axis-aligned boxes and no Boa fallback.
 
 Next: close remaining engine gaps in the order above; resolve/document the
