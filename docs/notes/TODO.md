@@ -288,7 +288,7 @@
 
 - [x] 六份提取规格 100/100 条规则 `implemented`，0 partial / 0 missing / 0 violated（`tools/spec-status.py --strict`）。
 - [x] 本轮并行关闭：C3/C5/C13/C14/C16/C17；R1/R6/R7/R8/R9/R10/R11/R12/R13/R14/R15；M1/M7/M9/M10/M11/M12/M13/M14/M15/M16/M17；D9/D10/D14/D15；P4/P6/P9/P11/P12/P13/P14/P16；F14。
-- [~] 产品级后续（非渲染）：更多批注类型（stamp/ink/caret…）与 a11y 报告属于编辑/宿主；完整 Acrobat JS 对象模型与动态 XFA 脚本属于 scripting；XFA 静态布局/渲染已完成（2026-12-03）。
+- [~] 产品级后续（非渲染）：更多批注类型（stamp/ink/caret…）与 a11y 报告属于编辑/宿主（已完成）；完整 Acrobat JS 对象模型与动态 XFA 脚本属于 scripting；XFA 静态布局/渲染已完成（2026-12-03），wave-6/7 已把 AcroForm richValue/图标/widget 几何写回、XFA 财务/时钟/逐实例脚本/写回接入，剩余完整 Acrobat API、动态脚本边缘与 Boa 兜底。
 
 ## 2026-11-09 T3/T2 skip audit
 
@@ -691,7 +691,7 @@
 - [x] 翻译保真 P0（2026-11-26）：未映射码改为 `DecodedText::Unmapped`，字形保留为“无字符但有 advance”的条目并置 `unicode_map_error`；`example_055` 378→410 glyph（32 个 advance-only），run 的 advance 累加覆盖它们（C2 items 9864→9867，matched 9816→9819，T2 不变）。
 - [x] 翻译保真 P1（2026-11-26）：解释器在“空白 glyph 被尺寸闸门丢弃”时置 `pending_space`，下一个可见字形带 `FLAG_SYNTHETIC_SPACE_BEFORE`，`build_runs` 两种分组都插空格；`FRC_33/34/37` 输出 `>> endobj`，C2 matched 9819→9820、only 48/41→47/40。DocIr 的 `SourceGlyph` 本就允许空 text + advance，词宽取 run.advance，无需改动。
 - [x] 翻译保真 P2（部分）：`layout-items-corpus.py` 增加 `lost_pages`（参考有 item、我方 0 item）并在非空时退出 1。
-- [ ] 翻译保真 P2（翻译 QA，不属于 reader 渲染）：光栅墨迹 bbox 与 item 盒的覆盖率检查（需要定义容差）。
+- [x] 翻译保真 P2（翻译 QA，2026-12-26 关闭）：`--qa-ink` 已实现有界光栅墨迹 bbox 与 item 盒覆盖率检查（每 item 框外扩 2pt 搜墨迹、容差 1pt、阈值 0.9、`INK_THRESHOLD=8`），并接入 translate QA 报告；`--qa` 同时支持旋转页面掩膜。
 - [x] 加密语料口径（2026-11-26）：`tools/full-corpus-gate.sh` 是规范的全量 gate（T2 + item 语料 + 光栅），**不带 `--skip-encrypted`**；CI 里先 `tools/refresh-refs.sh engines/pdfium engines/pdf.js` 再跑它。语料脚本现在把 `no catalog`/`damaged` 归为 skip、pdf.js 载入失败归为 `reference-error` skip，只有真正的引擎失败才退出 1。
 - [x] 加密缺口（非渲染；2026-12-25 复核）：对称加密与 Adobe.PubSec（RSA PKCS#1 v1.5、AES-128/256-CBC CMS、V1/V2 legacy RC4、CF `/Length`/`/EncryptMetadata`、PKCS#8/#1 PEM）继续通过；新增直接 PKCS#12/PFX 支持（`from_bundle`/`from_pkcs12`/`with_password`；SHA-1/2 MAC、PKCS#12 PBE 3DES/RC2/RC4、PBES2 PBKDF2+AES/3DES/RC2、PBES1 DES/RC2、各类 bag；`--pubsec-key` 按字节读取，`--pubsec-key-password`/`TORCULAR_PUBSEC_KEY_PASSWORD`），7 个测试 fixture 与 CLI 6 项测试覆盖。FRC 4 个异常 PubSec fixture 的 CMS 使用 3DES-CBC 并还原出 24 字节 key，而 PDF 要求 `/AESV2` 16 字节或 `/V2` 128-bit；无规范推导路径，保持精确拒绝并加回归测试。仍受限（2026-12-26 更新）：已支持加密 PEM 私钥（PKCS#8 PBES2/PBES1/PKCS#12、legacy Proc-Type/DEK-Info）、PFX signed/encryptedData/envelopedData authSafe 与 ECDSA RSA 签名者、CMS OAEP 与 P-256/P-384 ECDH、RSA-KEM/KDF2/KDF3、id-alg-CMSRC2wrap、one-pass ECMQV/MQV、AES/3DES/RC2/RC4 内容加密；`--pubsec-recipient-key`/`--pubsec-recipient-key-password`（或 `TORCULAR_PUBSEC_RECIPIENT_KEY_PASSWORD`）与 engine `OpenOptions` 传入外部接收者密钥；仍不支持 P-521/non-NIST 曲线、其他 recipientInfo 类型与 AES-GCM/CCM/Camellia 等 cipher。
 - [x] `pixel/direct_content_stream.pdf`（2026-12-02 复核，**不做**）：页面 `/Contents` 是直接流（`<< /Length 47>> stream ... endstream` 内联在页字典里），但 PDF 32000-1 7.3.8 规定 stream 必须是间接对象，pdfium 也已在 commit `41109a4bb`（pdfium:165/2119）明确不再解析这种越界写法，随附的 `_expected.pdf.0.png` 就是**全白**页，用来固定“渲染空白”的行为。实测本机 pdfium-dump 对该页 0 暗像素；torcular 现状同样 1 页、无文本、布局为空，已与 oracle 一致。因此不新增解析支持（曾试过容忍并渲染，反而偏离 oracle，已回退）。
@@ -775,7 +775,7 @@
 - [x] 块类型归因（2026-11-27）：`torcular render --type-map` 输出 text/image/vector/tiling/shading 五类内容图（按 shading < vector < tiling < image < text 优先级绘制 bbox，跳过页面级底色）；`raster-live-diff.py --types` 只看差异像素投票，块行输出 `kind=`。全量 829 页 2m16s。
 - [x] OCG 可见性（2026-11-27）：`octest.pdf` 的 "Design" 文本在渲染中缺失，根因是 OCG `/Intent [/Design]` 未处理——pdfium 的 `HasIntent(.., "View", "View")` 对非 View/All 的 Intent 返回 false，`LoadOCGState` 随即返回可见（`cpdf_occontext.cpp:139-142`）；我们按 BaseState OFF 把它隐藏了。已按 pdfium 规则改为非 View/All Intent 的 OCG 强制可见，加测试 `ocg_with_design_intent_is_visible_under_base_state_off`；`octest` us-live 0.00086→0.00000。
 - [x] 区域化（2026-11-27）：`torcular layout regions` 输出 `torcular.layout-regions.v1`——text_lines（item 层字形 bbox）+ image/vector/tiling/shading 合并区域 + 每行的 `overlaps`（ratio/page_ratio/background）；文档 `docs/notes/layout-regions.md`。
-- [ ] 翻译层消费 `layout regions`：text_lines 作为翻译单元，`regions` 作为保留区；`background=false` 且 ratio 高的行（图上文字、图案内文字）单独处理，不参与普通重排。
+- [x] 翻译层消费 `layout regions`（2026-12-26 关闭）：T-REGION-1 已用同一 `page_regions` 生成 text_lines/保留区并支持区域化 surgical strip；over-graphic 非背景行以 anchored `mode:"over_graphic"` 输出、不画白底、不参与普通重排。
 - [x] 路径 paint-time CTM（2026-11-27）：`bug_cm_rotate.pdf` 的第一条路径在构造后 `cm` 再 `S`，pdfium/MuPDF/Ghostscript/pdf.js 都会旋转，我们按构造时 CTM 固定。改为在 emit 时用 `current ∘ begin⁻¹` 重映射（W/裁剪同步），us-live 0.00073→0.00018；测试 `a_path_built_before_a_cm_is_stroked_with_the_paint_time_ctm`。
 - [x] OCG `/Usage /View /ViewState`（2026-11-27）：按 pdfium `LoadOCGState` 的顺序，ViewState 覆盖 BaseState/ON/OFF；测试 `ocg_usage_view_state_overrides_the_configuration`。
 - [x] 无 `/AP` 的 `/Text` 注释默认图标（2026-11-27）：按 pdfium `GenerateTextAP`（cpdf_generateap.cpp:1234-1251）在 /Rect 左下生成 20x20 便签（黄底、1 pt 黑框、4 pt 尾巴、三条内线），并把放置/裁剪矩形扩到 20x20；测试 `text_annotation_without_ap_generates_the_note_icon`；`annotation_text` us-live 0.00039→0.00001。
