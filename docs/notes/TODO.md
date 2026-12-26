@@ -799,3 +799,4 @@
 - [x] XFA FormCalc 跨运行函数预载（2026-12-26）：每次脚本运行前从模板 FormCalc 脚本收集顶层 `func`，独立触发 `calculate` 无需重跑 `formReady`；xfa 182、perf-lint 0。
 - [x] OCG `/Usage /View /ViewState` 写回（2026-12-26）：`apply_ocg_states` 同步更新 OCG 的 Usage ViewState，避免脚本改状态被 Usage 覆盖；write 324（1 ignored）、perf-lint 0。
 - [x] AcroForm `buttonImportIcon` 内联图标（2026-12-26）：对象或 data URI 经现有 icon artwork 管线导入并写回，路径字符串保留 unsupported effect；js 57 qjs、perf-lint 0。
+- [x] AcroForm `doc.getPageLabel`（2026-12-26）：`DocumentMeta.page_labels` 注入 `/PageLabels` 有效标签（缺省数字），支持 0-based 数值与 `{nPage}` 参数，越界返回 null；js 25/58 qjs、web 100、perf-lint 0。
