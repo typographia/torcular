@@ -57,6 +57,10 @@ pub struct OpenOptions {
     pub pubsec_recipient_key: Option<Vec<u8>>,
     /// Password for a password-protected external recipient key bundle.
     pub pubsec_recipient_key_password: Option<String>,
+    /// Raw symmetric KEK bytes for KEKRecipientInfo CMS recipients.
+    pub pubsec_recipient_kek: Option<Vec<u8>>,
+    /// Password for PasswordRecipientInfo CMS recipients.
+    pub pubsec_recipient_password: Option<String>,
 }
 
 /// One metadata write: `/Info` keys, an optional replacement XMP packet, and
@@ -139,7 +143,7 @@ impl Document {
         options: &OpenOptions,
     ) -> Result<Self, EngineError> {
         let path = path.as_ref();
-        let pubsec_key = if options.pubsec_key.is_some() || options.pubsec_pem.is_some() {
+        let pubsec_key = if has_pubsec_credentials(options) {
             let bytes = std::fs::read(path).map_err(|error| {
                 EngineError::new(ErrorKind::Parse)
                     .with_context("open_lazy")
@@ -586,37 +590,49 @@ impl Document {
 /// Unwraps the PubSec file-encryption key from the supplied PEM/PFX bundle,
 /// returning `None` when no PubSec option was given.  Both eager and lazy
 /// opens share this so their credential handling cannot drift.
+fn has_pubsec_credentials(options: &OpenOptions) -> bool {
+    options.pubsec_key.is_some()
+        || options.pubsec_pem.is_some()
+        || options.pubsec_recipient_kek.is_some()
+        || options.pubsec_recipient_password.is_some()
+}
+
 fn unlock_pubsec_file_key(
     file: &PdfFile,
     options: &OpenOptions,
 ) -> Result<Option<Vec<u8>>, EngineError> {
-    let Some(bundle) = options
+    let bundle = options
         .pubsec_key
         .as_deref()
-        .or(options.pubsec_pem.as_deref().map(str::as_bytes))
-    else {
-        return Ok(None);
-    };
-    let unlocked = match options.pubsec_recipient_key.as_deref() {
-        Some(recipient_key) => {
-            torcular_content::pubsec::PubSecRecipient::from_bundle_with_password(
-                recipient_key,
-                options.pubsec_recipient_key_password.as_deref(),
-            )
-            .and_then(|recipient| {
-                torcular_content::pubsec::unlock_pubsec_with_recipient(
-                    file,
-                    bundle,
-                    options.pubsec_key_password.as_deref(),
-                    &recipient,
+        .or(options.pubsec_pem.as_deref().map(str::as_bytes));
+    let unlocked = if let Some(bundle) = bundle {
+        match options.pubsec_recipient_key.as_deref() {
+            Some(recipient_key) => {
+                torcular_content::pubsec::PubSecRecipient::from_bundle_with_password(
+                    recipient_key,
+                    options.pubsec_recipient_key_password.as_deref(),
                 )
-            })
+                .and_then(|recipient| {
+                    torcular_content::pubsec::unlock_pubsec_with_recipient(
+                        file,
+                        bundle,
+                        options.pubsec_key_password.as_deref(),
+                        &recipient,
+                    )
+                })
+            }
+            None => torcular_content::pubsec::unlock_pubsec_with_password(
+                file,
+                bundle,
+                options.pubsec_key_password.as_deref(),
+            ),
         }
-        None => torcular_content::pubsec::unlock_pubsec_with_password(
-            file,
-            bundle,
-            options.pubsec_key_password.as_deref(),
-        ),
+    } else if let Some(kek) = options.pubsec_recipient_kek.as_deref() {
+        torcular_content::pubsec::unlock_pubsec_with_kek(file, kek)
+    } else if let Some(password) = options.pubsec_recipient_password.as_deref() {
+        torcular_content::pubsec::unlock_pubsec_with_password_recipient(file, password)
+    } else {
+        return Ok(None);
     };
     unlocked.map(Some).map_err(|error| {
         EngineError::new(ErrorKind::Encryption)
@@ -705,6 +721,63 @@ fn open_with_pubsec_key_keeps_the_decrypted_graph() {
     )
     .expect("open pubsec with PKCS#12");
     assert!(!document.graph().expect("graph").is_encrypted());
+    assert_eq!(document.page_count(), 1);
+}
+
+#[test]
+fn open_with_pubsec_kek_and_password_recipient() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../torcular-content/tests/fixtures/pubsec");
+    let kek = std::fs::read(root.join("recipient-kek-aes256.key")).expect("kek");
+    let kek_bytes = std::fs::read(root.join("pubsec_s5_kek.pdf")).expect("fixture");
+    let options = OpenOptions {
+        pubsec_recipient_kek: Some(kek),
+        ..OpenOptions::default()
+    };
+    let document = Document::open_with(kek_bytes.clone(), &options).expect("open kek pubsec");
+    assert!(!document.graph().expect("graph").is_encrypted());
+    assert_eq!(document.page_count(), 1);
+    let lazy = Document::open_path_lazy(root.join("pubsec_s5_kek.pdf"), &options)
+        .expect("lazy kek pubsec");
+    assert_eq!(lazy.page_count(), 1);
+
+    let pwri_path = root.join("pubsec_s5_pwri.pdf");
+    let pwri_bytes = std::fs::read(&pwri_path).expect("fixture");
+    let options = OpenOptions {
+        pubsec_recipient_password: Some("recipient-secret".to_string()),
+        ..OpenOptions::default()
+    };
+    let document = Document::open_with(pwri_bytes, &options).expect("open pwri pubsec");
+    assert!(!document.graph().expect("graph").is_encrypted());
+    assert_eq!(document.page_count(), 1);
+    let lazy = Document::open_path_lazy(&pwri_path, &options).expect("lazy pwri pubsec");
+    assert_eq!(lazy.page_count(), 1);
+
+    let wrong = "wrong-engine-recipient-password";
+    let error = match Document::open_with(
+        std::fs::read(&pwri_path).expect("fixture"),
+        &OpenOptions {
+            pubsec_recipient_password: Some(wrong.to_string()),
+            ..OpenOptions::default()
+        },
+    ) {
+        Ok(_) => panic!("wrong password must not open the document"),
+        Err(error) => error,
+    };
+    assert!(!error.to_string().contains(wrong), "{error}");
+
+    let compliant = std::fs::read(root.join("pubsec_s5_compliant.pdf")).expect("fixture");
+    let pem = std::fs::read(root.join("recipient.pem")).expect("pem");
+    let document = Document::open_with(
+        compliant,
+        &OpenOptions {
+            pubsec_key: Some(pem),
+            pubsec_recipient_kek: Some(vec![0; 32]),
+            pubsec_recipient_password: Some(wrong.to_string()),
+            ..OpenOptions::default()
+        },
+    )
+    .expect("bundle keeps precedence over recipient options");
     assert_eq!(document.page_count(), 1);
 }
 
