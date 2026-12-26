@@ -90,44 +90,12 @@ impl Document {
     /// Open with options (a user password for encrypted documents).
     pub fn open_with(bytes: Vec<u8>, options: &OpenOptions) -> Result<Self, EngineError> {
         let file = PdfFile::from_bytes(bytes);
-        let parsed = match options
-            .pubsec_key
-            .as_deref()
-            .or(options.pubsec_pem.as_deref().map(str::as_bytes))
-        {
-            Some(bundle) => {
-                let unlocked = match options.pubsec_recipient_key.as_deref() {
-                    Some(recipient_key) => {
-                        torcular_content::pubsec::PubSecRecipient::from_bundle_with_password(
-                            recipient_key,
-                            options.pubsec_recipient_key_password.as_deref(),
-                        )
-                        .and_then(|recipient| {
-                            torcular_content::pubsec::unlock_pubsec_with_recipient(
-                                &file,
-                                bundle,
-                                options.pubsec_key_password.as_deref(),
-                                &recipient,
-                            )
-                        })
-                    }
-                    None => torcular_content::pubsec::unlock_pubsec_with_password(
-                        &file,
-                        bundle,
-                        options.pubsec_key_password.as_deref(),
-                    ),
-                };
-                unlocked
-                    .and_then(|key| {
-                        file.document_with_pubsec_key(key)
-                            .map_err(|error| error.to_string())
-                    })
-                    .map_err(|error| {
-                        EngineError::new(ErrorKind::Encryption)
-                            .with_context("open pubsec")
-                            .with_detail(error)
-                    })?
-            }
+        let parsed = match unlock_pubsec_file_key(&file, options)? {
+            Some(key) => file.document_with_pubsec_key(key).map_err(|error| {
+                EngineError::new(ErrorKind::Parse)
+                    .with_context("open pubsec")
+                    .with_detail(error.to_string())
+            })?,
             None => file
                 .document_with_password(options.password.as_deref())
                 .map_err(|error| {
@@ -170,10 +138,25 @@ impl Document {
         path: impl AsRef<Path>,
         options: &OpenOptions,
     ) -> Result<Self, EngineError> {
-        let lazy = torcular_syntax::LazyDocument::open_file_with_password(
-            path,
-            options.password.as_deref(),
-        )
+        let path = path.as_ref();
+        let pubsec_key = if options.pubsec_key.is_some() || options.pubsec_pem.is_some() {
+            let bytes = std::fs::read(path).map_err(|error| {
+                EngineError::new(ErrorKind::Parse)
+                    .with_context("open_lazy")
+                    .with_detail(error.to_string())
+            })?;
+            let file = PdfFile::from_bytes(bytes);
+            unlock_pubsec_file_key(&file, options)?
+        } else {
+            None
+        };
+        let lazy = match pubsec_key {
+            Some(key) => torcular_syntax::LazyDocument::open_file_with_pubsec_key(path, key),
+            None => torcular_syntax::LazyDocument::open_file_with_password(
+                path,
+                options.password.as_deref(),
+            ),
+        }
         .map_err(|error| {
             EngineError::new(ErrorKind::Parse)
                 .with_context("open_lazy")
@@ -600,6 +583,48 @@ impl Document {
     }
 }
 
+/// Unwraps the PubSec file-encryption key from the supplied PEM/PFX bundle,
+/// returning `None` when no PubSec option was given.  Both eager and lazy
+/// opens share this so their credential handling cannot drift.
+fn unlock_pubsec_file_key(
+    file: &PdfFile,
+    options: &OpenOptions,
+) -> Result<Option<Vec<u8>>, EngineError> {
+    let Some(bundle) = options
+        .pubsec_key
+        .as_deref()
+        .or(options.pubsec_pem.as_deref().map(str::as_bytes))
+    else {
+        return Ok(None);
+    };
+    let unlocked = match options.pubsec_recipient_key.as_deref() {
+        Some(recipient_key) => {
+            torcular_content::pubsec::PubSecRecipient::from_bundle_with_password(
+                recipient_key,
+                options.pubsec_recipient_key_password.as_deref(),
+            )
+            .and_then(|recipient| {
+                torcular_content::pubsec::unlock_pubsec_with_recipient(
+                    file,
+                    bundle,
+                    options.pubsec_key_password.as_deref(),
+                    &recipient,
+                )
+            })
+        }
+        None => torcular_content::pubsec::unlock_pubsec_with_password(
+            file,
+            bundle,
+            options.pubsec_key_password.as_deref(),
+        ),
+    };
+    unlocked.map(Some).map_err(|error| {
+        EngineError::new(ErrorKind::Encryption)
+            .with_context("open pubsec")
+            .with_detail(error)
+    })
+}
+
 use torcular_write::pages::PageSelection;
 
 #[test]
@@ -681,6 +706,36 @@ fn open_with_pubsec_key_keeps_the_decrypted_graph() {
     .expect("open pubsec with PKCS#12");
     assert!(!document.graph().expect("graph").is_encrypted());
     assert_eq!(document.page_count(), 1);
+}
+
+#[test]
+fn open_path_lazy_unwraps_pubsec_key() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../torcular-content/tests/fixtures/pubsec");
+    let path = root.join("pubsec_s5_compliant.pdf");
+    let pem = std::fs::read_to_string(root.join("recipient.pem")).expect("key");
+    let options = OpenOptions {
+        pubsec_pem: Some(pem),
+        ..OpenOptions::default()
+    };
+    let eager = Document::open_path_with(&path, &options).expect("eager pubsec");
+    let lazy = Document::open_path_lazy(&path, &options).expect("lazy pubsec");
+    assert_eq!(lazy.page_count(), eager.page_count());
+    let lazy_page = lazy.page_document(1).expect("lazy page");
+    let eager_page = eager.page_document(1).expect("eager page");
+    assert_eq!(
+        torcular_content::document_info(&lazy_page).unwrap().pages,
+        torcular_content::document_info(&eager_page).unwrap().pages
+    );
+
+    let pfx = std::fs::read(root.join("recipient-modern.pfx")).expect("pfx");
+    let pfx_options = OpenOptions {
+        pubsec_key: Some(pfx),
+        pubsec_key_password: Some("testpass".to_string()),
+        ..OpenOptions::default()
+    };
+    let lazy_pfx = Document::open_path_lazy(&path, &pfx_options).expect("lazy pubsec pfx");
+    assert_eq!(lazy_pfx.page_count(), 1);
 }
 
 #[cfg(test)]

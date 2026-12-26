@@ -1750,10 +1750,10 @@ re-render 160 -> 148 ms.  Pixels differ from the previous build by at most one
 
 ## Remaining opportunities
 
-- **Encrypted multi-page scans**: single-page encrypted reads are lazy;
-  all-page `text` scans still use the eager loader to avoid re-fetching
-  shared resources per page.  Decrypting only reachable objects remains the
-  largest load-side opportunity (~20% of the encrypted load).
+- **Encrypted multi-page scans**: password and PubSec text scans now use the
+  per-page lazy reader (`LazyDocument::open_file_with_pubsec_key` after a
+  transient full-file read to unwrap the CMS file key); decrypting only
+  reachable objects during the scan remains the largest load-side opportunity.
 - **Form-heavy single pages**: `case10` still needs all 2,296 forms for one
   page, so on-demand parsing trades memory for CPU.  `--eager` selects the
   faster whole-file path when that trade is not wanted.

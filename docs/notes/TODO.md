@@ -657,7 +657,7 @@
   认证后加载页面树；清理认证前的 range/object 缓存，sparse 普通对象在
   `get_object` 解密，object stream 成员随容器解密。`PDF32000`
   info/text/layout/render 从 222 MB 降到 25–32 MB，输出逐字节一致。
-- [ ] 后续：加密多页 text 扫描的按需版本（普通 password 路径已按页 lazy；PubSec 仍需 eager 整文件解锁）。
+- [x] 加密多页 text 扫描按需版本（2026-12-26）：普通 password 路径按页 lazy；PubSec 目录新增 `LazyDocument::open_file_with_pubsec_key`，engine 临时读文件解锁 file key 后按页 lazy 解密，CLI `text` 不再对 `--pubsec-key`/`--pubsec-pem` 退回 eager（engine 6 tests、CLI pubsec 8 tests 通过）。PubSec 解锁本身仍需一次完整文件字节读取以解析 CMS/Encrypt。
 - [x] Form 资源改为 scoped stack（`resource_scopes` push/pop，无进入 form 的整表 clone）；`Dictionary::get_opt`
   无分配查询已接入热路径（`Dictionary::get` 仍为错误路径保留 `DictKey` 分配）。
 - [x] ICC 每变换缓存/LUT（2026-12-26）：`torcular-display` `icc_cache`（Gray 精确 256 表、
