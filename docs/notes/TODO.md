@@ -825,6 +825,7 @@
 - [x] XFA FormCalc 星期格式化（2026-12-26）：`Num2Date`/`Format` 的日期模式支持 `E`/`EE`/`EEE`（短星期）与 `EEEE`（全星期），提供英文/德语（en/de）星期名表；xfa 182、web 100、perf-lint 0。
 - [x] XFA FormCalc `Parse` 日期时间模式（2026-12-26）：`YYYY-MM-DDTHH:MM:SS` 等带 `T` 的日期时间模式按日期+时间拆分解析并输出规范 ISO 本地时间；xfa 182、perf-lint 0。
 - [x] XFA FormCalc 百分比格式/解析（2026-12-26）：`Format` 含 `%` 模式按百分比放大（0.5→50.00%），`Parse` 及 `num{...}` 百分比模式反向除以 100（50.00%→0.5）；xfa 182、web 100、perf-lint 0。
+- [x] AcroForm JS `doc.info` 写回（2026-12-26）：`doc.info.title`/`author`/`subject`/`keywords`/`creator`/`producer`/`creationdate`/`moddate` setter 记录 info edits 并进入后续动作上下文，web 保存合并 `/Info` 与 XMP 同步，writer `write_with_document_state_and_info`；js 65 qjs、write 328（1 ignored）、web 100、perf-lint 0。
 - [x] AcroForm `doc.getPrintParams`（2026-12-26）：返回可修改的默认打印参数对象（printerName、页码范围、DPI、shrinkToFit 等）；js 63 qjs、perf-lint 0。
 - [x] AcroForm 文件相关 JS API effect 化（2026-12-26）：`doc.saveAs`、`importAnFDF`/`importAnXFDF`/`importXFAData`/`importTextData`、`exportAsText`、`addWatermarkFromFile`/`addWatermarkFromText`、`importIcon` 改为记录显式 effect（不读写文件）而非抛异常；js 64 qjs、perf-lint 0。
 - [x] AcroForm app/数据对象文件 API effect 化（2026-12-26）：`app.browseForDoc`/`openFDF`/`newFDF`/`mailGetAddrs`/`loadPolicyFile`/`openDataObject` 与 `doc.importDataObject`/`getDataObjectContents`/`openDataObject` 改为显式 effect（不读写文件/数据对象）；js 64 qjs、perf-lint 0。
