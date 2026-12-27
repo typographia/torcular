@@ -863,7 +863,7 @@
 - [x] 平台与 npm 验证（2026-12-27）：本机 `x86_64-pc-windows-gnu` 交叉 `cargo check`（content/CLI）与 `cargo build --release -p torcular-cli --bin torcular` 通过（22MB PE32+，freetype-sys 用 g++ shim 通过探测）；`npm pack --dry-run`/`npm publish --dry-run` 通过（3 files、16.6kB）；macOS 本机仍受 Apple SDK 限制，由 CI `macos-latest` job 覆盖。
 - [x] XFA `layout="tb-rl"`（2026-12-27）：容器按子元素高度自上而下排布，列满后向左开新列，超宽/超高记录警告并返回实际内容高度；新增换行回归；xfa 190、perf-lint 0。
 - [x] AcroForm `doc.addAnnot`/`doc.addLink` 新建注释（2026-12-27）：JS 解析对象/位置参数（rect、quadPoints、颜色/透明度/边框/flags/contents/author/name/subject、URL），记录 create 注释编辑并立即注入 `getAnnots/getAnnot/getLinks` 可见；writer 新增 Link 子类型并复用 `create_annotation` 生成注释（含 `/NM`、`/Subj` 持久化）；web 保存逐条创建 Text/Link 等注释；js 78 qjs、write 336（1 ignored）、web 105、perf-lint 0。
-- [x] AcroForm `doc.removeLinks` 删除（2026-12-27）：按页/全文档匹配 Link 注释，记录 `remove` 注释编辑并从 `getAnnots/getLinks` 隐藏；web 保存调用 `delete_annotation` 摘除页面 `/Annots` 与对象；js 79 qjs、web 106、perf-lint 0。
+- [x] AcroForm `doc.removeLinks` 删除（2026-12-27）：按页/全文档匹配 Link 注释，记录 `remove` 注释编辑并从 `getAnnots/getLinks` 隐藏，同时取消尚未保存的同类 `create` 编辑；web 保存调用 `delete_annotation` 摘除页面 `/Annots` 与对象；js 79 qjs、web 106、perf-lint 0。
 - [x] AcroForm `doc.addAnnot` 几何补全（2026-12-27）：支持 Line `/L`/`/LE`、Polygon/PolyLine `/Vertices` 与 Ink `/InkList`（对象或位置参数），writer 复用既有几何字段；js 79 qjs、web 106、perf-lint 0。
 - [x] XFA `layout="position"`（2026-12-26）：容器按声明的绝对 x/y 放置子元素且不再回退 tb 警告，边界取子元素最大底部；新增位置布局回归；xfa 183 tests、perf-lint 0。
 - [x] PS VM 高精度 DCT 样本（2026-12-26）：`decode_dct_raw_samples` 解析 SOF 精度并将 16-bit/高精度 lossless Gray/RGB/CMYK 样本右移缩放到 8-bit 原始分量（含 Adobe CMYK 反转），与 renderer 高精度路径一致；content 917 / pubsec 46、perf-lint 0。
