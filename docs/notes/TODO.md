@@ -888,3 +888,4 @@
 - [x] ORT 原生 sidecar 发现（2026-12-27）：`layout detect` 在未显式 `--dylib` 时优先查找可执行文件同目录的 `onnxruntime.dll`/`libonnxruntime.dylib`/`libonnxruntime.so[.N]`，再回退系统 `ort::init`；新增临时目录发现回归；cargo test layout-head 通过、perf-lint 0。
 - [x] XFA JS `xfa.event.target` 上下文（2026-12-27）：每次 XFA JS 事件执行前将 `xfa.event.target` 指向目标节点，并用目标当前 rawValue 填充 `fullText`/`prevText`，`xfa.host.getFocus` 与 `setFocus` 可观察；xfa 189、perf-lint 0。
 - [x] Acrobat 页面转场读写（2026-12-27）：新增 content `/Trans`/`/Dur` 解析（Split/Blinds/Box/Wipe/Glitter/Dissolve/Random/Replace 与 `/Dm`/`/M`/`/Di` 方向映射），`DocumentMeta.page_transitions` 供 JS `getPageTransition` 返回 `[duration, transition, transDuration]`；实现 `setPageTransitions`（区间/单页/全文档、对象参数、清空、名称校验与待写回编辑），writer 写回 `/Trans` 与 `/Dur`；js 83 qjs、write 340（1 ignored）、web 106、content 921、perf-lint 0。
+- [x] XFA FormCalc 数学函数与 Format 时区（2026-12-27）：补 `Sin`/`Cos`/`Tan`/`Asin`/`Acos`/`Atan`/`Exp`/`Log`/`Pi`（弧度、Null 传播、定义域错误），`Format` 时间模式按主机时区偏移输出 `GMT±HH:MM`；xfa 190、perf-lint 0。
