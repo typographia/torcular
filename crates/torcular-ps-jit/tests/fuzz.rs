@@ -2772,7 +2772,10 @@ fn vm_and_jit_agree_on_generated_bounded_bool_bitwise_images() {
                     "/idx exch def << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource <0102> /ImageMatrix [idx 0 gt 1 add 0 0 1 {shift} 3] >> image"
                 )
             }
-            4 => "/idx exch def << /Width idx cvi 2 mod abs 1 add /Height 1 /BitsPerComponent 8 /DataSource <01020304> >> image".to_string(),
+            4 => format!(
+                "/idx exch def << /Width idx cvi {} mod abs 1 add /Height 1 /BitsPerComponent 8 /DataSource <01020304> >> image",
+                2 + (case % 2)
+            ),
             _ => {
                 format!(
                     "/idx exch def /d idx 0 gt {{ << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource <00> >> }} {{ << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource <0000> >> }} ifelse def d image"
