@@ -61,7 +61,7 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   财务/日期时间/时钟、`Eval`/`Parse`/`Encode`/`Decode`/`Unit*`/`Uuid`、
   有界循环与 HTTP 主机策略钩子，默认拒绝且无网络 I/O）、SOM
   逐实例模板脚本与 `/XFA` datasets/XFDF/template 写回（web/CLI）；
-  渲染时隐式脚本仍按设计保持显式 API，UTC-only 时区与完整 Acrobat API 仍开放。
+  渲染时隐式脚本仍按设计保持显式 API；CLI 已支持 `--now`/`--timezone` 时钟与时区覆盖，完整 Acrobat API 仍开放。
 - [ ] 签名验证（pdf.js 无、pdfium 有基础 API；阅读器场景可缓）。
 - [ ] 长尾 PDF 2.0 特性：靠常驻 fuzz + 线上回流兜底（见 P1）。
 
