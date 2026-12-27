@@ -866,6 +866,7 @@
 - [x] AcroForm `doc.removeLinks` 删除（2026-12-27）：按页/全文档匹配 Link 注释，记录 `remove` 注释编辑并从 `getAnnots/getLinks` 隐藏，同时取消尚未保存的同类 `create` 编辑；web 保存调用 `delete_annotation` 摘除页面 `/Annots` 与对象；js 79 qjs、web 106、perf-lint 0。
 - [x] AcroForm `doc.addAnnot` 几何补全（2026-12-27）：支持 Line `/L`/`/LE`、Polygon/PolyLine `/Vertices` 与 Ink `/InkList`（对象或位置参数），writer 复用既有几何字段；js 79 qjs、web 106、perf-lint 0。
 - [x] AcroForm 注释上下文注入修复（2026-12-27）：web 脚本检测从仅 `getAnnots` 扩展到 `getAnnot`/`getLinks`/`removeLinks`/`addAnnot`/`addLink`，避免这些 API 因注释数据未注入而抛错；web 106、perf-lint 0。
+- [x] AcroForm `doc.setPageLabels` 写回（2026-12-27）：支持标签数组与 `(start,end,prefix,style,startNum)` 范围（D/R/r/A/a、前后缀、起始号），更新脚本内 `getPageLabel` 并记录 `labels` 页面编辑；writer 新增 `pages::set_page_labels` 写显式 `/PageLabels /Nums`；js 80 qjs、write 337（1 ignored）、web 106、perf-lint 0。
 - [x] XFA `layout="position"`（2026-12-26）：容器按声明的绝对 x/y 放置子元素且不再回退 tb 警告，边界取子元素最大底部；新增位置布局回归；xfa 183 tests、perf-lint 0。
 - [x] PS VM 高精度 DCT 样本（2026-12-26）：`decode_dct_raw_samples` 解析 SOF 精度并将 16-bit/高精度 lossless Gray/RGB/CMYK 样本右移缩放到 8-bit 原始分量（含 Adobe CMYK 反转），与 renderer 高精度路径一致；content 917 / pubsec 46、perf-lint 0。
 - [x] AcroForm `doc.setPageBoxes`（2026-12-26）：支持 Media/Crop/Trim/Bleed/Art 页面框范围设置，JS 归一化矩形并记录 page_box_edits，web 待写回队列合并且 `document_meta` 反映后续动作，writer `write_with_document_state_and_info` 写页面 `/MediaBox` 等；js 66 qjs、write 329（1 ignored）、web 100、perf-lint 0。
