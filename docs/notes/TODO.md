@@ -891,3 +891,4 @@
 - [x] XFA FormCalc 数学函数与 Format 时区（2026-12-27）：补 `Sin`/`Cos`/`Tan`/`Asin`/`Acos`/`Atan`/`Exp`/`Log`/`Pi`（弧度、Null 传播、定义域错误），`Format` 时间模式按主机时区偏移输出 `GMT±HH:MM`；xfa 190、perf-lint 0。
 - [x] AcroForm `doc.setPageAction` 写回（2026-12-27）：JS 支持 `Open`/`Close`（对象参数、页码与触发器校验、空脚本移除），记录 `page_action` 页面编辑；writer 新增 `pages::set_page_action` 写入页面 `/AA /O|/C` JavaScript 动作（ASCII literal 与非 ASCII UTF-16BE hex），清空时移除 `/AA`；js 84 qjs、write 341（1 ignored）、web 106、perf-lint 0。
 - [x] PS JIT 非 2 次幂运行时模（2026-12-27）：`bounded_mod_alternatives` 允许任意 `|divisor|<=64` 的整数除数（不再限制为 2 的幂），运行时整数值可枚举 Type4 `rem_euclid` / PostScript 截断余数并烘焙图像宽度；fuzz 图像宽度模 2/3 组合回归通过；ps-jit 91+27、content 921、perf-lint 0。
+- [x] Acrobat `doc.addWeblinks`/`removeWeblinks`（2026-12-27）：`addWeblinks` 扫描页面文本词中的 `http(s)://` URL（去尾部标点、按 quad 生成 Link 注释并去重），`removeWeblinks` 按页范围删除 URI Link 注释并取消待创建编辑；web 上下文自动注入文本/注释数据；js 85 qjs、web 106、perf-lint 0。
