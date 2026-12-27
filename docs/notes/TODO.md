@@ -893,3 +893,4 @@
 - [x] PS JIT 非 2 次幂运行时模（2026-12-27）：`bounded_mod_alternatives` 允许任意 `|divisor|<=64` 的整数除数（不再限制为 2 的幂），运行时整数值可枚举 Type4 `rem_euclid` / PostScript 截断余数并烘焙图像宽度；fuzz 图像宽度模 2/3 组合回归通过；ps-jit 91+27、content 921、perf-lint 0。
 - [x] Acrobat `doc.addWeblinks`/`removeWeblinks`（2026-12-27）：`addWeblinks` 扫描页面文本词中的 `http(s)://` URL（去尾部标点、按 quad 生成 Link 注释并去重），`removeWeblinks` 按页范围删除 URI Link 注释并取消待创建编辑；web 上下文自动注入文本/注释数据；js 85 qjs、web 106、perf-lint 0。
 - [x] Acrobat `doc.setAction` 文档动作写回（2026-12-27）：`WillClose`/`WillSave`/`DidSave`/`WillPrint`/`DidPrint`（及 `WC/WS/DS/WP/DP` 简写）记录文档 action 编辑，空脚本移除；writer 新增 `document_edit` 写回 catalog `/AA` JavaScript 动作；文档动作读取补齐 `DP`；js 86 qjs、write 342（1 ignored）、web 106、content actions 4、perf-lint 0。
+- [x] Acrobat 文档级脚本 `addScript`/`removeScript`（2026-12-27）：JS 按 `(cName,cScript)` 记录脚本编辑（同名覆盖、空名/空脚本处理、删除编辑）；writer 重建 catalog `/Names /JavaScript` 排序名称树叶并保留其他 `/Names` 类别；web 队列并保存文档脚本；js 87 qjs、write 343（1 ignored）、web 106、perf-lint 0。
