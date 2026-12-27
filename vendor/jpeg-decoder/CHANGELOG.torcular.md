@@ -46,3 +46,10 @@ Upstream: image-rs/jpeg-decoder 0.3.2, MIT OR Apache-2.0.
   4:2:0/4:2:2/4:4:4, baseline/progressive, gray/RGB/CMYK, fit-bound,
   staged-band parity and cancellation coverage.
 - `Cargo.lock` was not copied.
+- `src/decoder.rs` / `src/staged.rs`: progressive staged decode now converts
+  each component to its u8 sample plane as soon as all of its spectral
+  coefficients are complete and releases the i16 coefficient plane; at EOI
+  bands come from `render_bands_from_samples` instead of coefficient arrays.
+  Normal progressive decode also drops finished coefficient planes after the
+  worker plane is collected.  A later malformed scan targeting a released
+  component returns `Error::Format` instead of indexing an empty plane.

@@ -472,6 +472,86 @@ impl Worker for StagedSequentialWorker<'_> {
     }
 }
 
+/// IDCTs one completed component's coefficient plane into its u8 sample
+/// plane (rows in MCU-row order, width `block_size.width * dct_scale`).
+pub(crate) fn render_component_samples(
+    component: &Component,
+    quantization_table: &[u16; 64],
+    coefficients: &[i16],
+    cancel: &Option<CancelCallback>,
+) -> Result<Vec<u8>> {
+    let block_width = component.block_size.width as usize;
+    let block_rows_per_round = component.vertical_sampling_factor as usize;
+    let block_rows = component.block_size.height as usize;
+    if block_rows_per_round == 0 || block_rows % block_rows_per_round != 0 {
+        return Err(Error::Format(
+            "component block height does not match sampling factor".to_owned(),
+        ));
+    }
+    let rounds = block_rows / block_rows_per_round;
+    let coefficients_per_round = block_rows_per_round * block_width * 64;
+    if coefficients.len() != rounds * coefficients_per_round {
+        return Err(Error::Format(
+            "component coefficient plane has unexpected length".to_owned(),
+        ));
+    }
+    let line_stride = block_width * component.dct_scale;
+    let rows_per_round = block_rows_per_round * component.dct_scale;
+    let mut plane = Vec::with_capacity(rounds * rows_per_round * line_stride);
+    for round in 0..rounds {
+        let start = round * coefficients_per_round;
+        let end = start + coefficients_per_round;
+        let strip = idct_coefficients_strip(
+            component,
+            quantization_table,
+            &coefficients[start..end],
+            cancel,
+        )?;
+        plane.extend_from_slice(&strip);
+    }
+    Ok(plane)
+}
+
+/// Emits horizontal bands from one completed u8 sample plane per component.
+pub(crate) fn render_bands_from_samples(
+    frame: &FrameInfo,
+    samples: &[Vec<u8>],
+    color_transform: ColorTransform,
+    band_rows: u16,
+    sink: &mut dyn for<'b> FnMut(Band<'b>) -> bool,
+    cancel: Option<CancelCallback>,
+) -> Result<()> {
+    if samples.len() < frame.components.len() {
+        return Err(Error::Format(
+            "not all components have samples".to_owned(),
+        ));
+    }
+    let mut emitter = BandEmitter::new(
+        frame.components.clone(),
+        frame.output_size,
+        color_transform,
+        band_rows,
+        sink,
+        cancel.clone(),
+    )?;
+    for round in 0..frame.mcu_size.height as usize {
+        if cancel_requested(&cancel) {
+            return Err(Error::Cancelled);
+        }
+        for (index, component) in frame.components.iter().enumerate() {
+            let rows = component.vertical_sampling_factor as usize * component.dct_scale;
+            let line_stride = component.block_size.width as usize * component.dct_scale;
+            let start = round * rows * line_stride;
+            let end = start + rows * line_stride;
+            let strip = samples[index]
+                .get(start..end)
+                .ok_or_else(|| Error::Format("staged component sample row out of range".to_owned()))?;
+            emitter.push_strip(index, strip.to_vec())?;
+        }
+    }
+    emitter.finish()
+}
+
 /// Decodes an already-parsed frame from its stored coefficient arrays in
 /// horizontal bands.  Used for progressive JPEGs and multi-scan sequential
 /// JPEGs, where the full coefficient store is unavoidable until EOI.

@@ -18,7 +18,8 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   拉伸、混色、着色、平铺与路径构建；vendored `jpeg-decoder` 增加
   `decode_with_bands`/取消回调，DCT 顺序基线按 64 行条带解码（峰值
   解码内存 O(width)），codec 内部按 MCU 行/块轮询；JPX/JBIG2/CCITT
-  有前置/行级检查。剩余：渐进式 DCT 在 EOI 前仍保留 i16 系数面。
+  有前置/行级检查。渐进式 DCT 分量完成后转为 u8 样本面并释放 i16 系数面，
+  EOI 从样本面按行带输出。
 - [ ] **WebGL2 瓦片合成器**（M5 遗留）：CPU 瓦片够用，高倍缩放滚动
   的帧率兜底。优先级低于前两项。
 

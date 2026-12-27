@@ -8,7 +8,8 @@ use crate::parser::{
 };
 use crate::read_u8;
 use crate::staged::{
-    cancel_requested, render_bands_from_coefficients, NullWorker, StagedSequentialWorker,
+    cancel_requested, render_bands_from_coefficients, render_bands_from_samples, NullWorker,
+    StagedSequentialWorker,
 };
 use crate::upsampler::Upsampler;
 use crate::worker::{compute_image_parallel, PreferWorkerKind, RowData, Worker, WorkerScope};
@@ -184,6 +185,9 @@ pub struct Decoder<R> {
     coefficients: Vec<Vec<i16>>,
     // Bitmask of which coefficients has been completely decoded.
     coefficients_finished: [u64; MAX_COMPONENTS],
+    // Progressive components already converted to sample planes during
+    // staged decode, so their i16 coefficient plane can be released early.
+    staged_samples: Vec<Vec<u8>>,
 
     // Maximum allowed size of decoded image buffer
     decoding_buffer_size_limit: usize,
@@ -217,6 +221,7 @@ impl<R: Read> Decoder<R> {
             psir_data: None,
             coefficients: Vec::new(),
             coefficients_finished: [0; MAX_COMPONENTS],
+            staged_samples: Vec::new(),
             decoding_buffer_size_limit: usize::MAX,
             cancel_callback: None,
             band_rows: 64,
@@ -461,12 +466,15 @@ impl<R: Read> Decoder<R> {
     ///   No full-size component planes, coefficient array or full-size output
     ///   buffer are allocated; peak decoder memory is O(width), independent
     ///   of image height.
-    /// * Progressive DCT and multi-scan sequential DCT JPEGs have to keep
-    ///   their i16 coefficient arrays until EOI (about 2 bytes per padded
-    ///   component sample: ~3 * width * height for 4:2:0, ~6 * width * height
-    ///   for 4:4:4).  After EOI the IDCT runs one MCU row at a time into the
-    ///   same rolling strip window, so no full-size u8 component planes or
-    ///   output buffer are allocated.
+    /// * Progressive DCT keeps its i16 coefficient arrays until each
+    ///   component's final scan (about 2 bytes per padded component sample:
+    ///   ~3 * width * height for 4:2:0, ~6 * width * height for 4:4:4).
+    ///   A finished component is IDCT'd into its u8 sample plane at once and
+    ///   its coefficient plane is released, halving the remaining footprint;
+    ///   after EOI bands are emitted from those planes through the same
+    ///   rolling strip window, so no full-size output buffer is allocated.
+    ///   Multi-scan sequential DCT still keeps its coefficient arrays until
+    ///   EOI and renders one MCU row at a time.
     ///
     /// Limits: lossless JPEG returns
     /// [`UnsupportedFeature::LosslessStaged`].  A multi-scan sequential JPEG
@@ -481,10 +489,12 @@ impl<R: Read> Decoder<R> {
         self.band_rows = band_rows.max(1);
         self.staged_coefficients = false;
         self.staged_streamed = false;
+        self.staged_samples.clear();
         let result =
             WorkerScope::with(|worker| self.decode_internal(false, worker, Some(&mut sink)));
         self.staged_coefficients = false;
         self.staged_streamed = false;
+        self.staged_samples.clear();
         result.map(|_| ())
     }
 
@@ -714,6 +724,7 @@ impl<R: Read> Decoder<R> {
                                 let mut null = NullWorker;
                                 let (marker, _) =
                                     self.decode_scan(&frame, &scan, &mut null, &finished)?;
+                                self.flush_finished_progressive_samples(&frame, &scan, &finished)?;
                                 (marker, None)
                             } else {
                                 return Err(Error::Unsupported(UnsupportedFeature::LosslessStaged));
@@ -736,6 +747,9 @@ impl<R: Read> Decoder<R> {
                                 {
                                     if self.coefficients_finished[i] == !0 {
                                         planes[i] = plane;
+                                        if let Some(coefficients) = self.coefficients.get_mut(i) {
+                                            *coefficients = Vec::new();
+                                        }
                                     }
                                 }
                             }
@@ -879,15 +893,47 @@ impl<R: Read> Decoder<R> {
                 let color_transform = self.determine_color_transform();
                 let cancel = self.cancel_callback.clone();
                 let sink = band_sink.as_deref_mut().expect("staged sink present");
-                render_bands_from_coefficients(
-                    &frame,
-                    &self.coefficients,
-                    &self.quantization_tables,
-                    color_transform,
-                    self.band_rows,
-                    sink,
-                    cancel,
-                )?;
+                if frame.coding_process == CodingProcess::DctProgressive {
+                    let mut samples = core::mem::take(&mut self.staged_samples);
+                    if samples.len() != frame.components.len() {
+                        samples.resize(frame.components.len(), Vec::new());
+                    }
+                    for (index, component) in frame.components.iter().enumerate() {
+                        if samples[index].is_empty() && !self.coefficients[index].is_empty() {
+                            let table = self.quantization_tables
+                                [component.quantization_table_index]
+                                .clone()
+                                .ok_or_else(|| {
+                                    Error::Format("use of unset quantization table".to_owned())
+                                })?;
+                            samples[index] = crate::staged::render_component_samples(
+                                component,
+                                &table,
+                                &self.coefficients[index],
+                                &cancel,
+                            )?;
+                            self.coefficients[index] = Vec::new();
+                        }
+                    }
+                    render_bands_from_samples(
+                        &frame,
+                        &samples,
+                        color_transform,
+                        self.band_rows,
+                        sink,
+                        cancel,
+                    )?;
+                } else {
+                    render_bands_from_coefficients(
+                        &frame,
+                        &self.coefficients,
+                        &self.quantization_tables,
+                        color_transform,
+                        self.band_rows,
+                        sink,
+                        cancel,
+                    )?;
+                }
             }
             return Ok(Vec::new());
         }
@@ -912,6 +958,42 @@ impl<R: Read> Decoder<R> {
                 })
                 .collect();
         }
+    }
+
+    fn flush_finished_progressive_samples(
+        &mut self,
+        frame: &FrameInfo,
+        scan: &ScanInfo,
+        finished: &[bool; MAX_COMPONENTS],
+    ) -> Result<()> {
+        for (local, component_finished) in finished.iter().enumerate() {
+            if !component_finished {
+                continue;
+            }
+            let component_index = *scan
+                .component_indices
+                .get(local)
+                .ok_or_else(|| Error::Format("progressive component index out of range".to_owned()))?;
+            if self.coefficients[component_index].is_empty() {
+                continue;
+            }
+            let component = &frame.components[component_index];
+            let table = self.quantization_tables[component.quantization_table_index]
+                .clone()
+                .ok_or_else(|| Error::Format("use of unset quantization table".to_owned()))?;
+            let samples = crate::staged::render_component_samples(
+                component,
+                &table,
+                &self.coefficients[component_index],
+                &self.cancel_callback,
+            )?;
+            if self.staged_samples.len() < frame.components.len() {
+                self.staged_samples.resize(frame.components.len(), Vec::new());
+            }
+            self.staged_samples[component_index] = samples;
+            self.coefficients[component_index] = Vec::new();
+        }
+        Ok(())
     }
 
     fn decode_planes(
@@ -1166,6 +1248,19 @@ impl<R: Read> Decoder<R> {
         }
 
         let is_progressive = frame.coding_process == CodingProcess::DctProgressive;
+        if is_progressive {
+            for &component_index in &scan.component_indices {
+                if self
+                    .coefficients
+                    .get(component_index)
+                    .is_some_and(Vec::is_empty)
+                {
+                    return Err(Error::Format(
+                        "scan references a component whose coefficients were released".to_owned(),
+                    ));
+                }
+            }
+        }
         let store_coefficients = is_progressive || staged_coefficients;
         let is_interleaved = components.len() > 1;
         let mut dummy_block = [0i16; 64];

@@ -465,7 +465,7 @@
   （T3 C2 抽样 45/0）。
 - [x] 表单 overlay（2026-12-03）：viewer attachForms 已覆盖 text/button/choice 控件、焦点/aria、字段列表、save 与 submit；引擎侧 form fields / fill / save API 已接。
 - [x] 跨线程渲染取消（2026-12-28）：`torcular-render` `with_cancel_probe` + web `renderRegionWithCancel`/`renderTileWithCancel`（`SharedArrayBuffer`/`Int32Array` + `Atomics`），viewer/worker 每页分配取消标志并按渲染序号忽略旧消息；支持跨源隔离时真实中断同步渲染，否则回退 deadline；render 137、web 109、perf-lint 0。
-- [x] DCT 分级/条带 IDCT（2026-12-26）：vendored `jpeg-decoder` 新增 `DecodeScale`（1/1、1/2、1/4、1/8）与 `scale_to_fit`，接入 renderer 的 `decode_jpeg`/分条带 DCT 路径；4000×3000 4:2:0 cap=1024 的 RGBA 瞬态从 uncapped 48MB / 旧 12MB 降到 3MB（21.6ms vs 26.5ms；全分辨率像素不变）；progressive 系数面仍保留至 EOI，cap 小于 1/8 会回退到 1/8+box 滤波。测试：jpeg-decoder 9+8+2、render 133 lib（freetype 134）+17 dct_stage。
+- [x] DCT 分级/条带 IDCT（2026-12-26）：vendored `jpeg-decoder` 新增 `DecodeScale`（1/1、1/2、1/4、1/8）与 `scale_to_fit`，接入 renderer 的 `decode_jpeg`/分条带 DCT 路径；4000×3000 4:2:0 cap=1024 的 RGBA 瞬态从 uncapped 48MB / 旧 12MB 降到 3MB（21.6ms vs 26.5ms；全分辨率像素不变）；progressive 系数面在分量完成后转为 u8 样本面并释放（2026-12-28），cap 小于 1/8 会回退到 1/8+box 滤波。测试：jpeg-decoder 9+8+2、render 133 lib（freetype 134）+17 dct_stage。
 
 ## 2026-11-14 性能首轮
 
@@ -905,3 +905,4 @@
 - [x] Acrobat PDF 源页水印（2026-12-28）：`ImageWatermarkEdit` 增加 `source_page`，JS 支持注册为 `application/pdf` 的主机文件与 `nSourcePage`（图片源仍仅允许 0）并记录；writer `apply_image_watermark` 识别 `%PDF-` 字节，解析源文档并按页内 `CropBox`/`MediaBox` 将源页内容归一化到单位方框的 Form XObject（深拷贝资源到目标文档，未引用外部对象），沿用图片水印的缩放/旋转/透明度/OCG/对齐与 `Do` 资源注册；`pages` 暴露深拷贝辅助 `copy_imported_value`；js 91 qjs、write 352（1 ignored）、web 109、perf-lint 0。
 - [x] 动态 XFA 时钟覆盖与 Parse 时间解析（2026-12-28）：`XfaFormCalcClock::from_iso8601` 解析 `YYYY-MM-DD[THH:MM[:SS[.mmm]][Z]]`（校验日期/时间/毫秒精度）；`Parse` 时间输入支持 `: . , - /` 与空格分隔、12 小时 AM/PM、小数秒，且 `-` 分隔不再被误判为时区偏移（显式 `±HH:MM`/`±HHMM`/空白分隔或 GMT/UTC 仍识别）；CLI `torcular xfa` 新增 `--now ISO8601`/`--timezone MINUTES` 注入 `formcalc_clock`/`formcalc_timezone_offset_minutes`；xfa 191、web 109、perf-lint 0。
 - [x] FormCalc `Uuid` 去时钟依赖（2026-12-28）：`Uuid` 的 v4 形状输出改为仅由每次运行内计数与固定种子生成，不再读取墙钟，因此跨进程/平台输出确定，同一脚本内连续调用仍唯一；补充 variant 位校验；xfa 191、perf-lint 0。
+- [x] 渐进式 JPEG 系数面内存（2026-12-28）：vendored `jpeg-decoder` 在渐进式分量所有频谱系数完成后立即 `render_component_samples` 生成 u8 样本面并清空 i16 系数面，EOI 通过 `render_bands_from_samples` 复用同一行带发射器输出字节一致条带；普通 progressive 解码在 worker 返回平面后释放对应系数面；异常回流扫描命中已释放分量返回 `Error::Format`；render dct_stage 20/20、render 137、perf-lint 0。
