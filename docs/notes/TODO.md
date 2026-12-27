@@ -859,6 +859,7 @@
 - [x] AcroForm 全局常量与作用域补齐（2026-12-27）：补 `border`/`cursor`/`highlight`/`position`/`scaleHow`/`scaleWhen`/`style`/`trans`/`zoomtype`/`ADBE`/`global`/`GlobalConstants` 全局常量，`ColorConvert`/`ColorEqual`/`color.convert`/`color.equal`/`color.dkGray`/`color.ltGray` 颜色辅助，`app.constants`/`fs`/`focusRect`/`monitors`/`toolbar`/`thermometer` 等属性，并把 `doc` 方法与属性按 pdf.js 语义暴露到全局作用域；js 77 qjs、web 104、perf-lint 0。
 - [x] AcroForm `doc` 其余属性模型补齐（2026-12-27）：补 `docID`/`metadata`/`dynamicXFAForm`/`numTemplates`/`templates`/`selectedAnnots`/`sounds`/`securityHandler`/`permStatusReady`/`requiresFullSave`/`xfa`/`viewState`/`zoom`/`zoomType`/窗口矩形等 34 个 `doc` 属性默认值并同步全局作用域；js 77 qjs、perf-lint 0。
 - [x] AcroForm `doc.getAnnot` 名称查询（2026-12-27）：按 pdfium 语义校验两个参数并按 `/NM` 注释名在指定页查找，返回可编辑注释对象；`setProps` 同步回注释源数据使改名后可再次查询，缺失/旧名继续抛错；js 77 qjs、web 104、perf-lint 0。
+- [x] AcroForm `doc.getLinks` 链接查询（2026-12-27）：按页/全文档过滤 Link 注释并返回可编辑注释对象（含 `uri`/`rect`/`id`），无注释上下文时保持明确错误；js 77 qjs、web 104、perf-lint 0。
 - [x] XFA `layout="position"`（2026-12-26）：容器按声明的绝对 x/y 放置子元素且不再回退 tb 警告，边界取子元素最大底部；新增位置布局回归；xfa 183 tests、perf-lint 0。
 - [x] PS VM 高精度 DCT 样本（2026-12-26）：`decode_dct_raw_samples` 解析 SOF 精度并将 16-bit/高精度 lossless Gray/RGB/CMYK 样本右移缩放到 8-bit 原始分量（含 Adobe CMYK 反转），与 renderer 高精度路径一致；content 917 / pubsec 46、perf-lint 0。
 - [x] AcroForm `doc.setPageBoxes`（2026-12-26）：支持 Media/Crop/Trim/Bleed/Art 页面框范围设置，JS 归一化矩形并记录 page_box_edits，web 待写回队列合并且 `document_meta` 反映后续动作，writer `write_with_document_state_and_info` 写页面 `/MediaBox` 等；js 66 qjs、write 329（1 ignored）、web 100、perf-lint 0。
