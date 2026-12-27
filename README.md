@@ -27,6 +27,15 @@ licensing, roadmap and oracle notes, and `AGENTS.md` the operating rules.
 `tools/` carries the oracle builders, corpus and pixel gates, translation
 sweeps and performance lint.
 
+## Supported platforms
+
+- **Native**: Linux (`x86_64`) and Windows (`x86_64`); Windows native builds
+  and tests run in CI.
+- **Browser**: `wasm32-unknown-unknown` through `torcular-web`.
+- **macOS**: explicitly **not supported**. No macOS native build, SDK setup,
+  or CI job is provided; native macOS builds fail with a clear compile error.
+  Browser wasm can still be produced from another host target.
+
 ## Trusted references
 
 The reference trees are a sibling directory, not a submodule:

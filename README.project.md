@@ -25,10 +25,12 @@ deterministic advances and real glyph outlines.  Vertical `/W2` positioning,
 column-aware reading order and bidi are the next M1 work; the acceptance
 harness is in `docs/02-acceptance.md`.
 
-Platform direction: the core stays `wasm32-unknown-unknown`-clean.  A web
-adapter will rasterise CPU tiles in a worker/`OffscreenCanvas` for Canvas2D,
-then add an optional WebGL2 tile compositor and later WebGPU; Canvas2D
-`fillText` is not used because browser font fallback breaks PDF fidelity.
+Platform direction: the core stays `wasm32-unknown-unknown`-clean.  Native
+support is Linux (`x86_64`) and Windows (`x86_64`); **macOS is explicitly not
+supported** (no native macOS build, SDK requirement, or CI job).  A web adapter
+rasterises CPU tiles in a worker/`OffscreenCanvas` for Canvas2D, then adds an
+optional WebGL2 tile compositor and later WebGPU; Canvas2D `fillText` is not
+used because browser font fallback breaks PDF fidelity.
 Sandboxed PDF JavaScript (`js-qjs`, QuickJS) and read-only static XFA (`xfa`)
 are optional, off-by-default layers outside the core.  See
 `docs/01-architecture.md` and the optional tracks in `docs/04-roadmap.md`.

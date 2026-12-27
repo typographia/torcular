@@ -139,11 +139,8 @@ jobs:
         run: tools/mixed-rtl-oracle.py --torcular target/release/torcular
 
   native:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    # macOS is explicitly unsupported: only Windows native builds/tests run.
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:

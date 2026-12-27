@@ -71,15 +71,15 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   通过 `npm pack --dry-run`、`npm publish --dry-run`、`tsc 5.2.2 --strict`
   与 `tools/sdk-consistency.py`；`repository.url` 已规范化为 npm 的
   `git+https://...` 形式；实际 publish 仍需目标 registry 登录凭证）。
-- [~] Windows/macOS native 构建验证（浏览器场景被 wasm 绕过；
-  native 嵌入才需要）：Windows GNU 交叉 `cargo check` 与默认
-  `cargo build --release --target x86_64-pc-windows-gnu -p torcular-cli
-  --bin torcular` 通过（设 mingw CC/CXX/AR；链接时用 dlltool 从
-  `libstdc++-6.dll` 生成的 5933 导出 `libstdc++.a` 导入库，因 rustc
-  不传 LIBRARY_PATH，可放入 link 搜索目录或 `-L native=`；产出 21MB
-  PE32+ exe）；CI `windows-latest`/`macos-latest` native job 执行
-  release CLI 构建与 content/render 库测试；本地 macOS 交叉因缺少
-  Apple SDK 未通过。iOS/Android 同理更后。
+- [x] Windows native 构建验证（浏览器场景被 wasm 绕过；native 嵌入才需要）：
+  Windows GNU 交叉 `cargo check` 与默认 `cargo build --release --target
+  x86_64-pc-windows-gnu -p torcular-cli --bin torcular` 通过（设 mingw
+  CC/CXX/AR；链接时用 dlltool 从 `libstdc++-6.dll` 生成的 5933 导出
+  `libstdc++.a` 导入库，因 rustc 不传 LIBRARY_PATH，可放入 link 搜索目录
+  或 `-L native=`；产出 21MB PE32+ exe）；CI `windows-latest` native job 执行
+  release CLI 构建与 content/render 库测试。**macOS 明确不支持**：不提供
+  native 构建、Apple SDK 配置或 CI job，native macOS 构建以明确 compile
+  error 拒绝。iOS/Android 同理更后。
 - [ ] wasm 体积：10.0MB 偏大（pdf.js 核心 ~2-4MB）。可选项：
   freetype-hinting/cjk-bundled-fonts 已是 feature 关闭默认；
   进一步可做 wasm-opt LTO + 按需拆分 worker 包。

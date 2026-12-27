@@ -713,9 +713,9 @@ cells/tinted image clones, and unpooled small/stroke clip masks.
 - **Native Windows**: `cargo build --release --target
   x86_64-pc-windows-gnu -p torcular-cli --bin torcular` now links to a 21 MB
   PE32+ exe with a generated MinGW `libstdc++` import library (5933 exports
-  from `libstdc++-6.dll`); CI native jobs build the release CLI and run
-  content/render lib tests on `windows-latest`/`macos-latest` (local macOS
-  cross-check remains blocked by the missing Apple SDK).
+  from `libstdc++-6.dll`); CI native job builds the release CLI and runs
+  content/render lib tests on `windows-latest`.  macOS is explicitly
+  unsupported (no native build/SDK/CI job).
 
 ## Large-layer cropping and scratch mask/vector reuse (2026-12-26)
 

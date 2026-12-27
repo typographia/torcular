@@ -49,7 +49,7 @@ and a wasm build.
 | Render | CPU raster backend; deterministic viewport transform; text and path rendering |
 | Write | full rewrite, incremental update, object streams, content editing, font subsetting |
 | Translation | overlay, in-place and reflow modes; fit and collision metrics |
-| Platform | native and wasm32; no C toolchain in the core; no global state; web adapters for Canvas2D, WebGL2 and later WebGPU |
+| Platform | native Linux/Windows and wasm32; macOS explicitly unsupported; no C toolchain in the core; no global state; web adapters for Canvas2D, WebGL2 and later WebGPU |
 | Optional semantics | sandboxed PDF JavaScript through QuickJS (`js-qjs`), and a read-only XFA layer (`xfa`); both off by default and outside the core |
 | Canonical output | deterministic raster output and, as a long-term goal, byte-identical PNG/display-list output from a canonical backend |
 

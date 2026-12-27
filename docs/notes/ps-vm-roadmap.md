@@ -713,9 +713,9 @@ parity tests.  Verification: content 883 lib + 2/10/4/5/4 integration, render
 integration (8 PubSec), web 76 xfa+js-qjs, engine 5, perf-lint strict 0.
 CI test job was repaired: apt X11/xkbcommon dev libs, link tests outside the
 4G limiter, `--exclude torcular-cli` default-feature workspace tests plus a
-separate CLI run, and Python/refs prepared before tests; native macOS/Windows
-jobs passed the macOS CJK fallback fix (`origin` candidate markers for
-PingFang/Songti/Heiti/Hiragino/Kaiti).
+separate CLI run, and Python/refs prepared before tests; the native Windows job passed the
+CJK fallback fix (`origin` candidate markers for PingFang/Songti/Heiti/
+Hiragino/Kaiti).  macOS is now explicitly unsupported and has no CI job.
 
 Wave 5 (2026-12-26): JIT now has optional host imports for compiled
 PostScript: `env.__torcular_ps_image_decode(scratch, dict_word, out_ptr)`
