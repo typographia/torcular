@@ -2844,12 +2844,12 @@ dependencies = [
 [[package]]
 name = "hayro-ccitt"
 version = "0.5.0"
-source = "git+https://github.com/typographia/hayro.git?rev=67886ea2b5c45c2fafc372d35f9b21e9628e47fc#67886ea2b5c45c2fafc372d35f9b21e9628e47fc"
+source = "git+https://github.com/typographia/hayro.git?rev=24eeae0f11827fb10991b1d144a35f6f767c49c9#24eeae0f11827fb10991b1d144a35f6f767c49c9"
 
 [[package]]
 name = "hayro-jbig2"
 version = "0.4.0"
-source = "git+https://github.com/typographia/hayro.git?rev=67886ea2b5c45c2fafc372d35f9b21e9628e47fc#67886ea2b5c45c2fafc372d35f9b21e9628e47fc"
+source = "git+https://github.com/typographia/hayro.git?rev=24eeae0f11827fb10991b1d144a35f6f767c49c9#24eeae0f11827fb10991b1d144a35f6f767c49c9"
 dependencies = [
  "fearless_simd",
  "hayro-ccitt",
@@ -2858,7 +2858,7 @@ dependencies = [
 [[package]]
 name = "hayro-jpeg2000"
 version = "0.5.0"
-source = "git+https://github.com/typographia/hayro.git?rev=67886ea2b5c45c2fafc372d35f9b21e9628e47fc#67886ea2b5c45c2fafc372d35f9b21e9628e47fc"
+source = "git+https://github.com/typographia/hayro.git?rev=24eeae0f11827fb10991b1d144a35f6f767c49c9#24eeae0f11827fb10991b1d144a35f6f767c49c9"
 dependencies = [
  "fearless_simd",
 ]
