@@ -12,6 +12,23 @@ reader/renderer, not a full editing workbench.  App-level features that do not
 serve that mission (OCR, 3D/PRC, measure, document compare, Bates numbering)
 are listed as non-goals rather than gaps.
 
+> **2026-12-28 addendum.** Several rows below predate the R6+/R7+/M4/M5
+> work; read the dated TODO entries for evidence.  Current short status:
+> enabled JavaScript object model covers pdf.js scripting doc/app/field
+> methods (QuickJS/host provider), watermarks/OCG/host-file table fixedPrint
+> accepted; dynamic XFA has bounded FormCalc/scripts, clocks/Uuid/Parse
+> patterns; annotations (all nine subtypes + edit/AP regeneration), XFDF,
+> redaction, page ops, metadata/attachments, signatures verify/create, linear
+> loading hints and image extraction are in the engine; native band-parallel
+> render (`render_parallel`) and WebGL2/WebGPU tile compositors exist;
+> PdfCraft-aligned editing is planned as one optional `edit` build feature
+> (ARCH-TODO A13/T13).  Remaining gaps are tracked in `TODO.md`: windfoil
+> wasm/worker integration, named-icon tree / third-party FixedPrint render,
+> FormCalc Parse locale/timezone edges, wasm size, optional `edit` feature
+> gating, and external/deployment items (fuzz ≥100h, npm publish).  Non-goals
+> remain editor UI, PDFCraft measure/compare/OCR/3D, OCR pipeline and a full
+> metadata/content PII scrubber is host process work.
+
 ## Current matrix (2026-11-25)
 
 The 2026-11-07 table below is kept as history; this one reflects the current
