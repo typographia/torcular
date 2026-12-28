@@ -102,9 +102,10 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   pdf.js 核心 ~2-4MB），按当前产品落点接受并令绑定声明的预算门禁；
   `tools/check-wasm.sh --bundle` 默认上限 17,000,000 bytes（可用
   `TORCULAR_WASM_MAX_BYTES` 显式调整，超出退出 1）；freetype-hinting/
-  cjk-bundled-fonts 仍是默认关闭 feature。进一步缩减（压缩/裁剪内置
-  Liberation/CMap 数据或按需拆分 worker 包）列为后续可选优化，不作为
-  默认构建阻塞项。
+  cjk-bundled-fonts 仍是默认关闭 feature。2026-12-28 进一步压缩内置资源：
+  `torcular-content` 分组 Brotli 压缩字体/CMap、`torcular-js` 压缩运行时 JS、
+  vendored `lopdf` 压缩 Adobe UCS2 bcmap 并紧凑化 glyph 名字表，bundle 降至
+  **10,817,862 bytes**（-28.7%，未裁剪功能，按需惰性解压）。
 
 ## 协同约定（与性能 agent）
 
