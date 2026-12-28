@@ -1,0 +1,28 @@
+[package]
+name = "torcular-protocol"
+description = "Wire contract between the PDF side and a pluggable page-analysis capability."
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/typographia/torcular"
+rust-version = "1.89"
+
+[features]
+# TypeScript views are part of the contract, so they are on by default.  A
+# consumer that only needs the Rust types can turn this off.
+default = ["ts"]
+ts = ["dep:ts-rs"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+rmp-serde = "1.3"
+ts-rs = { version = "12", optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
