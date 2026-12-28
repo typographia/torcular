@@ -107,8 +107,10 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 - Markdown/`read` (bounded continuation workflow) and `--look` triage;
   `torcular text --markdown` emits a document Markdown stream with headings,
   list items, code/caption/formula paragraphs and rule/fallback tables.
-  Scan/OCR triage (`inspect`/`--look`), pdfplumber compatibility switches,
-  The per-page-failure exit-code contract remains open.  `torcular text`
+  `torcular inspect [--look]` provides per-page text/image counts and a
+  scanned-page heuristic (OCR itself remains a non-goal); pdfplumber
+  compatibility switches and the per-page-failure exit-code contract remain
+  open.  `torcular text`
   accepts a directory (sorted entries, `--jsonl --jobs N` parallel workers
   preserving file order) or `-` (PDF bytes on stdin, excluding `--markdown`);
   `torcular tables -` reads PDF bytes from stdin for JSON/CSV/Markdown output

@@ -975,3 +975,5 @@
 - [x] 目录 JSONL 并行 `--jobs`（2026-12-28）：`torcular text <dir> --jsonl --jobs N` 使用 `thread::scope` 分块并行提取各文件记录（每线程独立解析文档与字体缓存，结果汇总后按排序文件顺序输出，错误按文件顺序报告），`--jobs` 非正整数 exit 2，`--jobs` 在非目录/非 jsonl 模式忽略；usage 更新。验证：CLI `tests/tables.rs` 新增 `text_directory_jsonl_supports_parallel_jobs`（两文件并行输出覆盖与排序、`--jobs 0` exit 2），`cargo test -p torcular-cli --test tables` 5 tests 通过。
 
 - [x] 表格标准输入提取（2026-12-28）：CLI `torcular tables -` 从 stdin 读取 PDF 字节，经 `Document::open_with` 解析并复用既有表格网格/CSV/Markdown 输出路径；解析失败 exit 1；usage 更新 `<file|->`。验证：CLI `tests/tables.rs` 新增 `tables_reads_pdf_bytes_from_stdin`（stdin 输出 JSON 含 grid 与 code postal、损坏输入 exit 1），`cargo test -p torcular-cli --test tables` 6 tests 通过。
+
+- [x] 快速分诊命令 `inspect`/`--look`（2026-12-28）：CLI 新增 `torcular inspect <file> [--look] [--json]`，输出版本/大小/页数/标题/加密标记（原始字节 `/Encrypt` 检测）/是否打标/是否 XFA；`--look` 逐页统计文本字符数、非空行数、图像数量并给出 `scanLikely`（有图像且有效文本字符 <20）与 `scannedPages` 汇总，支持 JSON 与纯文本输出，缺文件参数 exit 2、文件/解析错误 exit 1。验证：CLI `tests/inspect.rs` 1 test（basicapi 逐页统计与纯文本输出、a11y fixture tagged=true、无文件 exit 2、不存在文件 exit 1）、perf-lint 0。
