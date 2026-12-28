@@ -1059,3 +1059,5 @@
 - [x] PS VM 栈操作数校验（2026-12-28）：PostScript 模式 `copy`/`index`/`roll` 计数与 shift 要求有限整数（负值/小数抛 RangeError），`index` 越界抛 RangeError，`0 n roll` 改为 no-op；新增对拍错误与零 count 用例。验证：gs_diff 16 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
 
 - [x] PS VM `repeat` 计数校验（2026-12-28）：PostScript 模式 `repeat` 计数要求有限整数，非整数/负值抛 RangeError（Type4 保持截断）；补充 `1.5 repeat` / `-1 repeat` 对拍。验证：gs_diff 16 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
+
+- [x] PS VM `aload`/`astore`（2026-12-28）：PostScript 模式新增 `aload`（数组展开后再压回数组）与 `astore`（从栈顶取 n 个元素按序写入 n 长数组并压回数组），非数组/不足栈元素抛 TypeMismatch/StackUnderflow；新增长度/读取/错误对拍。验证：gs_diff 16 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
