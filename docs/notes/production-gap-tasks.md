@@ -34,8 +34,11 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   背景/对齐/透明度与 `/DA`、缩略图缓存失效。
 - [x] **viewer 注释 UI**：侧栏与 draw 模式支持上述注释，本地文件默认
   可编辑，URL 打开保持只读按需/分段（`?edit=1` 可编辑）。
-- [x] XFDF 导入/导出（字段级；`<annots>` 明确不支持）；注释编辑不
-  参与 XFDF 往返，保持 fields-only 回归测试。
+- [x] XFDF 导入/导出（2026-12-28 扩展至 `<annots>`）：字段与 15 种常见注释
+  （Text/Link/Highlight/Underline/StrikeOut/Squiggly/Square/Circle/Line/
+  Polygon/PolyLine/Ink/Caret/Stamp/FreeText）在同一事务中导入导出，按 `/NM`
+  匹配已有注释更新否则创建，字段/注释共享增量前缀；未知字段/不支持的注释
+  忽略；无 `/NM` 或无目标链接的注释按文档限制处理（见 `docs/notes/xfdf.md`）。
 
 ## P1 — 持续安全时长
 
@@ -108,7 +111,7 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   再将 wasm 构建切到 `wasm-size`（`opt-level = "z"`）+ `wasm-opt -Oz --converge`、
   content 复用 lopdf 的 Adobe UCS2 表（去重 4 个 bcmap），并新增可选 `js-browser`
   feature 用浏览器全局 eval 运行 AcroForm/XFA 脚本；bundle 降至
-  **8,327,038 bytes**（相对最初 -45.1%，未裁剪功能，按需惰性解压）。
+  **8,357,326 bytes**（相对最初 -45.1%，未裁剪功能，按需惰性解压）。
 
 ## 协同约定（与性能 agent）
 

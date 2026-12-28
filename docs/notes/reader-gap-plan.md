@@ -175,7 +175,7 @@ Baseline gates (re-measured 2026-12-03 after the closing batch):
 - **PERF-8 DCT scaled decode.**  jpeg-decoder exposes a scale API, but scaled
   IDCT changes the decoded samples, so it is not output-identical; the only
   benefit is transient memory and no product requirement exists yet.
-- **DIST-1 wasm size/packaging.**  Release wasm is about 8.3 MB (built with `wasm-size` profile `opt-level = "z"`; bundled fonts/CMaps and runtime JS are Brotli-compressed and Adobe UCS2 tables are shared with lopdf); LTO splits,
+- **DIST-1 wasm size/packaging.**  Release wasm is about 8.4 MB (built with `wasm-size` profile `opt-level = "z"`; bundled fonts/CMaps and runtime JS are Brotli-compressed and Adobe UCS2 tables are shared with lopdf); LTO splits,
   npm and native packaging are distribution tasks, not reader behaviour.
 
 ## Accepted reference differences (not gaps)

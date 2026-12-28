@@ -354,14 +354,20 @@ impl Document {
         Ok(torcular_content::document_signatures(&parsed))
     }
 
-    /// The form field values as an XFDF document.
+    /// The form field values and supported annotations as an XFDF document.
+    /// `<annots>` is omitted when the document has no supported annotations,
+    /// so field-only documents keep the field-only output.
     #[cfg(feature = "edit")]
     pub fn export_xfdf(&self) -> Result<String, EngineError> {
-        Ok(torcular_write::xfdf::export(&self.form_fields()?))
+        let parsed = self.parsed()?;
+        let fields = torcular_content::document_form_fields(&parsed);
+        let annotations = torcular_content::document_annotations(&parsed);
+        Ok(torcular_write::xfdf::export_document(&fields, &annotations))
     }
 
-    /// Fill form fields from an XFDF document; returns the saved bytes and the
-    /// number of values applied.
+    /// Fill form fields and apply supported annotations from an XFDF
+    /// document in one saved revision; returns the saved bytes and the number
+    /// of field values applied.  Unknown field names are ignored.
     #[cfg(feature = "edit")]
     pub fn import_xfdf(
         &self,
@@ -369,13 +375,19 @@ impl Document {
         flatten: bool,
         incremental: bool,
     ) -> Result<(Vec<u8>, usize), EngineError> {
-        let values = torcular_write::xfdf::parse(xml).map_err(|error| {
+        let parsed = torcular_write::xfdf::parse_document(xml).map_err(|error| {
             EngineError::new(ErrorKind::Edit)
                 .with_context("xfdf")
                 .with_detail(error)
         })?;
-        let bytes = self.fill_forms(&values, flatten, incremental)?;
-        Ok((bytes, values.len()))
+        let (bytes, applied) =
+            torcular_write::xfdf::write_with_xfdf(self.file()?, &parsed, flatten, incremental)
+                .map_err(|error| {
+                    EngineError::new(ErrorKind::Edit)
+                        .with_context("xfdf")
+                        .with_detail(error.to_string())
+                })?;
+        Ok((bytes, applied))
     }
 
     /// Fill form fields and return the saved bytes.
@@ -1564,6 +1576,144 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[cfg(feature = "edit")]
+    fn xfdf_fixture_pdf() -> Vec<u8> {
+        use torcular_syntax::lopdf::{dictionary, Document as LopdfDocument, Stream, StringFormat};
+        use torcular_syntax::Object;
+        let mut document = LopdfDocument::new();
+        let pages_id = document.new_object_id();
+        let page_id = document.new_object_id();
+        let font_id = document.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+            "Encoding" => "WinAnsiEncoding",
+        });
+        let content_id = document.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let field_id = document.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Widget",
+            "FT" => "Tx",
+            "T" => Object::String(b"name".to_vec().into(), StringFormat::Literal),
+            "V" => Object::String(b"old".to_vec().into(), StringFormat::Literal),
+            "Rect" => vec![10.into(), 10.into(), 110.into(), 30.into()],
+            "P" => Object::Reference(page_id),
+        });
+        let highlight_id = document.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Highlight",
+            "Rect" => vec![50.into(), 100.into(), 250.into(), 120.into()],
+            "QuadPoints" => vec![
+                50.into(), 120.into(), 250.into(), 120.into(),
+                50.into(), 100.into(), 250.into(), 100.into(),
+            ],
+            "C" => vec![1.into(), 0.into(), 0.into()],
+            "CA" => Object::Real(0.5),
+            "F" => 4,
+            "Contents" => Object::String(b"keep".to_vec().into(), StringFormat::Literal),
+            "T" => Object::String(b"Ada".to_vec().into(), StringFormat::Literal),
+            "Subj" => Object::String(b"Review".to_vec().into(), StringFormat::Literal),
+            "NM" => Object::String(b"hl-1".to_vec().into(), StringFormat::Literal),
+            "P" => Object::Reference(page_id),
+        });
+        document.objects.insert(
+            page_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Page",
+                "Parent" => Object::Reference(pages_id),
+                "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                "Contents" => Object::Reference(content_id),
+                "Annots" => vec![Object::Reference(field_id), Object::Reference(highlight_id)],
+            }),
+        );
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let acro = document.add_object(dictionary! {
+            "Fields" => vec![Object::Reference(field_id)],
+            "DA" => Object::String(b"/Helv 12 Tf 0 g".to_vec().into(), StringFormat::Literal),
+            "DR" => dictionary! {
+                "Font" => dictionary! { "Helv" => Object::Reference(font_id) },
+            },
+            "NeedAppearances" => true,
+        });
+        let catalog = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => Object::Reference(pages_id),
+            "AcroForm" => Object::Reference(acro),
+        });
+        document.trailer.set("Root", catalog);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[cfg(feature = "edit")]
+    #[test]
+    fn xfdf_round_trips_fields_and_annotations_incrementally() {
+        let original = xfdf_fixture_pdf();
+        let document = Document::open(original.clone()).expect("opens");
+        let xml = document.export_xfdf().expect("export");
+        assert!(xml.contains("<fields>"), "{xml}");
+        assert!(xml.contains("<value>old</value>"), "{xml}");
+        assert!(xml.contains("<annots>"), "{xml}");
+        assert!(xml.contains("<highlight "), "{xml}");
+        assert!(xml.contains("name=\"hl-1\""), "{xml}");
+        assert!(xml.contains("<contents>keep</contents>"), "{xml}");
+        assert!(xml.contains("color=\"#ff0000\""), "{xml}");
+        let changed = xml
+            .replace("<value>old</value>", "<value>new</value>")
+            .replace("<contents>keep</contents>", "<contents>edited</contents>")
+            .replace("color=\"#ff0000\"", "color=\"#0000ff\"");
+        let (bytes, applied) = document
+            .import_xfdf(&changed, false, true)
+            .expect("import xfdf");
+        assert_eq!(applied, 1);
+        assert!(
+            bytes.starts_with(&original),
+            "incremental import must keep the source as prefix"
+        );
+        let reopened = Document::open(bytes).expect("reopen");
+        let graph = reopened.graph().expect("graph");
+        let fields = torcular_content::document_form_fields(&graph);
+        assert_eq!(
+            fields
+                .iter()
+                .find(|field| field.name == "name")
+                .and_then(|field| field.value.as_deref()),
+            Some("new")
+        );
+        let annotations = torcular_content::document_annotations(&graph);
+        let highlights: Vec<_> = annotations
+            .iter()
+            .filter(|annotation| annotation.subtype == "Highlight")
+            .collect();
+        assert_eq!(highlights.len(), 1);
+        let highlight = highlights[0];
+        assert_eq!(highlight.name.as_deref(), Some("hl-1"));
+        assert_eq!(highlight.contents.as_deref(), Some("edited"));
+        assert_eq!(highlight.author.as_deref(), Some("Ada"));
+        assert_eq!(highlight.subject.as_deref(), Some("Review"));
+        assert_eq!(highlight.color, Some([0.0, 0.0, 1.0]));
+
+        let again = reopened.export_xfdf().expect("re-export");
+        let (bytes, _) = reopened
+            .import_xfdf(&again, false, true)
+            .expect("re-import");
+        let reopened = Document::open(bytes).expect("reopen again");
+        let graph = reopened.graph().expect("graph");
+        let highlight_count = torcular_content::document_annotations(&graph)
+            .into_iter()
+            .filter(|annotation| annotation.subtype == "Highlight")
+            .count();
+        assert_eq!(highlight_count, 1, "re-import must not duplicate annotations");
     }
 
     #[cfg(feature = "edit")]

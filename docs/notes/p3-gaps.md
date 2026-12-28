@@ -846,6 +846,21 @@ layout/label check.  xfa 135, content 515 (feature) / 497 (default), write
 215 (1 ignored), CLI 54; strict 13 exit 0 (35-page mean 0.00524692), raster
 gate 829/808/20/1/0 unchanged.
 
+### Standard / Industrial / Matrix 2 of 5 (2026-12-28)
+
+`code2Of5Standard`, `code2Of5Industrial` and `code2Of5Matrix` now encode
+through `xfa_code2of5` with `Code2Of5Variant`, default 3:1 wide/narrow ratio
+(2:1 accepted), 10X quiet zone, digits-only validation, 8192-character cap and
+no automatic check digit (XFA `checksum` ignored like ITF).  Standard uses
+five bars/narrow spaces with 8-module guards; Industrial uses the Zint/BWIPP
+`3-1-3-1-1-1` start and `3-1-1-1-3` stop; Matrix uses five alternating
+elements plus gap with `3-1-1-1-1-1` / `3-1-1-1-1` guards (documented
+convention; pdfium maps all three to `kUnknown`, so no reference engine
+defines a single guard width).  Layout maps the Acrobat XFA names, painter
+renders via `xfa_marks`, writer shares the symbol operations, and tests pin
+module patterns, validation, width/label and writer parity.  content 933,
+xfa 196; perf-lint 0.
+
 ### Code 49 (2026-12-02)
 
 XFA `code49` now encodes through `xfa_code49`: ASCII is mapped through
@@ -1402,7 +1417,10 @@ the first frame, matching pdfium's frame-0 decode.
   stay on the PDF image path (cpu.rs), not the XFA decoder.  Remaining TIFF:
   planar/predicted subsampled YCbCr, TransparencyMask (not displayable) and
   the 1 GiB native / 256 MiB wasm safety cap
-- Other 1D barcode symbologies (QR, PDF417, DataMatrix, Code 128 B/C, Code 39, EAN-13, EAN-8, UPC-A, Codabar, Interleaved 2 of 5, Code 93, Code 128A, Code 11, extended Code 39 and Code 49 are done; standard/industrial/matrix 2 of 5 remain (their "Standard" naming and start/stop widths differ between Zint and ZPL/BarTender, and no reference engine defines one).
+- All XFA 1D barcode families listed in the XFA-2d backlog are now done,
+  including non-interleaved Standard / Industrial / Matrix 2 of 5
+  (`xfa_code2of5`, 2026-12-28; conventions and the Zint/BWIPP guard-width
+  difference are documented in the module).
 
 ## P3-QA-1 — rotated pages in translate QA (P3, dispatched)
 

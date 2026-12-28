@@ -7060,6 +7060,7 @@ dependencies = [
  "rustc-hash 2.1.4",
  "serde",
  "unicode-bidi",
+ "unicode-normalization",
 ]
 
 [[package]]

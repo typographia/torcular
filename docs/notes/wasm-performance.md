@@ -709,7 +709,7 @@ cells/tinted image clones, and unpooled small/stroke clip masks.
   measurements during load ~9): page 175 cold click-to-visible **37.7 ms**
   (text 45.1 ms), worker render 32.6 ms = display build 20.2 ms + raster
   10.8 ms; scanned 331-page PDF page 2 visible **77.4 ms** (raster 71.3 ms).
-  The `wasm-opt -Oz --converge` bundle (built with `--profile wasm-size`, `opt-level = "z"`) is **8.3 MB** (shaping/VM additions included; bundled fonts/CMaps and runtime JS are Brotli-compressed and decoded lazily; Adobe UCS2 tables are shared with lopdf).
+  The `wasm-opt -Oz --converge` bundle (built with `--profile wasm-size`, `opt-level = "z"`) is **8.4 MB** (shaping/VM additions included; bundled fonts/CMaps and runtime JS are Brotli-compressed and decoded lazily; Adobe UCS2 tables are shared with lopdf).
 - **Native Windows**: `cargo build --release --target
   x86_64-pc-windows-gnu -p torcular-cli --bin torcular` now links to a 21 MB
   PE32+ exe with a generated MinGW `libstdc++` import library (5933 exports
