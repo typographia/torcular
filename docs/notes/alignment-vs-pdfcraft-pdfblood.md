@@ -88,8 +88,8 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    (painter) and `/ColorSpace [/ICCBased ...]` (JPEG, PNG and TIFF raster writers); XFA
    TIFF planar/TransparencyMask/cap edges remain (predicted-subsampled YCbCr
    ignores Predictor like libtiff and FillOrder=2 LSB-first 8-bit
-   Gray/RGB/Palette plus 1/2/4-bit Gray and PlanarConfiguration=2 8-bit
-   Gray/RGB/Palette strips with predictor 2 now decode; CMYK/YCCK JPEG
+   Gray/RGB/Palette plus 1/2/4-bit Gray and PlanarConfiguration=2 Gray/RGB/
+   Palette/CMYK/GrayA/RGBA and 16-bit Gray/RGB strips with predictor 2 now decode; CMYK/YCCK JPEG
    handled).
 7. **Other PdfCraft surfaces** — image/text document creation, general
    DOCX/HTML/RTF export, print imposition, word-level compare, 3D PRC/U3D
