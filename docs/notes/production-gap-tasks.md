@@ -10,18 +10,21 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
 
 ## P0 — 渲染吞吐（与性能 agent 协同）
 
-- [ ] **瓦片级并行**：单线程 CPU 光栅是 vs pdfium 的唯一硬差距
-  （compute ~3-5×）。优先做瓦片间并行（`render` 内按 tile 分派），
-  与性能 agent 的单算子优化互补；分工边界=他们改算子/缓存，并行
-  调度留在本项。
+- [x] **瓦片级/行带级并行**（2026-12-28 复核）：`torcular-render` 的
+  `render_parallel` 按水平带在线程中调用同一 `render_tile`（取消/期限
+  传播、失败互停），`torcular-engine` 的 `render_page_png` 在 ≥512² 像素
+  页面默认选 `min(available_parallelism, 4)` 线程；wasm 单线程核心由
+  worker/tile 协议保持，不引入 pthread 依赖。CPU 主路径仍需保持与 pdfium
+  的单算子 parity。
 - [x] **瓦片内取消**：`render_cancelled` 已贯穿图像解码/输出转换、掩码、
   拉伸、混色、着色、平铺与路径构建；vendored `jpeg-decoder` 增加
   `decode_with_bands`/取消回调，DCT 顺序基线按 64 行条带解码（峰值
   解码内存 O(width)），codec 内部按 MCU 行/块轮询；JPX/JBIG2/CCITT
   有前置/行级检查。渐进式 DCT 分量完成后转为 u8 样本面并释放 i16 系数面，
   EOI 从样本面按行带输出。
-- [ ] **WebGL2 瓦片合成器**（M5 遗留）：CPU 瓦片够用，高倍缩放滚动
-  的帧率兜底。优先级低于前两项。
+- [x] **WebGL2/WebGPU 瓦片合成器**（2026-12-28 复核）：worker.js 已有
+  WebGL2（默认）与 WebGPU（opt-in）瓦片纹理合成/复用、池化和 Canvas2D
+  回退；见 `crates/torcular-web/examples/worker.js` 与 viewer smoke。
 
 ## P1 — 注释：只读 → 可写
 
@@ -36,11 +39,13 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
 
 ## P1 — 持续安全时长
 
-- [ ] **常驻 fuzz campaign**：`fuzz/campaign.sh` 就绪未挂载。挂
-  cron/systemd timer 每日跑，语料目录持续增长；生产发布前至少
-  累计 ≥100 小时（当前 4.5h）。
-- [ ] 语料回流管道：线上失败文档脱敏后进 fuzz/corpus（工具缺失，
-  需要一个 sanitize-then-add 脚本）。
+- [~] **常驻 fuzz campaign**：仓库侧已就绪（`fuzz/campaign.sh`、
+  `tools/fuzz-nightly.sh`、`tools/systemd/torcular-fuzz.{service,timer}`）；
+  宿主需安装 timer 并累计 ≥100 小时运行记录（当前 4.5h），这是部署运行
+  指标而非仓库代码缺口。
+- [~] 语料回流管道：`tools/fuzz-intake.sh` 已实现 replay 校验 + 按 SHA-256
+  写入 `fuzz/corpus/<target>/` 与 `fuzz/regressions/<target>/`；线上真实
+  文档的自动元数据/PII 脱敏仍是宿主流程待补（不能破坏复现输入）。
 
 ## P2 — 正确性残差（登记在案，均非阻塞）
 
@@ -50,9 +55,10 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
 - [ ] **exceeds-oracle 4 条的出口**：Brotli×3 + shading 描边——我们
   比 pdfium 渲染得更多。决定：保持现状（超集无害）或在 viewer 层
   提供 `compat: pdfium` 开关。低优先。
-- [ ] >32M 像素图像拒绝解码 → 白块（内存安全的产品决策）。可选：
-  viewer 层把"图像超限"暴露为可提示事件而非静默空白（wasm API
-  加一个 diagnostics 计数）。
+- [~] 超限图像拒绝解码诊断（2026-12-28 复核）：渲染器有 64M 像素 /
+  解码预算上限，解释器已收集 `diagnostics()` 并可由引擎/CLI 输出，但
+  wasm `TorcularDocument` 尚未把每页 diagnostics（含超限图像计数）暴露
+  为 SDK 事件。
 
 ## P2 — 功能边缘
 
@@ -63,7 +69,9 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   有界循环与 HTTP 主机策略钩子，默认拒绝且无网络 I/O）、SOM
   逐实例模板脚本与 `/XFA` datasets/XFDF/template 写回（web/CLI）；
   渲染时隐式脚本仍按设计保持显式 API；CLI 已支持 `--now`/`--timezone` 时钟与时区覆盖；`Parse` 日期/数值图案已扩展（名称重音/字面量/日历校验、本地小数分隔/括号负数/指数），完整 Acrobat API 与 `Parse` 时区换算仍开放。
-- [ ] 签名验证（pdf.js 无、pdfium 有基础 API；阅读器场景可缓）。
+- [x] 签名读取与验签（2026-12-03，2026-12-28 复核）：CMS/PKCS#7、RSA/ECDSA、
+  ByteRange、证书链、OCSP/CRL/RFC3161、FingerprintTrust/ChainTrust 与
+  viewer 状态已完成；见 TODO 2026-12-03/12-25 条目。
 - [ ] 长尾 PDF 2.0 特性：靠常驻 fuzz + 线上回流兜底（见 P1）。
 
 ## P3 — 分发与平台
@@ -81,9 +89,9 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   release CLI 构建与 content/render 库测试。**macOS 明确不支持**：不提供
   native 构建、Apple SDK 配置或 CI job，native macOS 构建以明确 compile
   error 拒绝。iOS/Android 同理更后。
-- [ ] wasm 体积：10.0MB 偏大（pdf.js 核心 ~2-4MB）。可选项：
-  freetype-hinting/cjk-bundled-fonts 已是 feature 关闭默认；
-  进一步可做 wasm-opt LTO + 按需拆分 worker 包。
+- [ ] wasm 体积：当前 wasm-opt (-Oz) 产物约 16MB（pdf.js 核心 ~2-4MB）。
+  freetype-hinting/cjk-bundled-fonts 已是 feature 关闭默认；进一步可做
+  wasm-opt LTO/按需拆分 worker 包并建立体积预算门禁。
 
 ## 协同约定（与性能 agent）
 
