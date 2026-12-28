@@ -105,8 +105,10 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    domain errors, atan(0,0), fractional integer operands, non-finite `exp`
    and negative repeat now raise catchable errors while Type 4 keeps its
    lenient clamps, and PostScript `bitshift` uses Ghostscript's 64-bit
-   semantics; the Ghostscript differential suite now runs the domain-error
-   and large-bitshift cases), optional optimizer-grade linearization grouping;
+   semantics; the Ghostscript differential suite now runs the domain-error,
+   large-bitshift, and string interval/search cases; PostScript
+   `getinterval`/`putinterval`/`search`/`anchorsearch` are implemented),
+   optional optimizer-grade linearization grouping;
    display-list Type-4 shading wall-clock deadline and instruction budget are
    now bounded (shading skipped on timeout).
 
