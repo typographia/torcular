@@ -1033,3 +1033,5 @@
 - [x] PS VM 字符串区间/搜索操作符（2026-12-28）：`execute_name` 新增 PostScript 模式 `getinterval`、`putinterval`（字符串/数组，越界 RangeError）、`search`、`anchorsearch`（成功 post/match/pre/true 或 post/match/true，失败原串/false），与 Ghostscript 行为对齐；新增 `string_interval_and_search_operators_match_ghostscript` 与错误用例。验证：`cargo test -p torcular-content --test gs_diff` 13 passed / 1 ignored、perf-lint 0。
 
 - [x] PS VM 字符串构造与 cvi/cvr 字符串解析（2026-12-28）：PostScript 模式新增 `string`（分配零字节字符串，越界 RangeError），`cvi`/`cvr` 接受字符串去空白后解析数值（非法/空/布尔类型抛 TypeMismatch），保留 Type4 宽松路径；新增 `string_constructor_and_conversions_match_ghostscript` 对拍。验证：gs_diff 14 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
+
+- [x] wasm/SDK 签名验证暴露完整 LTV 状态（2026-12-28）：`verify_signatures*` 每个 `SignatureInfo` 新增 `timestampTime`、`ltvLevel`（B-B/B-T/B-LT/B-LTA/invalid）、`ltvReady`、`dssPresent`、`archiveChainValid`、`archiveCoversSignature`，与 CLI LTV 判定一致；SDK `torcular.d.ts` 同步。验证：`cargo check -p torcular-web --target wasm32-unknown-unknown`、`sdk-consistency` OK（194/163）。
