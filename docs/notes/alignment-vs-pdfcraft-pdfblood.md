@@ -32,6 +32,7 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 | Public flatten API (Xournal++-style burn-in) | `flatten_annotations` / `flatten_annotations_in_pages`; engine `Document::flatten_annotations(pages, mode)` (1-based `PageSelection`, increment or rewrite); CLI `torcular flatten <in> --out OUT.pdf [--pages SPEC] [--incremental] [--json]`; web `flattenAnnotations(spec?, incremental?)` → `{bytes, flattened}`; SDK `FlattenResult` | `crates/torcular-write/src/formfill.rs`, `crates/torcular-engine/src/annotate.rs`, `crates/torcular-web/src/document_flatten.rs`; engine 17, CLI `flatten` 2, web edit 114 |
 | Accessibility static checks | `A11yReport` adds `title`, deterministic `issues` (`code`/`severity`/`page`/`role`, 7 `a11y.*` rules: language/title/figure-alt/heading-skip/table-headers/form-field-tooltip/link-description) and `score` (100 − 5·warn − 20·error − info); CLI `a11y --strict` exits 1 on issues and JSON gains title/score/issues; web/SDK extended | `crates/torcular-content/src/a11y.rs`; content a11y 3, CLI `a11y` 2, web edit 114 |
 | Redaction thumbnail scrub | Redaction now also drops page `/Thumb` streams so cached previews cannot leak the original; `RedactionReport.thumbnailsRemoved` exposed through CLI/web/SDK | `crates/torcular-write/src/redact.rs`; write edit 400+1 ignored, web edit 114 |
+| PAdES B-T signature timestamp | `sign_with_timestamp` embeds an RFC 3161 `id-aa-signatureTimeStampToken` unsigned attribute whose TSTInfo messageImprint covers the signature value, built from a host-supplied local TSA PKCS#8 key + PEM certificate; engine `SignRequest` TSA fields, CLI `signatures --sign --tsa-key KEY --tsa-cert CERT`, wasm `sign` options `tsaKey`/`tsaCert`; signature timestamp verifies via existing RFC 3161 verifier | `crates/torcular-write/src/sign.rs`; write sign tests 7 (incl. token verification/tamper), CLI `signatures` 3, web edit 114 |
 | Faux-redaction audit | `torcular_content::audit::audit_redactions`: display-list paint-order audit of opaque filled rectangles over still-extractable text (WCAG contrast < 3.0) plus unapplied `/Redact` and opaque visible `/Square` annotations; fail-closed content decode (strict Flate validation); engine `Document::audit_redactions`, CLI `torcular audit` JSON/exit 1, wasm `auditRedactions` and SDK `RedactionFinding` | `crates/torcular-content/src/audit.rs`; content 943 (6 audit tests), CLI `audit` 2, web edit 114 |
 | Type-4 shading deadline/budget | Content exposes `with_content_deadline`; every shading parse gets a cumulative 100M-instruction `Type4StepBudget`; sampled/axial/mesh Type 4 sampling checks budget + wall-clock periodically and batch grids chunk 256 samples; a pathological program is skipped (paints nothing) instead of stalling display-list construction; web `renderRegion/Tile(WithDeadline/WithCancel)` propagate the same deadline to content | `crates/torcular-content/src/{lib.rs,ps_vm.rs,interp/color.rs}`; content 937 (incl. deadline/budget tests), web edit 114 |
 | wasm bundle | Default (`edit` off) bundle `8,385,625 bytes` (budget 17,000,000); edit-gated protection/image/sanitize/flatten code is optional and target checks pass | `tools/check-wasm.sh --bundle` |
@@ -39,14 +40,15 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 
 ## Remaining PdfCraft gaps (not translation/layout/OCR)
 
-1. **Signature profiles B-T / B-LT / B-LTA** — Torcular signs PAdES-B-B and
-   verifies CMS/ByteRange/chains/OCSP/CRL/RFC3161, but does not build
-   signature timestamps, `/DSS` + `/VRI` stores, document timestamps or
-   archive timestamps. Open decision in `reader-todo-and-arch-todo.md` §7;
-   needs a host TSA/revocation provider (no sockets in the library).  Host
-   boundary: identity/certificate/field selection is supplied by the host
-   (CLI args or JS callback/arguments); Torcular provides no GUI, file
-   picker, MCP server or credential store.
+1. **Signature profiles B-LT / B-LTA** — Torcular signs PAdES-B-B and
+   PAdES-B-T (local TSA signature timestamp over the signature value) and
+   verifies CMS/ByteRange/chains/OCSP/CRL/RFC3161, but does not yet build
+   `/DSS` + `/VRI` validation stores, document timestamps or archive
+   timestamps. Open decision in `reader-todo-and-arch-todo.md` §7; needs a
+   host revocation/timestamp provider (no sockets in the library).  Host
+   boundary: identity/certificate/field selection and the TSA key/cert are
+   supplied by the host (CLI args or JS callback/arguments); Torcular
+   provides no GUI, file picker, MCP server or credential store.
 2. **PDF/A validation/conversion** — preflight is a PDF/A-1/2/3-lite audit;
    full veraPDF equivalence/conversion is not implemented and the veraPDF
    checkout/tool is not installed here. PDF/A authoring remains an explicit
@@ -113,8 +115,9 @@ rather than PDF engine semantics:
 
 ## Suggested next local wave
 
-1. PAdES B-T/B-LT (host-supplied timestamp/OCSP/CRL, `/DSS` + `/VRI`) so
-   LTV verification and long-term signatures can be constructed offline.
+1. PAdES B-LT/B-LTA (host-supplied OCSP/CRL and document timestamp,
+   `/DSS` + `/VRI`) so LTV verification and long-term signatures can be
+   constructed offline.
 2. PKCS#12 signing identity/chain selection with a host JS callback on
    wasm and file/flag inputs in the CLI (no GUI or MCP).
 3. Deep redaction edges (vector paths, partial images).

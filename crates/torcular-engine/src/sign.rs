@@ -1,7 +1,9 @@
 //! Document signing through the writer's incremental path.
 
 use torcular_syntax::{EngineError, ErrorKind};
-use torcular_write::sign::{sign as sign_document, SignOptions, SigningKey};
+use torcular_write::sign::{
+    sign as sign_document, sign_with_timestamp, SignOptions, SigningKey,
+};
 
 use crate::Document;
 
@@ -21,6 +23,10 @@ pub struct SignRequest {
     pub rect: Option<[f64; 4]>,
     /// Name of the new field and `/Name` in the signature dictionary.
     pub name: Option<String>,
+    /// PAdES B-T: PKCS#8 PEM key of the local timestamp authority.
+    pub tsa_key_pkcs8_pem: Option<String>,
+    /// PAdES B-T: PEM certificate of the local timestamp authority.
+    pub tsa_cert_pem: Option<String>,
 }
 
 impl Document {
@@ -40,7 +46,23 @@ impl Document {
             name: request.name.clone(),
             cert_pem: request.cert_pem.clone(),
         };
-        sign_document(self.bytes()?, &key, &options).map_err(|error| {
+        let signed = match (&request.tsa_key_pkcs8_pem, &request.tsa_cert_pem) {
+            (Some(tsa_key), Some(tsa_cert)) => {
+                let tsa_key = SigningKey::from_pkcs8_pem(tsa_key).map_err(|error| {
+                    EngineError::new(ErrorKind::InvalidInput)
+                        .with_context("timestamp signing key")
+                        .with_detail(error.to_string())
+                })?;
+                sign_with_timestamp(self.bytes()?, &key, &options, &tsa_key, tsa_cert)
+            }
+            (None, None) => sign_document(self.bytes()?, &key, &options),
+            _ => {
+                return Err(EngineError::new(ErrorKind::InvalidInput)
+                    .with_context("timestamp signing")
+                    .with_detail("both TSA key and certificate are required"));
+            }
+        };
+        signed.map_err(|error| {
             EngineError::new(ErrorKind::Edit)
                 .with_context("sign")
                 .with_detail(error.to_string())
