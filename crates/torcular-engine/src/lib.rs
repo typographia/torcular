@@ -549,6 +549,23 @@ impl Document {
         self.save_graph(parsed, base)
     }
 
+    /// Sets one page box (`media`, `crop`, `trim`, `bleed`, `art`; the long
+    /// `*Box` names are also accepted) on the zero-based inclusive page range.
+    #[cfg(feature = "edit")]
+    pub fn set_page_box(
+        &self,
+        box_name: &str,
+        start: u32,
+        end: u32,
+        rect: [f64; 4],
+        mode: SaveMode,
+    ) -> Result<Vec<u8>, EngineError> {
+        let mut parsed = self.parsed()?;
+        let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
+        torcular_write::pages::set_page_box(&mut parsed, box_name, start, end, rect)?;
+        self.save_graph(parsed, base)
+    }
+
     /// Extract 1-based pages into a new document.
     #[cfg(feature = "edit")]
     pub fn extract_pages(&self, pages: &[u32]) -> Result<Vec<u8>, EngineError> {
@@ -1358,6 +1375,39 @@ mod tests {
         let page = parsed.parsed().unwrap().get_dictionary(page_one).unwrap().clone();
         assert!(page.get(b"Trans").is_err());
         assert!(page.get(b"Dur").is_err());
+    }
+
+    #[cfg(feature = "edit")]
+    #[test]
+    fn page_box_edits_round_trip_through_the_facade() {
+        let original = two_page_pdf();
+        let document = Document::open(original.clone()).expect("opens");
+        let saved = document
+            .set_page_box("Crop", 1, 1, [10.0, 10.0, 190.0, 190.0], SaveMode::Incremental)
+            .expect("sets crop box");
+        assert!(saved.starts_with(&original));
+        let parsed = Document::open(saved).expect("reopens");
+        let graph = parsed.parsed().unwrap();
+        let page_one = graph.get_pages()[&1];
+        let page_two = graph.get_pages()[&2];
+        assert!(graph.get_dictionary(page_one).unwrap().get(b"CropBox").is_err());
+        let crop = graph
+            .get_dictionary(page_two)
+            .unwrap()
+            .get(b"CropBox")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_float().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(crop, vec![10.0, 10.0, 190.0, 190.0]);
+        assert!(document
+            .set_page_box("bogus", 0, 0, [0.0, 0.0, 10.0, 10.0], SaveMode::Full)
+            .is_err());
+        assert!(document
+            .set_page_box("Media", 0, 0, [10.0, 10.0, 10.0, 20.0], SaveMode::Full)
+            .is_err());
     }
 
     #[cfg(feature = "edit")]
