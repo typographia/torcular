@@ -37,5 +37,7 @@ under ~/src.pdfium/torcular):
     systemctl --user enable --now torcular-fuzz.timer
 
 tools/fuzz-intake.sh <load|render> <artifact> replays an artifact once,
-refuses inputs that still crash (those are release blockers), and otherwise
-copies it by SHA-256 into fuzz/corpus/<target>/ and fuzz/regressions/<target>/.
+refuses inputs that still crash (those are release blockers), scrubs common
+`/Info` metadata string values in place with tools/fuzz-scrub.py (same length
+keeps xref offsets intact), replays the scrubbed copy, and copies it by
+SHA-256 into fuzz/corpus/<target>/ and fuzz/regressions/<target>/.
