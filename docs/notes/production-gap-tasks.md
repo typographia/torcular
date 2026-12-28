@@ -68,7 +68,7 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   财务/日期时间/时钟、`Eval`/`Parse`/`Encode`/`Decode`/`Unit*`/`Uuid`、
   有界循环与 HTTP 主机策略钩子，默认拒绝且无网络 I/O）、SOM
   逐实例模板脚本与 `/XFA` datasets/XFDF/template 写回（web/CLI）；
-  渲染时隐式脚本仍按设计保持显式 API；CLI 已支持 `--now`/`--timezone` 时钟与时区覆盖；`Parse` 日期/数值图案已扩展（名称重音/字面量/日历校验、本地小数分隔/括号负数/指数），完整 Acrobat API 与 `Parse` 时区换算仍开放。
+  渲染时隐式脚本仍按设计保持显式 API；CLI 已支持 `--now`/`--timezone` 时钟与时区覆盖；`Parse` 日期/数值图案已扩展（名称重音/字面量/日历校验、本地小数分隔/括号负数/指数）；时间 `Z`/`±HH:MM` 行为按 pdfium LocaleValue 只校验不偏移，完整 Acrobat API 仍开放。
 - [x] 签名读取与验签（2026-12-03，2026-12-28 复核）：CMS/PKCS#7、RSA/ECDSA、
   ByteRange、证书链、OCSP/CRL/RFC3161、FingerprintTrust/ChainTrust 与
   viewer 状态已完成；见 TODO 2026-12-03/12-25 条目。
