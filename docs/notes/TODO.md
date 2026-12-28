@@ -1015,3 +1015,5 @@
 - [x] XFA PNG ICCBased 写入（2026-12-28）：`xfa_pages.rs` 的 `embed_png` 读取 `png::Info.icc_profile` 并传给 `embed_raw_image`，有效 profile 生成 `/ICCBased` profile stream（Gray `/N 1`、RGB `/N 3`）并写 `ColorSpace [/ICCBased ref]`；raster 路径传 `None` 保持 DeviceGray/DeviceRGB。验证：`cargo check -p torcular-write --features edit,image-png` 通过。
 
 - [x] XFA-2f 字体别名补充（2026-12-28）：`xfa_page.rs::xfa_typeface_alias` 增加 `MyriadPro-Light`/`MyriadPro-Semibold`/`MyriadPro-LightIt`/`MyriadPro-SemiboldIt`/`MinionProSmBd`（归一化键）→ `Liberation Serif`，与 pdfium POSIX XFA 字体表一致；验证：`cargo check -p torcular-content` 通过。
+
+- [x] XFA TIFF FillOrder=2 扩展与模块拆分（2026-12-28）：`xfa_image_decode/tiff_edges.rs` 抽出 `decode_tiff_planar`/`decode_tiff_fill_order2`（主文件降至 1762 行满足 ARCH006），FillOrder=2 新增 Gray16、RGB16（按字节序取高字节）、CMYK8、GrayA8、RGBA8 支持（拆 alpha 通道）；新增 fixture `gray16_fillorder2.tif` 与单测 `tiff_fill_order_two_gray16_matches_lsb_first`。验证：content edge_tests 4 tests 通过、perf-lint 0。
