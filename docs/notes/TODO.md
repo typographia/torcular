@@ -981,3 +981,5 @@
 - [x] 表格目录批处理与 JSONL 输出（2026-12-28）：`torcular tables <dir>` 按排序遍历目录内文件并逐个提取，新增 `--jsonl` 每张表输出一行编译紧凑 JSON `{file, page, table}`（含 `file` 字段，stdin 为 `<stdin>`），与 `--json/--csv/--markdown` 互斥（冲突 exit 2）；usage 更新。验证：CLI `tests/tables.rs` 新增 `tables_directory_jsonl_batches_files_and_rejects_conflicts`（双文件目录输出、`file` 集合、grid 内容、`--jsonl --csv` exit 2），`cargo test -p torcular-cli --test tables` 7 tests 通过。
 
 - [x] 无障碍静态规则扩展（2026-12-28）：`torcular-content/src/a11y.rs` 新增 6 条规则：`a11y.marked-missing`（catalog `/MarkInfo /Marked true` 缺失，warning）、`a11y.bookmarks-missing`（无 `/Outlines /First`，info）、`a11y.tabs-missing`（页无 `/Tabs /S`，info 按页）、`a11y.table-no-rows`（Table 无 TR，warning）、`a11y.table-row-no-cells`（TR 无 TD/TH，warning）、`a11y.list-no-items`（L 无 LI，warning）；支持间接引用解引用，规则仍按 (page, code) 排序去重并计入 score。验证：content a11y 3 tests（更新期望规则码与 score=57 断言）、CLI `a11y` 3 tests（含 HTML 报告与 strict）通过。
+
+- [x] 无障碍规则继续扩展（2026-12-28）：`a11y.rs` 新增 `a11y.script`（catalog/page JavaScript 动作存在，warning，role Script）与 `a11y.timed-response`（页面存在 `/Dur` 或 `/Trans` 计时切换，info 按页）两条规则，共 15 条静态规则；验证：content a11y 4 tests（新增脚本/计时切换单测，旧断言不变）、CLI `a11y` 3 tests 通过。
