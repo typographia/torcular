@@ -1047,3 +1047,5 @@
 - [x] PS VM 集合索引严格校验（2026-12-28）：PostScript 模式 `get`/`put` 对字符串/数组索引要求有限、整数、非负，负索引/越界/小数索引抛 RangeError（Type4 保持克隆/忽略宽松路径）；新增 `collection_index_errors_match_ghostscript` 差分测试。验证：gs_diff 15 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
 
 - [x] PS VM `cvi` 64 位范围对齐（2026-12-28）：PostScript 模式 `cvi` 改为 `value.trunc()` 保留大整数（不再截断到 i32），与 Ghostscript 64 位整型行为一致；补充 `1e10 cvi`、`(2147483648) cvi`、`(-2147483649) cvi`、`1e15 cvi` 对拍。验证：gs_diff 15 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
+
+- [x] PS VM `cvn` 字符串转名（2026-12-28）：PostScript 模式新增 `cvn`（字符串→Name，非字符串 TypeMismatch），与 `load` 等名字操作衔接；补充 `(x) cvn load` 对拍及类型错误用例。验证：gs_diff 15 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。

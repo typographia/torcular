@@ -110,7 +110,7 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    lenient clamps, and PostScript `bitshift` uses Ghostscript's 64-bit
    semantics; the Ghostscript differential suite now runs the domain-error,
    large-bitshift, and string interval/search cases; PostScript
-   `getinterval`/`putinterval`/`search`/`anchorsearch`/`string`, strict
+   `getinterval`/`putinterval`/`search`/`anchorsearch`/`string`/`cvn`, strict
    `get`/`put` index bounds, and `cvi`/`cvr` string parsing with full-range
    `cvi` are implemented),
    optional optimizer-grade linearization grouping;
