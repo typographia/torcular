@@ -81,4 +81,24 @@ impl Document {
                 .with_detail(error.to_string())
         })
     }
+
+    /// Appends a PAdES document timestamp (`ETSI.RFC3161`) signed by the
+    /// supplied local TSA key/certificate as an incremental update.
+    pub fn add_document_timestamp(
+        &self,
+        tsa_key_pkcs8_pem: &str,
+        tsa_cert_pem: &str,
+    ) -> Result<Vec<u8>, EngineError> {
+        let key = SigningKey::from_pkcs8_pem(tsa_key_pkcs8_pem).map_err(|error| {
+            EngineError::new(ErrorKind::InvalidInput)
+                .with_context("timestamp signing key")
+                .with_detail(error.to_string())
+        })?;
+        torcular_write::sign::add_document_timestamp(self.bytes()?, &key, tsa_cert_pem)
+            .map_err(|error| {
+                EngineError::new(ErrorKind::Edit)
+                    .with_context("add_document_timestamp")
+                    .with_detail(error.to_string())
+            })
+    }
 }
