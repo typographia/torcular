@@ -451,6 +451,19 @@ impl Document {
         ))
     }
 
+    /// Verifies repeated RFC 3161 document timestamps and their chain order.
+    pub fn archive_timestamp_chain(
+        &self,
+        trust: &dyn torcular_content::SignatureTrustProvider,
+    ) -> Result<torcular_content::ArchiveTimestampChain, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(torcular_content::archive_timestamp_chain(
+            &parsed,
+            self.bytes()?,
+            trust,
+        ))
+    }
+
     /// Validation data embedded under the catalog `/DSS` (certificates,
     /// OCSP responses and CRLs, including VRI entries).
     pub fn dss_validation_data(&self) -> Result<torcular_content::DssData, EngineError> {
