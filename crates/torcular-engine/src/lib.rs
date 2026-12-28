@@ -42,7 +42,7 @@ pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport
 #[cfg(feature = "edit")]
 pub use torcular_write::sign::ValidationData;
 #[cfg(feature = "edit")]
-pub use torcular_write::tagging::{AltTextEdit, AltTextReport};
+pub use torcular_write::tagging::{AltTextEdit, AltTextReport, AutoTagReport};
 
 #[cfg(feature = "edit")]
 mod annotate;
@@ -277,6 +277,20 @@ impl Document {
     ) -> Result<Option<torcular_content::structure::StructureTree>, EngineError> {
         let parsed = self.parsed()?;
         Ok(torcular_content::structure::document_structure(&parsed))
+    }
+
+    /// Adds a coarse structure tree to an untagged document (one `/Document`
+    /// element with one `/P` per page around the page's marked content).
+    #[cfg(feature = "edit")]
+    pub fn auto_tag(&self, mode: SaveMode) -> Result<(Vec<u8>, AutoTagReport), EngineError> {
+        let incremental = mode == SaveMode::Incremental;
+        torcular_write::tagging::write_with_auto_tag(self.file()?, incremental).map_err(
+            |error| {
+                EngineError::new(ErrorKind::Edit)
+                    .with_context("auto_tag")
+                    .with_detail(error.to_string())
+            },
+        )
     }
 
     /// Sets or removes `/Alt` alternative text on structure elements.
