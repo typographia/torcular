@@ -21,15 +21,19 @@ are listed as non-goals rather than gaps.
 > redaction, page ops, metadata/attachments, signatures verify/create, linear
 > loading hints and image extraction are in the engine; native band-parallel
 > render (`render_parallel`) and WebGL2/WebGPU tile compositors exist;
-> PdfCraft-aligned editing is planned as one optional `edit` build feature
-> (ARCH-TODO A13/T13).  Remaining gaps are tracked in `TODO.md`: wasm size,
-> optional `edit` feature gating, FormCalc Parse remaining locale/date-name
-> subsets, windfoil large-page/tiled GPU path, and external/deployment items
-> (fuzz ≥100h, npm publish, Acrobat private named-icon storage).  The windfoil
-> worker bridge, named-icon tree, FixedPrint/annotation OC renderer support and
-> FormCalc Parse timezone/alternatives are now landed.  Non-goals remain editor
-> UI, PDFCraft measure/compare/OCR/3D, OCR pipeline and a full metadata/content
-> PII scrubber is host process work.
+> PdfCraft-aligned editing now ships behind one optional `edit` build feature
+> (default off; `torcular-write` → `torcular-engine` → `torcular-cli`/
+> `torcular-web`, ARCH-TODO A13/T13); default builds carry no edit-only
+> dependencies or wasm bindings, and SDK edit methods are marked
+> `@requires edit`.  Remaining gaps are tracked in `TODO.md`: FormCalc Parse
+> remaining locale/date-name subsets, windfoil large-page/tiled GPU path,
+> A13 P2 preflight/optimize features, and external/deployment items (fuzz
+> ≥100h, npm publish, Acrobat private named-icon storage).  The windfoil
+> worker bridge, named-icon tree, FixedPrint/annotation OC renderer support,
+> FormCalc Parse timezone/alternatives/locale names, wasm budget gate (17MB)
+> and uncompressed-XMP fuzz scrubber are now landed.  Non-goals remain editor
+> UI, PDFCraft measure/compare/OCR/3D, OCR pipeline and full compressed-stream
+> attachment PII scrubbing (host process work).
 
 ## Current matrix (2026-11-25)
 

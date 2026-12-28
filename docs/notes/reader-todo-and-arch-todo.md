@@ -366,6 +366,19 @@ regression proof.  **No feature work starts in an item's area before it lands.**
   4. Incremental edits keep untouched bytes byte-identical; wasm edit build is
      measured separately and never enters the default bundle.
 
+- **Implementation addendum (2026-12-28).** `edit` is wired end-to-end
+  (`torcular-write/edit` → engine → CLI/web; `torcular-gui` enables it through
+  the workspace patch): default builds compile out edit-only dependencies
+  (signing/XML), modules and wasm bindings; CLI returns explicit
+  `built without edit feature` errors; web SDK marks edit methods
+  `@requires edit`.  `EditTransaction`/save remains shared with translation/XFA
+  write-back, and shared annotation/formfill/metadata internal helpers plus
+  web pending-edit fields stay in the base build by design.  Feature tests:
+  write 212 default / 357+1 ignored edit; engine 4 / 7; CLI 106 / 115;
+  web 45 / 102 / edit+xfa 106 / edit+js-qjs 112; perf-lint 0; sdk-consistency
+  172/163.  P2 preflight/optimize capabilities and the edit-fidelity gates in
+  Acceptance item 3 below remain follow-up work rather than gating holes.
+
 ## 3. TODO (feature items)
 
 | id | feature | needs | acceptance (oracle / metric / threshold) |

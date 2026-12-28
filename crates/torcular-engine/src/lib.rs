@@ -17,18 +17,23 @@ use torcular_syntax::lopdf::Document as LopdfDocument;
 use torcular_syntax::{EngineError, ErrorKind, PdfFile};
 
 pub use torcular_write::edit::SaveMode;
+#[cfg(feature = "edit")]
 pub use torcular_write::metadata::InfoEdits;
+#[cfg(feature = "edit")]
 pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport};
 
+#[cfg(feature = "edit")]
 mod annotate;
 mod edit;
 mod render;
+#[cfg(feature = "edit")]
 mod sign;
 mod text;
 mod translate;
 
 pub use edit::{OverlayRequest, WriteReport, WriteRequest};
 pub use render::{DisplayOptions, DisplayReport, RenderOptions, RenderReport};
+#[cfg(feature = "edit")]
 pub use sign::SignRequest;
 pub use text::{structure_text_page_for, text_page_layout_for, text_page_layout_with_diagnostics};
 pub use translate::{
@@ -65,6 +70,7 @@ pub struct OpenOptions {
     pub pubsec_recipient_password: Option<String>,
 }
 
+#[cfg(feature = "edit")]
 /// One metadata write: `/Info` keys, an optional replacement XMP packet, and
 /// whether the packet is regenerated from `/Info` afterwards.
 pub struct MetadataEdit<'a> {
@@ -297,12 +303,14 @@ impl Document {
     }
 
     /// The form field values as an XFDF document.
+    #[cfg(feature = "edit")]
     pub fn export_xfdf(&self) -> Result<String, EngineError> {
         Ok(torcular_write::xfdf::export(&self.form_fields()?))
     }
 
     /// Fill form fields from an XFDF document; returns the saved bytes and the
     /// number of values applied.
+    #[cfg(feature = "edit")]
     pub fn import_xfdf(
         &self,
         xml: &str,
@@ -319,6 +327,7 @@ impl Document {
     }
 
     /// Fill form fields and return the saved bytes.
+    #[cfg(feature = "edit")]
     pub fn fill_forms(
         &self,
         values: &[torcular_write::formfill::FieldValue],
@@ -334,6 +343,7 @@ impl Document {
     }
 
     /// Regenerate rich-text widget appearances and return the saved bytes.
+    #[cfg(feature = "edit")]
     pub fn refresh_form_appearances(&self, incremental: bool) -> Result<Vec<u8>, EngineError> {
         torcular_write::annotation::write_with_edit(self.file()?, incremental, |document| {
             torcular_write::annotation::refresh_rich_text_appearances(document).map(|_| ())
@@ -361,6 +371,7 @@ impl Document {
     // ------------------------------------------------------------- page ops
 
     /// Remove 1-based pages.
+    #[cfg(feature = "edit")]
     pub fn remove_pages(&self, pages: &[u32], mode: SaveMode) -> Result<Vec<u8>, EngineError> {
         let mut parsed = self.parsed()?;
         let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
@@ -369,6 +380,7 @@ impl Document {
     }
 
     /// Move pages (1-based list) to a 1-based destination index.
+    #[cfg(feature = "edit")]
     pub fn move_pages(
         &self,
         from: &[u32],
@@ -382,6 +394,7 @@ impl Document {
     }
 
     /// Rotate pages by `rotation` degrees (accumulates onto `/Rotate`).
+    #[cfg(feature = "edit")]
     pub fn rotate_pages(
         &self,
         pages: &[u32],
@@ -397,12 +410,14 @@ impl Document {
     }
 
     /// Extract 1-based pages into a new document.
+    #[cfg(feature = "edit")]
     pub fn extract_pages(&self, pages: &[u32]) -> Result<Vec<u8>, EngineError> {
         let parsed = self.parsed()?;
         torcular_write::pages::extract_pages(&parsed, pages).map_err(EngineError::from)
     }
 
     /// Concatenate documents in order.
+    #[cfg(feature = "edit")]
     pub fn merge(documents: &[Document]) -> Result<Vec<u8>, EngineError> {
         let mut parsed = Vec::with_capacity(documents.len());
         for document in documents {
@@ -413,6 +428,7 @@ impl Document {
 
     // ---------------------------------------------------------------- edits
     /// Update `/Info`, optionally replace the XMP packet, optionally resync it.
+    #[cfg(feature = "edit")]
     pub fn apply_metadata(&self, edit: &MetadataEdit<'_>) -> Result<Vec<u8>, EngineError> {
         let mut parsed = self.parsed()?;
         let base = parsed.clone();
@@ -427,6 +443,7 @@ impl Document {
     }
 
     /// Update `/Info` and keep the XMP packet in sync.
+    #[cfg(feature = "edit")]
     pub fn set_metadata(&self, edits: &InfoEdits) -> Result<Vec<u8>, EngineError> {
         let mut parsed = self.parsed()?;
         // Snapshot before the mutation: the incremental revision is the diff
@@ -449,6 +466,7 @@ impl Document {
         torcular_content::images::page_images(&parsed, page, rasterizer).map_err(EngineError::from)
     }
     /// Apply redaction; the report says what was removed.
+    #[cfg(feature = "edit")]
     pub fn redact(&self, plan: &RedactionPlan) -> Result<(Vec<u8>, RedactionReport), EngineError> {
         torcular_write::redact::apply_redactions(self.bytes()?, plan).map_err(EngineError::from)
     }
@@ -647,8 +665,10 @@ fn unlock_pubsec_file_key(
     })
 }
 
+#[cfg(feature = "edit")]
 use torcular_write::pages::PageSelection;
 
+#[cfg(feature = "edit")]
 #[test]
 fn annotate_spec_creates_edits_and_deletes() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -886,6 +906,7 @@ mod tests {
         assert!(document.save().unwrap().starts_with(b"%PDF"));
     }
 
+    #[cfg(feature = "edit")]
     #[test]
     fn page_ops_and_metadata_round_trip() {
         let document = Document::open(two_page_pdf()).expect("opens");
@@ -910,6 +931,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "edit")]
     #[test]
     fn merge_concatenates_page_counts() {
         let a = Document::open(two_page_pdf()).unwrap();
