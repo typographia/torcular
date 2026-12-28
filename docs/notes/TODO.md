@@ -1025,3 +1025,5 @@
 - [x] PS VM 域/类型错误与位移边界对齐（2026-12-28）：PostScript 模式新增 `idiv`/`mod`/`bitshift` 非整数操作数 TypeMismatch、`exp` 非有限结果（0^-1、负底数小数指数、溢出）RangeError，并将 `bitshift` 改为 i64 语义（shift ≥64 返回 0，负右移算术扩展）；扩展 `gs_diff.rs` 域错误用例与 `large_bitshift_counts_match_ghostscript`。验证：content ps_vm 283 tests、gs_diff 12 passed / 1 ignored、perf-lint 0。
 
 - [x] 自动打标注释结构元素（2026-12-28）：`apply_auto_tag` 为页面 `/Annots` 中的注释生成 `/StructElem`（Widget→Form、Link→Link、其余→Annot），`/K` 写入 `/OBJR`（`/Obj`+`/Pg`）并设置注释 `/StructParent` 与 `/ParentTree` 条目、`ParentTreeNextKey`，页面元素 `/K` 合并 MCR 与注释元素引用；新增 write 测试覆盖 Link/Widget 的 StructParent、OBJR、a11y 未打标注释告警消除。验证：write tagging 6 tests（含 edit feature）、perf-lint 0。
+
+- [x] LTV 等级按签名时间戳与归档覆盖修正（2026-12-28）：CLI `signatures --json` 的每签名 `ltv` 由固定优先级改为：仅当存在签名时间戳（或字段本身为 `ETSI.RFC3161` 文档时间戳）才进入 B-T；B-LT 要求签名时间戳 + `/DSS`；B-LTA 还要求归档时间戳链有效且存在已验证归档时间戳覆盖该签名/时间戳的 ByteRange 末端，新增 `ltv.archive_covers_signature` 字段，`ltv.ready` 要求 `/DSS` 存在且归档覆盖。新增 CLI 测试覆盖 B-B→B-T→B-LT→B-LTA 全链路。验证：CLI signatures 5 tests、perf-lint 0。
