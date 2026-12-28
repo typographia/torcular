@@ -971,3 +971,5 @@
 - [x] 文本标准输入批处理（2026-12-28）：CLI `torcular text -` 从 stdin 读取 PDF 字节，经 `Document::open_with` 直接解析并按既有单页/多页输出路径处理（`--json`/`--jsonl`/纯文本/`--map` 等；`--markdown` 对 stdin 显式 exit 2），JSONL 记录 `file` 字段为 `<stdin>`；usage 更新为 `<file|->`。验证：CLI `tests/tables.rs` 新增 `text_reads_pdf_bytes_from_stdin`（管道写入 PDF、JSONL 字段与文本断言、`--markdown` 拒绝 exit 2），`cargo test -p torcular-cli --test tables` 4 tests 通过。
 
 - [x] PS VM PostScript 域错误可捕获（2026-12-28）：`torcular-content/src/ps_vm.rs` 在非 Type4（PostScript）模式下对 `div`/`idiv`/`mod` 除零、`sqrt` 负数、`ln`/`log` 非正数、`atan(0,0)` 以及 `repeat` 负计数返回 `VmError::RangeError`，由 `stopped` 捕获并压入 true；Type4 shading 模式保持原有宽松钳制/回退语义不变。验证：`cargo test -p torcular-content --lib ps_vm::tests` 65 tests 通过（新增 `postscript_domain_errors_raise_and_are_catchable_by_stopped` 覆盖 7 类错误）。
+
+- [x] 目录 JSONL 并行 `--jobs`（2026-12-28）：`torcular text <dir> --jsonl --jobs N` 使用 `thread::scope` 分块并行提取各文件记录（每线程独立解析文档与字体缓存，结果汇总后按排序文件顺序输出，错误按文件顺序报告），`--jobs` 非正整数 exit 2，`--jobs` 在非目录/非 jsonl 模式忽略；usage 更新。验证：CLI `tests/tables.rs` 新增 `text_directory_jsonl_supports_parallel_jobs`（两文件并行输出覆盖与排序、`--jobs 0` exit 2），`cargo test -p torcular-cli --test tables` 5 tests 通过。

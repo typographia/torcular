@@ -108,10 +108,11 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
   `torcular text --markdown` emits a document Markdown stream with headings,
   list items, code/caption/formula paragraphs and rule/fallback tables.
   Scan/OCR triage (`inspect`/`--look`), pdfplumber compatibility switches,
-  `--jobs` batch concurrency and the per-page-failure exit-code contract
-  remain open.  `torcular text` accepts a directory (sorted entries) or `-`
-  (PDF bytes on stdin, excluding `--markdown`) and `--jsonl` emits one
-  compact JSON record per line with a `file` field (excluding `--json`).  Table extraction to JSON/cells/CSV/Markdown
+  The per-page-failure exit-code contract remains open.  `torcular text`
+  accepts a directory (sorted entries, `--jsonl --jobs N` parallel workers
+  preserving file order) or `-` (PDF bytes on stdin, excluding `--markdown`)
+  and `--jsonl` emits one compact JSON record per line with a `file` field
+  (excluding `--json`).  Table extraction to JSON/cells/CSV/Markdown
   is aligned (rule grids plus ruleless glyph-gap fallback).  OCR/table/markdown/layout ordering is
   outside this wave (OCR is a non-goal; table/Markdown are extraction-product
   formats).  `--find` diacritics and `a|b` alternatives are aligned; regex
