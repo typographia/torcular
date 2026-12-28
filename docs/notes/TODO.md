@@ -1051,3 +1051,5 @@
 - [x] PS VM `cvn` 字符串转名（2026-12-28）：PostScript 模式新增 `cvn`（字符串→Name，非字符串 TypeMismatch），与 `load` 等名字操作衔接；补充 `(x) cvn load` 对拍及类型错误用例。验证：gs_diff 15 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
 
 - [x] PS VM `concatstrings` 二元拼接（2026-12-28）：按 Ghostscript 实际签名实现 `string1 string2 concatstrings → string`（非字符串 TypeMismatch），补充长度/字符读取与错误对拍。验证：gs_diff 15 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
+
+- [x] PS VM 比较运算与 null 字面量对齐（2026-12-28）：PostScript 模式 `eq`/`ne`/`gt`/`ge`/`lt`/`le` 扩展支持字符串（字节字典序比较与相等）、Name/Bool 的相等性、Null 相等性、混合类型 eq/ne 返回 false/true（有序比较混合类型 TypeMismatch）；新增 `null` 字面量；Type4 保持数值路径；新增 `comparison_operators_match_ghostscript` 差分测试。验证：gs_diff 16 tests 通过（15 passed / 1 ignored）、ps_vm 65 tests、perf-lint 0。

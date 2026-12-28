@@ -111,8 +111,9 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    semantics; the Ghostscript differential suite now runs the domain-error,
    large-bitshift, and string interval/search cases; PostScript
    `getinterval`/`putinterval`/`search`/`anchorsearch`/`string`/`cvn`/
-   `concatstrings`, strict `get`/`put` index bounds, and `cvi`/`cvr` string
-   parsing with full-range `cvi` are implemented),
+   `concatstrings`, strict `get`/`put` index bounds, string/name/bool/null
+   comparisons + `null`, and `cvi`/`cvr` string parsing with full-range `cvi`
+   are implemented),
    optional optimizer-grade linearization grouping;
    display-list Type-4 shading wall-clock deadline and instruction budget are
    now bounded (shading skipped on timeout).
