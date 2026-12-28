@@ -31,6 +31,7 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 | Sanitize metadata/hidden data | `sanitize` module: `/Info` + XMP/`PieceInfo`, optional embedded files/attachments, XFA, catalog/page/object JavaScript (`/AA`/JS `/A`/`/OpenAction`/`/Names /JavaScript`), annotations + AcroForm, page `/Thumb` thumbnails (`--keep-thumbnails` opt-out); CLI/web/SDK | `crates/torcular-write/src/sanitize.rs`; write 400+1 ignored, engine 17, CLI `sanitize` 2, web edit 114 |
 | Public flatten API (Xournal++-style burn-in) | `flatten_annotations` / `flatten_annotations_in_pages`; engine `Document::flatten_annotations(pages, mode)` (1-based `PageSelection`, increment or rewrite); CLI `torcular flatten <in> --out OUT.pdf [--pages SPEC] [--incremental] [--json]`; web `flattenAnnotations(spec?, incremental?)` → `{bytes, flattened}`; SDK `FlattenResult` | `crates/torcular-write/src/formfill.rs`, `crates/torcular-engine/src/annotate.rs`, `crates/torcular-web/src/document_flatten.rs`; engine 17, CLI `flatten` 2, web edit 114 |
 | Accessibility static checks | `A11yReport` adds `title`, deterministic `issues` (`code`/`severity`/`page`/`role`, 7 `a11y.*` rules: language/title/figure-alt/heading-skip/table-headers/form-field-tooltip/link-description) and `score` (100 − 5·warn − 20·error − info); CLI `a11y --strict` exits 1 on issues and JSON gains title/score/issues; web/SDK extended | `crates/torcular-content/src/a11y.rs`; content a11y 3, CLI `a11y` 2, web edit 114 |
+| Redaction vector paths | Painted vector paths whose bbox is wholly inside a redaction region are dropped from the page content stream (page content re-encoded only when a path is actually removed); paths coinciding with the redaction box and clipped paths are preserved so repeated redaction is idempotent; `RedactionReport.vectorPathsRemoved` exposed CLI JSON/web/SDK | `crates/torcular-write/src/redact.rs`; write redact tests 8, CLI/redact report tests, web edit 114 |
 | Redaction thumbnail scrub | Redaction now also drops page `/Thumb` streams so cached previews cannot leak the original; `RedactionReport.thumbnailsRemoved` exposed through CLI/web/SDK | `crates/torcular-write/src/redact.rs`; write edit 400+1 ignored, web edit 114 |
 | PAdES B-LTA document timestamp | `add_document_timestamp` appends a hidden signature field whose `/V` is `/Type /DocTimeStamp`, `/SubFilter /ETSI.RFC3161`, with an RFC 3161 token over the whole current file ByteRange built by the local TSA key/cert; engine `Document::add_document_timestamp`, CLI `signatures --document-timestamp --tsa-key/--tsa-cert` (after signing/DSS when combined), wasm `addDocumentTimestamp` and SDK; existing verifier accepts it (`verify_timestamp`) | `crates/torcular-write/src/sign.rs`; write sign tests 9, CLI `signatures` 4, web edit 114 |
 | PAdES B-LT validation data | `embed_validation_data` appends host-supplied DER/PEM certificates, OCSP responses and CRLs as streams under catalog `/DSS` (`/Certs`/`/OCSPs`/`/CRLs`) with a `/VRI` entry keyed by uppercase SHA-1 of the last signature value, as an incremental update that preserves all signed byte ranges; engine `Document::embed_validation_data`, CLI `signatures --sign ... --dss-cert/--dss-ocsp/--dss-crl` (repeatable) | `crates/torcular-write/src/sign.rs`; write sign tests 8, CLI `signatures` 3 |
@@ -60,10 +61,11 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 3. **Deep redaction / sanitization edges** — Torcular scrubs metadata,
    embedded files, XFA, JavaScript, annotation layers and page thumbnails,
    redacts text plus fully covered images, and audits faux redactions
-   (covers over extractable text, unapplied `/Redact` marks); still open:
-   vector-path splitting, partial image pixel redaction, layer/OCG reuse
-   remnants and encrypted-input re-protection (decrypt then protect is two
-   steps).
+   (covers over extractable text, unapplied `/Redact` marks) and drops
+   vector paths wholly inside a redaction region; still open: partial
+   vector-path splitting/clipping, partial image pixel redaction, layer/OCG
+   reuse remnants and encrypted-input re-protection (decrypt then protect is
+   two steps).
 4. **Optimizer content pipeline edges** — image JPEG recompression and
    downsampling are implemented; still open: fragment merging,
    thumbnail/alternate-image discard, per-object space accounting and
