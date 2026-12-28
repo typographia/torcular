@@ -41,6 +41,8 @@ pub use torcular_write::sanitize::{SanitizeOptions, SanitizeReport};
 pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport};
 #[cfg(feature = "edit")]
 pub use torcular_write::sign::ValidationData;
+#[cfg(feature = "edit")]
+pub use torcular_write::tagging::{AltTextEdit, AltTextReport};
 
 #[cfg(feature = "edit")]
 mod annotate;
@@ -275,6 +277,23 @@ impl Document {
     ) -> Result<Option<torcular_content::structure::StructureTree>, EngineError> {
         let parsed = self.parsed()?;
         Ok(torcular_content::structure::document_structure(&parsed))
+    }
+
+    /// Sets or removes `/Alt` alternative text on structure elements.
+    #[cfg(feature = "edit")]
+    pub fn set_alt_texts(
+        &self,
+        edits: &[AltTextEdit],
+        mode: SaveMode,
+    ) -> Result<(Vec<u8>, AltTextReport), EngineError> {
+        let incremental = mode == SaveMode::Incremental;
+        torcular_write::tagging::write_with_alt_texts(self.file()?, edits, incremental).map_err(
+            |error| {
+                EngineError::new(ErrorKind::Edit)
+                    .with_context("alt_text")
+                    .with_detail(error.to_string())
+            },
+        )
     }
 
     /// Document and page `/AA` actions and `/OpenAction` scripts.
