@@ -983,3 +983,5 @@
 - [x] 无障碍静态规则扩展（2026-12-28）：`torcular-content/src/a11y.rs` 新增 6 条规则：`a11y.marked-missing`（catalog `/MarkInfo /Marked true` 缺失，warning）、`a11y.bookmarks-missing`（无 `/Outlines /First`，info）、`a11y.tabs-missing`（页无 `/Tabs /S`，info 按页）、`a11y.table-no-rows`（Table 无 TR，warning）、`a11y.table-row-no-cells`（TR 无 TD/TH，warning）、`a11y.list-no-items`（L 无 LI，warning）；支持间接引用解引用，规则仍按 (page, code) 排序去重并计入 score。验证：content a11y 3 tests（更新期望规则码与 score=57 断言）、CLI `a11y` 3 tests（含 HTML 报告与 strict）通过。
 
 - [x] 无障碍规则继续扩展（2026-12-28）：`a11y.rs` 新增 `a11y.script`（catalog/page JavaScript 动作存在，warning，role Script）与 `a11y.timed-response`（页面存在 `/Dur` 或 `/Trans` 计时切换，info 按页）两条规则，共 15 条静态规则；验证：content a11y 4 tests（新增脚本/计时切换单测，旧断言不变）、CLI `a11y` 3 tests 通过。
+
+- [x] 无障碍规则再扩展（2026-12-28）：`a11y.rs` 新增 `a11y.annotation-untagged`（注释对象未被结构树 `/OBJR` 引用，warning，按页/子类型）与 `a11y.table-irregular`（表格多行 TR 的 TD/TH 数量不一致，warning），共 17 条静态规则；验证：content a11y 4 tests（更新期望规则码与 score=52 断言）、CLI `a11y` 3 tests 通过。
