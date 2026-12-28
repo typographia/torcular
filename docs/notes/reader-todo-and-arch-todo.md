@@ -335,7 +335,7 @@ regression proof.  **No feature work starts in an item's area before it lands.**
   | `redact` | text/image/annotation/object redaction | `edit` (A7) | exists in `torcular-write`/CLI; gate |
   | `sign` | signature create (verify core) | `edit` for creation; verification default | verification deep and landed; creation exists but is currently unconditional; PAdES-B vs C/LT profile decision remains |
   | `preflight` / audit | PDF/A preflight-lite/audit reports | `edit` (P2) | implemented (`preflight.rs`, profiles audit/pdfa-1/2/3, stable finding codes, CLI `preflight`, wasm `preflight`); fixture oracle covered by write/CLI tests; full veraPDF oracle remains external/known differences |
-  | `optimize` | full rewrite/compaction/object streams/linearization/size | `edit` (P2; base full/incremental write stays core) | implemented (`optimize.rs`: GC, stream dedupe, Flate compression, object/xref streams, no-growth fallback; CLI `optimize`, wasm `optimize`); `tricky.pdf` render byte-parity + size gate; linearization generation remains future |
+  | `optimize` | full rewrite/compaction/object streams/linearization/size | `edit` (P2; base full/incremental write stays core) | implemented (`optimize.rs`: GC, stream dedupe, Flate compression, object/xref streams, no-growth fallback; `linearize.rs`: Annex F linearized layout + hint stream with `--linearize`/wasm option; CLI/wasm `optimize`); `tricky.pdf` render byte-parity + size gate + pdfium/poppler/mutool linearized-output smoke |
   | `measure` / `compare` | document measure / compare | non-goal of engine (outside `edit`) | recorded non-goal; revisit only by explicit scope change |
   | `ocr` | OCR pipeline | external non-goal | engine consumes text layer; OCR is a separate host/pipeline |
   | `ui-egui` | editor UI | consumer product; no UI in engine | optional `edit` is a library; reader/editor UIs live in consumer repos |
@@ -381,8 +381,11 @@ regression proof.  **No feature work starts in an item's area before it lands.**
   integration tests, web edit 103 / edit+xfa 107 / edit+js-qjs 113,
   sdk-consistency 174 facade methods; optimize render-parity and no-growth
   gates pass, preflight fixture oracle covers the lite profiles.  Remaining
-  follow-ups are non-gating: full veraPDF oracle (tool not installed here) and
-  generating new linearized output (optimize detects/drops input hints).
+  follow-ups are non-gating: full veraPDF oracle (tool not installed here).
+  Linearized output generation is now implemented (`linearize.rs`,
+  optimize `--linearize` / wasm `linearize` option) and validated with
+  pdfium/poppler/mutool; the writer keeps every object in the first-page
+  section so one linear range covers the document.
 
 ## 3. TODO (feature items)
 

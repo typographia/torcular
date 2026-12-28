@@ -28,13 +28,13 @@ are listed as non-goals rather than gaps.
 > `@requires edit`.  A13 P2 preflight/optimize are now landed too:
 > PDF/A-lite audit (`audit`/`pdfa-1`/`pdfa-2`/`pdfa-3` profiles, stable
 > finding codes) and full-rewrite compaction (GC, stream dedupe, Flate
-> compression, object/xref streams, no-growth fallback) through write,
-> engine, CLI and wasm SDK, with CLI `tricky.pdf` render-byte parity and size
-> gates.  Remaining gaps are tracked in `TODO.md`: FormCalc Parse remaining
-> locale/date-name subsets, windfoil large-page/tiled GPU path,
-> linearization *generation* (optimize detects/drops input hints), full
-> veraPDF oracle, and external/deployment items (fuzz ≥100h, npm publish,
-> Acrobat private named-icon storage).  The windfoil worker bridge,
+> compression, object/xref streams, no-growth fallback, and Annex F
+> linearized output with bit-packed hint tables) through write, engine, CLI
+> and wasm SDK, with CLI `tricky.pdf` render-byte parity, size gates and
+> pdfium/poppler/mutool linearized-output smoke.  Remaining gaps are tracked
+> in `TODO.md`: FormCalc Parse remaining locale/date-name subsets, windfoil
+> large-page/tiled GPU path, full veraPDF oracle, and external/deployment
+> items (fuzz ≥100h, npm publish, Acrobat private named-icon storage).  The windfoil worker bridge,
 > named-icon tree, FixedPrint/annotation OC renderer support, FormCalc Parse
 > timezone/alternatives/locale names, wasm budget gate (17MB), uncompressed-
 > XMP fuzz scrubber, preflight and optimize are now landed.  Non-goals remain editor
