@@ -457,15 +457,16 @@ apply.
 `torcular-write`, `torcular-engine`, `torcular-web` and targeted `torcular-cli`
 integration tests with `--features edit`, verifies that the default CLI build
 hides `annotate`/`pages`/`redact`/`preflight`/`optimize`/`signatures --sign`/
-`attachments --add`/`forms --edit` with the explicit feature error, and (when
-`tools/oracle/pdfium-dump` is present) renders a writer-generated annotation
-appearance document through both engines and requires MAE <= 0.001
-(`tools/pixel-diff.py`).  The targeted CLI suites inside the gate cover
-preflight/optimize (`preflight_optimize`), outline editing, attachment
-add/remove (arrays/prefix checks), page operations and properties, form field
-edit specs (add/remove/update/flatten), signing and annotation authoring.  `preflight_optimize` covers the preflight fixture oracle, optimize
-no-growth/compaction, optimize render byte-parity on `tricky.pdf`, and
-linearized-output hint/parse checks.
+`attachments --add`/`forms --edit`/`js --set-script` with the explicit feature
+error, and (when `tools/oracle/pdfium-dump` is present) renders a
+writer-generated annotation appearance document through both engines and
+requires MAE <= 0.001 (`tools/pixel-diff.py`).  The targeted CLI suites inside
+the gate cover preflight/optimize (`preflight_optimize`), outline editing,
+attachment add/remove (arrays/prefix checks), page operations and properties,
+form field edit specs (add/remove/update/flatten), document JavaScript
+actions/scripts, signing and annotation authoring.  `preflight_optimize`
+covers the preflight fixture oracle, optimize no-growth/compaction, optimize
+render byte-parity on `tricky.pdf`, and linearized-output hint/parse checks.
 
 Current run: all tests pass, default-build feature errors exit 2, generated
 annotation appearances vs pdfium mean absolute error 0.000014 (0.004/255) —

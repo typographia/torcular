@@ -20,6 +20,8 @@ pub use torcular_write::edit::SaveMode;
 #[cfg(feature = "edit")]
 pub use torcular_write::attachments::{Attachment as AttachmentEdit, AttachmentEditReport};
 #[cfg(feature = "edit")]
+pub use torcular_write::document_edit::{DocumentActionEdit, DocumentScriptEdit};
+#[cfg(feature = "edit")]
 pub use torcular_write::field_spec::FormEditReport;
 #[cfg(feature = "edit")]
 pub use torcular_write::metadata::InfoEdits;
@@ -273,6 +275,44 @@ impl Document {
     pub fn actions(&self) -> Result<torcular_content::DocumentActions, EngineError> {
         let parsed = self.parsed()?;
         Ok(torcular_content::document_actions(&parsed))
+    }
+
+    /// Applies document-level catalog `/AA` action edits and saves the file.
+    #[cfg(feature = "edit")]
+    pub fn edit_document_actions(
+        &self,
+        edits: &[DocumentActionEdit],
+        incremental: bool,
+    ) -> Result<Vec<u8>, EngineError> {
+        torcular_write::document_edit::write_with_document_actions(
+            self.file()?,
+            edits,
+            incremental,
+        )
+        .map_err(|error| {
+            EngineError::new(ErrorKind::Edit)
+                .with_context("document_actions")
+                .with_detail(error.to_string())
+        })
+    }
+
+    /// Applies document-level `/Names /JavaScript` script edits and saves.
+    #[cfg(feature = "edit")]
+    pub fn edit_document_scripts(
+        &self,
+        edits: &[DocumentScriptEdit],
+        incremental: bool,
+    ) -> Result<Vec<u8>, EngineError> {
+        torcular_write::document_edit::write_with_document_scripts(
+            self.file()?,
+            edits,
+            incremental,
+        )
+        .map_err(|error| {
+            EngineError::new(ErrorKind::Edit)
+                .with_context("document_scripts")
+                .with_detail(error.to_string())
+        })
     }
 
     /// The XFA form packets, or `None` when the document has no `/XFA`.
@@ -1408,6 +1448,80 @@ mod tests {
         assert!(document
             .set_page_box("Media", 0, 0, [10.0, 10.0, 10.0, 20.0], SaveMode::Full)
             .is_err());
+    }
+
+    #[cfg(feature = "edit")]
+    #[test]
+    fn document_actions_and_scripts_round_trip_through_the_facade() {
+        let original = two_page_pdf();
+        let document = Document::open(original.clone()).expect("opens");
+        let with_actions = document
+            .edit_document_actions(
+                &[DocumentActionEdit {
+                    trigger: "WillSave".to_string(),
+                    script: "app.alert(1)".to_string(),
+                    remove: false,
+                }],
+                true,
+            )
+            .expect("actions");
+        assert!(with_actions.starts_with(&original));
+        let opened = Document::open(with_actions.clone()).expect("reopens");
+        let actions = opened.actions().expect("actions");
+        assert_eq!(
+            actions.events.get("WS").map(String::as_str),
+            Some("app.alert(1)")
+        );
+
+        let with_scripts = opened
+            .edit_document_scripts(
+                &[DocumentScriptEdit {
+                    name: "init".to_string(),
+                    script: "app.alert(2)".to_string(),
+                    remove: false,
+                }],
+                true,
+            )
+            .expect("scripts");
+        assert!(with_scripts.starts_with(&with_actions));
+        let parsed = Document::open(with_scripts).expect("reopens");
+        let graph = parsed.parsed().unwrap();
+        let names = graph
+            .catalog()
+            .unwrap()
+            .get_deref(b"Names", &graph)
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .clone();
+        let js = names
+            .get_deref(b"JavaScript", &graph)
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        let pairs = js.get(b"Names").unwrap().as_array().unwrap();
+        assert_eq!(pairs[0].as_str().unwrap(), b"init");
+
+        let removed = parsed
+            .edit_document_scripts(
+                &[DocumentScriptEdit {
+                    name: "init".to_string(),
+                    script: String::new(),
+                    remove: true,
+                }],
+                false,
+            )
+            .expect("removes script");
+        let removed = Document::open(removed).unwrap();
+        let graph = removed.parsed().unwrap();
+        let names = graph
+            .catalog()
+            .unwrap()
+            .get_deref(b"Names", &graph)
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        assert!(names.get(b"JavaScript").is_err());
     }
 
     #[cfg(feature = "edit")]
