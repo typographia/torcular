@@ -451,6 +451,13 @@ impl Document {
         ))
     }
 
+    /// Validation data embedded under the catalog `/DSS` (certificates,
+    /// OCSP responses and CRLs, including VRI entries).
+    pub fn dss_validation_data(&self) -> Result<torcular_content::DssData, EngineError> {
+        let parsed = self.parsed()?;
+        Ok(torcular_content::document_dss(&parsed))
+    }
+
     /// The accessibility report, or `None` when the document is not tagged.
     pub fn a11y(&self) -> Result<Option<torcular_content::a11y::A11yReport>, EngineError> {
         let parsed = self.parsed()?;

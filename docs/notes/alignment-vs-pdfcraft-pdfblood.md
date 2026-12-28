@@ -33,6 +33,7 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 | Accessibility static checks | `A11yReport` adds `title`, deterministic `issues` (`code`/`severity`/`page`/`role`, 7 `a11y.*` rules: language/title/figure-alt/heading-skip/table-headers/form-field-tooltip/link-description) and `score` (100 − 5·warn − 20·error − info); CLI `a11y --strict` exits 1 on issues and JSON gains title/score/issues; web/SDK extended | `crates/torcular-content/src/a11y.rs`; content a11y 3, CLI `a11y` 2, web edit 114 |
 | Redaction vector paths | Painted vector paths whose bbox is wholly inside a redaction region are dropped from the page content stream (page content re-encoded only when a path is actually removed); paths coinciding with the redaction box and clipped paths are preserved so repeated redaction is idempotent; `RedactionReport.vectorPathsRemoved` exposed CLI JSON/web/SDK | `crates/torcular-write/src/redact.rs`; write redact tests 8, CLI/redact report tests, web edit 114 |
 | Redaction thumbnail scrub | Redaction now also drops page `/Thumb` streams so cached previews cannot leak the original; `RedactionReport.thumbnailsRemoved` exposed through CLI/web/SDK | `crates/torcular-write/src/redact.rs`; write edit 400+1 ignored, web edit 114 |
+| Offline LTV from `/DSS` | `torcular_content::dss::document_dss` reads catalog `/DSS` `/Certs`/`/OCSPs`/`/CRLs` plus VRI entries (deduplicated decompressed streams); `ChainTrust::with_dss` adds DSS certificates as intermediates and parses OCSP/CRL revocation data, so `verify_with_trust` consumes embedded validation data offline; engine `Document::dss_validation_data`; CLI `signatures --trust-store` auto-attaches DSS and reports `dss` counts | `crates/torcular-content/src/dss.rs`, `signature.rs`; content 946 (3 DSS tests), CLI `signatures` 4 |
 | PAdES B-LTA document timestamp | `add_document_timestamp` appends a hidden signature field whose `/V` is `/Type /DocTimeStamp`, `/SubFilter /ETSI.RFC3161`, with an RFC 3161 token over the whole current file ByteRange built by the local TSA key/cert; engine `Document::add_document_timestamp`, CLI `signatures --document-timestamp --tsa-key/--tsa-cert` (after signing/DSS when combined), wasm `addDocumentTimestamp` and SDK; existing verifier accepts it (`verify_timestamp`) | `crates/torcular-write/src/sign.rs`; write sign tests 9, CLI `signatures` 4, web edit 114 |
 | PAdES B-LT validation data | `embed_validation_data` appends host-supplied DER/PEM certificates, OCSP responses and CRLs as streams under catalog `/DSS` (`/Certs`/`/OCSPs`/`/CRLs`) with a `/VRI` entry keyed by uppercase SHA-1 of the last signature value, as an incremental update that preserves all signed byte ranges; engine `Document::embed_validation_data`, CLI `signatures --sign ... --dss-cert/--dss-ocsp/--dss-crl` (repeatable) | `crates/torcular-write/src/sign.rs`; write sign tests 8, CLI `signatures` 3 |
 | PAdES B-T signature timestamp | `sign_with_timestamp` embeds an RFC 3161 `id-aa-signatureTimeStampToken` unsigned attribute whose TSTInfo messageImprint covers the signature value, built from a host-supplied local TSA PKCS#8 key + PEM certificate; engine `SignRequest` TSA fields, CLI `signatures --sign --tsa-key KEY --tsa-cert CERT`, wasm `sign` options `tsaKey`/`tsaCert`; signature timestamp verifies via existing RFC 3161 verifier | `crates/torcular-write/src/sign.rs`; write sign tests 7 (incl. token verification/tamper), CLI `signatures` 3, web edit 114 |
@@ -43,17 +44,17 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 
 ## Remaining PdfCraft gaps (not translation/layout/OCR)
 
-1. **LTV verification** — Torcular signs PAdES-B-B/B-T/B-LT/B-LTA (local TSA
-   signature timestamp over the signature value, host-supplied certificates/
-   OCSP/CRLs embedded in `/DSS` + `/VRI`, and document timestamps over the
-   whole file) and verifies CMS/ByteRange/chains/OCSP/CRL/RFC3161, but the
-   verifier does not yet consume `/DSS` validation data for offline LTV
-   checks and repeated archive timestamps are not validated as a chain. Open
-   decision in `reader-todo-and-arch-todo.md` §7; host-provided revocation/
-   timestamp data is still required (no sockets in the library).  Host
-   boundary: identity/certificate/field selection, TSA key/cert and validation
-   data are supplied by the host (CLI args or JS callback/arguments);
-   Torcular provides no GUI, file picker, MCP server or credential store.
+1. **Archive timestamp chains** — Torcular signs PAdES-B-B/B-T/B-LT/B-LTA
+   (local TSA signature timestamp, host-supplied certificates/OCSP/CRLs in
+   `/DSS` + `/VRI`, document timestamps), verifies CMS/ByteRange/chains/OCSP/
+   CRL/RFC3161, and consumes `/DSS` validation data offline through
+   `ChainTrust::with_dss` (CLI auto-attaches it with a trust store); still
+   open: verifying chains of repeated archive timestamps and binding each
+   signature timestamp token into the reported LTV status. Host boundary:
+   trust roots, identity/certificate/field selection, TSA key/cert and
+   validation data are supplied by the host (CLI args or JS callback/
+   arguments); Torcular provides no GUI, file picker, MCP server or
+   credential store.
 2. **PDF/A validation/conversion** — preflight is a PDF/A-1/2/3-lite audit;
    full veraPDF equivalence/conversion is not implemented and the veraPDF
    checkout/tool is not installed here. PDF/A authoring remains an explicit
