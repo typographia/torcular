@@ -112,8 +112,9 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    large-bitshift, and string interval/search cases; PostScript
    `getinterval`/`putinterval`/`search`/`anchorsearch`/`string`/`cvn`/
    `concatstrings`, strict `get`/`put` index bounds, string/name/bool/null
-   comparisons + `null`, validated `dict`/`array`/`string` counts, and
-   `cvi`/`cvr` string parsing with full-range `cvi` are implemented),
+   comparisons + `null`, validated `dict`/`array`/`string`/`copy`/`index`/
+   `roll` operands, and `cvi`/`cvr` string parsing with full-range `cvi` are
+   implemented),
    optional optimizer-grade linearization grouping;
    display-list Type-4 shading wall-clock deadline and instruction budget are
    now bounded (shading skipped on timeout).
