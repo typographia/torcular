@@ -113,8 +113,8 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    `getinterval`/`putinterval`/`search`/`anchorsearch`/`string`/`cvn`/
    `concatstrings`, strict `get`/`put` index bounds, string/name/bool/null
    comparisons + `null`, validated `dict`/`array`/`string`/`copy`/`index`/
-   `roll` operands, and `cvi`/`cvr` string parsing with full-range `cvi` are
-   implemented),
+   `roll` operands, validated `repeat` counts, and `cvi`/`cvr` string parsing
+   with full-range `cvi` are implemented),
    optional optimizer-grade linearization grouping;
    display-list Type-4 shading wall-clock deadline and instruction budget are
    now bounded (shading skipped on timeout).

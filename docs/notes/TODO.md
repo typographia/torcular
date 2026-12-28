@@ -1057,3 +1057,5 @@
 - [x] PS VM 构造器计数校验（2026-12-28）：PostScript 模式 `dict`/`array` 计数要求有限、整数、非负，负值/小数抛 RangeError；`string` 复用 count 校验；补充对拍错误用例。验证：gs_diff 16 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
 
 - [x] PS VM 栈操作数校验（2026-12-28）：PostScript 模式 `copy`/`index`/`roll` 计数与 shift 要求有限整数（负值/小数抛 RangeError），`index` 越界抛 RangeError，`0 n roll` 改为 no-op；新增对拍错误与零 count 用例。验证：gs_diff 16 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
+
+- [x] PS VM `repeat` 计数校验（2026-12-28）：PostScript 模式 `repeat` 计数要求有限整数，非整数/负值抛 RangeError（Type4 保持截断）；补充 `1.5 repeat` / `-1 repeat` 对拍。验证：gs_diff 16 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
