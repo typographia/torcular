@@ -1049,3 +1049,5 @@
 - [x] PS VM `cvi` 64 位范围对齐（2026-12-28）：PostScript 模式 `cvi` 改为 `value.trunc()` 保留大整数（不再截断到 i32），与 Ghostscript 64 位整型行为一致；补充 `1e10 cvi`、`(2147483648) cvi`、`(-2147483649) cvi`、`1e15 cvi` 对拍。验证：gs_diff 15 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
 
 - [x] PS VM `cvn` 字符串转名（2026-12-28）：PostScript 模式新增 `cvn`（字符串→Name，非字符串 TypeMismatch），与 `load` 等名字操作衔接；补充 `(x) cvn load` 对拍及类型错误用例。验证：gs_diff 15 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
+
+- [x] PS VM `concatstrings` 二元拼接（2026-12-28）：按 Ghostscript 实际签名实现 `string1 string2 concatstrings → string`（非字符串 TypeMismatch），补充长度/字符读取与错误对拍。验证：gs_diff 15 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
