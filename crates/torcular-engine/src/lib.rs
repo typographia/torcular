@@ -18,6 +18,8 @@ use torcular_syntax::{EngineError, ErrorKind, PdfFile};
 
 pub use torcular_write::edit::SaveMode;
 #[cfg(feature = "edit")]
+pub use torcular_write::attachments::{Attachment as AttachmentEdit, AttachmentEditReport};
+#[cfg(feature = "edit")]
 pub use torcular_write::metadata::InfoEdits;
 #[cfg(feature = "edit")]
 pub use torcular_write::optimize::{OptimizeOptions, OptimizeReport};
@@ -499,6 +501,32 @@ impl Document {
         .map_err(|error| {
             EngineError::new(ErrorKind::Edit)
                 .with_context("outline")
+                .with_detail(error.to_string())
+        })?;
+        Ok((bytes, report.unwrap_or_default()))
+    }
+
+    /// Removes named attachments then adds/replaces the supplied ones and
+    /// returns the saved bytes plus counts.  Removing and adding the same name
+    /// in one call replaces it.
+    #[cfg(feature = "edit")]
+    pub fn edit_attachments(
+        &self,
+        remove: &[String],
+        add: &[AttachmentEdit],
+        incremental: bool,
+    ) -> Result<(Vec<u8>, AttachmentEditReport), EngineError> {
+        let file = self.file()?;
+        let mut report = None;
+        let bytes = torcular_write::annotation::write_with_edit(file, incremental, |document| {
+            let result = torcular_write::attachments::apply_attachment_edits(document, remove, add)
+                .map_err(|error| error.to_string())?;
+            report = Some(result);
+            Ok(())
+        })
+        .map_err(|error| {
+            EngineError::new(ErrorKind::Edit)
+                .with_context("attachments")
                 .with_detail(error.to_string())
         })?;
         Ok((bytes, report.unwrap_or_default()))
@@ -1039,6 +1067,48 @@ mod tests {
         assert_eq!(entries[0].page, Some(2));
         assert_eq!(entries[0].style, Some(2));
         assert_eq!(entries[0].color, Some([0.0, 0.0, 1.0]));
+    }
+
+    #[cfg(feature = "edit")]
+    #[test]
+    fn attachment_edits_round_trip_through_the_facade() {
+        let document = Document::open(two_page_pdf()).expect("opens");
+        let add = AttachmentEdit {
+            name: "notes.txt".to_string(),
+            description: Some("Notes".to_string()),
+            mime_type: Some("text/plain".to_string()),
+            created: None,
+            modified: None,
+            af_relationship: Some("Supplement".to_string()),
+            data: b"hello".to_vec(),
+        };
+        let (saved, report) = document
+            .edit_attachments(&[], std::slice::from_ref(&add), false)
+            .expect("adds attachment");
+        assert_eq!(report.added, 1);
+        assert_eq!(report.removed, 0);
+        assert_eq!(report.total, 1);
+        let reopened = Document::open(saved).expect("reopens");
+        let attachments = reopened.attachments().expect("attachments");
+        assert_eq!(attachments.len(), 1);
+        assert_eq!(attachments[0].name, "notes.txt");
+        assert_eq!(
+            reopened.attachment_payload(&attachments[0]).unwrap(),
+            Some(b"hello".to_vec())
+        );
+
+        let (saved, report) = reopened
+            .edit_attachments(&["notes.txt".to_string()], &[], true)
+            .expect("removes attachment");
+        assert_eq!(report.removed, 1);
+        assert_eq!(report.total, 0);
+        assert!(
+            Document::open(saved)
+                .unwrap()
+                .attachments()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[cfg(feature = "edit")]
