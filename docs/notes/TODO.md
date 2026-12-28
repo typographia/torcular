@@ -1023,3 +1023,5 @@
 - [x] PS VM 域错误 Ghostscript 对拍启用（2026-12-28）：PS VM 域错误（div/mod/idiv 除零、sqrt 负数、ln 负数、atan(0,0)、负 repeat 次数）已匹配 Ghostscript，`gs_diff.rs` 将 `known_gap_domain_errors_match_ghostscript` 改为 `domain_errors_match_ghostscript` 并移除 ignore；`stopped` 保留栈上先前操作数（与 Ghostscript 一致），比较改为只比对栈顶结果；剩余 1 个忽略项为字符串 save/restore 参考差异。验证：`cargo test -p torcular-content --test gs_diff` 11 passed / 1 ignored、perf-lint 0。
 
 - [x] PS VM 域/类型错误与位移边界对齐（2026-12-28）：PostScript 模式新增 `idiv`/`mod`/`bitshift` 非整数操作数 TypeMismatch、`exp` 非有限结果（0^-1、负底数小数指数、溢出）RangeError，并将 `bitshift` 改为 i64 语义（shift ≥64 返回 0，负右移算术扩展）；扩展 `gs_diff.rs` 域错误用例与 `large_bitshift_counts_match_ghostscript`。验证：content ps_vm 283 tests、gs_diff 12 passed / 1 ignored、perf-lint 0。
+
+- [x] 自动打标注释结构元素（2026-12-28）：`apply_auto_tag` 为页面 `/Annots` 中的注释生成 `/StructElem`（Widget→Form、Link→Link、其余→Annot），`/K` 写入 `/OBJR`（`/Obj`+`/Pg`）并设置注释 `/StructParent` 与 `/ParentTree` 条目、`ParentTreeNextKey`，页面元素 `/K` 合并 MCR 与注释元素引用；新增 write 测试覆盖 Link/Widget 的 StructParent、OBJR、a11y 未打标注释告警消除。验证：write tagging 6 tests（含 edit feature）、perf-lint 0。

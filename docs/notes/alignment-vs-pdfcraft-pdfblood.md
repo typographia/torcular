@@ -81,7 +81,8 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    editing on existing structure elements (engine/CLI/wasm); PdfCraft's full
    full 32-rule checker and fine-grained semantic tagging (headings/lists/
    tables/figures per content block) remain open; coarse page-level
-   auto-tagging is available.
+   auto-tagging is available and now also references page annotations
+   (`/StructParent` + `/OBJR`, Widget→Form, Link→Link).
 6. **XFA application edge cases** — XFA-2e absolute-positioned repeated
    instance pagination, XFA-2f additional Myriad/Minion face-name metric aliases, XFA inline JPEG/PNG/TIFF (tag 34675) embedded ICC profiles are attached as `ImageData.icc`
    (painter) and `/ColorSpace [/ICCBased ...]` (JPEG, PNG and TIFF raster writers); XFA
