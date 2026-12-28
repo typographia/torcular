@@ -32,7 +32,8 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 | Public flatten API (Xournal++-style burn-in) | `flatten_annotations` / `flatten_annotations_in_pages`; engine `Document::flatten_annotations(pages, mode)` (1-based `PageSelection`, increment or rewrite); CLI `torcular flatten <in> --out OUT.pdf [--pages SPEC] [--incremental] [--json]`; web `flattenAnnotations(spec?, incremental?)` → `{bytes, flattened}`; SDK `FlattenResult` | `crates/torcular-write/src/formfill.rs`, `crates/torcular-engine/src/annotate.rs`, `crates/torcular-web/src/document_flatten.rs`; engine 17, CLI `flatten` 2, web edit 114 |
 | Accessibility static checks | `A11yReport` adds `title`, deterministic `issues` (`code`/`severity`/`page`/`role`, 7 `a11y.*` rules: language/title/figure-alt/heading-skip/table-headers/form-field-tooltip/link-description) and `score` (100 − 5·warn − 20·error − info); CLI `a11y --strict` exits 1 on issues and JSON gains title/score/issues; web/SDK extended | `crates/torcular-content/src/a11y.rs`; content a11y 3, CLI `a11y` 2, web edit 114 |
 | Redaction thumbnail scrub | Redaction now also drops page `/Thumb` streams so cached previews cannot leak the original; `RedactionReport.thumbnailsRemoved` exposed through CLI/web/SDK | `crates/torcular-write/src/redact.rs`; write edit 400+1 ignored, web edit 114 |
-| wasm bundle | Default (`edit` off) bundle `8,364,818 bytes` (budget 17,000,000); edit-gated protection/image/sanitize/flatten code is optional and target checks pass | `tools/check-wasm.sh --bundle` |
+| Type-4 shading deadline/budget | Content exposes `with_content_deadline`; every shading parse gets a cumulative 100M-instruction `Type4StepBudget`; sampled/axial/mesh Type 4 sampling checks budget + wall-clock periodically and batch grids chunk 256 samples; a pathological program is skipped (paints nothing) instead of stalling display-list construction; web `renderRegion/Tile(WithDeadline/WithCancel)` propagate the same deadline to content | `crates/torcular-content/src/{lib.rs,ps_vm.rs,interp/color.rs}`; content 937 (incl. deadline/budget tests), web edit 114 |
+| wasm bundle | Default (`edit` off) bundle `8,367,156 bytes` (budget 17,000,000); edit-gated protection/image/sanitize/flatten code is optional and target checks pass | `tools/check-wasm.sh --bundle` |
 | Earlier waves relevant here | `edit` feature, preflight/optimize/linearization, page/attachment/outline/annotation/JS/document-JS editing, XFA dynamic scripts/FormCalc, PDF JS host/browser runtime, annotation OCR/text layer, wasm size reduction | `docs/notes/TODO.md` (2026-12-26..28 entries) |
 
 ## Remaining PdfCraft gaps (not translation/layout/OCR)
@@ -76,8 +77,9 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 9. **Engine/performance follow-ups** — GPU GIR parity (SSIM target ≥ 0.995
    not met), SVG exporter warnings for rotated/skewed images/masks/patterns/
    shadings, PS VM/JIT residual coverage (opaque image operands, cache
-   sharing, exotic PubSec), display-list Type-4 shading wall-clock deadline,
-   optional optimizer-grade linearization grouping.
+   sharing, exotic PubSec), optional optimizer-grade linearization grouping;
+   display-list Type-4 shading wall-clock deadline and instruction budget are
+   now bounded (shading skipped on timeout).
 
 ## Remaining pdfblood gaps
 
@@ -115,4 +117,4 @@ rather than PDF engine semantics:
    wasm and file/flag inputs in the CLI (no GUI or MCP).
 3. Deep redaction edges (vector paths, partial images, faux-redaction audit).
 4. XFA-2e repeated-instance pagination and XFA image TIFF/CMYK edge fixtures.
-5. GPU GIR parity gate and display-list Type-4 shading deadline.
+5. GPU GIR parity gate.

@@ -6945,6 +6945,7 @@ dependencies = [
  "unicode-bidi",
  "unicode-properties",
  "wasm-encoder 0.263.0",
+ "web-time",
  "weezl 0.1.12",
  "x509-cert",
 ]

@@ -80,10 +80,13 @@ current single-thread wasm path runs them serially.
   `worker.js` serialises CPU-heavy jobs and ignores renders cancelled before
   they start, so one bad page does not block queued search/text messages.
 - Gap: worker tile/region/preview renders now pass a 30 s wall-clock
-  deadline (`renderRegionWithDeadline` / `renderTileWithDeadline`), but
-  display-list construction (`preparePage`) itself has no deadline check.
-  Checking `render_cancelled()` in the content interpreter's operator loop
-  would bound a pathological page even before rasterisation starts; keep the
-  existing `with-memory-limit.sh` / subprocess timeouts around corpus runs.
+  deadline (`renderRegionWithDeadline` / `renderTileWithDeadline`), and the
+  same deadline now reaches content's Type-4 shading sampling (plus a 100M
+  instruction budget per shading parse), so pathological Type 4 programs are
+  skipped instead of stalling display-list construction.  The general
+  content interpreter operator loop (`preparePage`) still has no deadline
+  check; adding one would bound other pathological pages before rasterisation
+  starts; keep the existing `with-memory-limit.sh` / subprocess timeouts
+  around corpus runs.
   A 60-file malformed corpus smoke test rendered without hangs, crashes or
   signal exits (2026-12-22).
