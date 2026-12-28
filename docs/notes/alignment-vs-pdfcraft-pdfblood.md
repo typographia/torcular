@@ -23,6 +23,7 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 
 | Area | Change | Evidence |
 | --- | --- | --- |
+| Table extraction grids | `torcular tables` derives cell grids from page vector rules (`grid_from_rules_and_text`) with a ruleless fallback clustering line baselines and glyph/segment x gaps, extracts per-cell text from source runs, and outputs JSON `grid.cells` plus `--csv` and `--markdown` tables (mutually exclusive with `--json`); content re-exports `page_rules` | `crates/torcular-cli/src/commands/text.rs`, `crates/torcular-content/src/lib.rs`; CLI `tests/tables.rs` 1 |
 | XFDF annotations | `<annots>` export/import for Text, Link, Highlight, Underline, StrikeOut, Squiggly, Square, Circle, Line, Polygon, PolyLine, Ink, Caret, Stamp, FreeText; `/NM` update or create; fields + annotations one transaction/incremental save; engine/CLI/web/SDK | `crates/torcular-write/src/xfdf/`, `docs/notes/xfdf.md`; write 399+1 ignored, engine 17, web edit 112, CLI `forms_edit` 3 |
 | XFA 1D barcodes | Standard / Industrial / Matrix 2 of 5 added through `xfa_code2of5`, XFA layout names, painter and writer parity | `crates/torcular-content/src/xfa_code2of5.rs`, `p3-gaps.md`; content 933, xfa 196 |
 | Search (pdfblood `--find`) | Diacritic-insensitive matching and `a\|b` alternatives in `SearchPolicy`, CLI `--ignore-diacritics` / `--any` | `crates/torcular-layout/src/search.rs`; layout 102 |
@@ -100,10 +101,12 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 
 ## Remaining pdfblood gaps
 
-- Markdown/`read` (bounded continuation workflow), table extraction to
-  CSV/JSON, scan/OCR triage (`inspect`/`--look`), pdfplumber compatibility
-  switches, batch directory/stdin/`--jobs`/JSONL/CSV outputs and the
-  per-page-failure exit-code contract.  OCR/table/markdown/layout ordering is
+- Markdown/`read` (bounded continuation workflow), full-page Markdown
+  layout output, scan/OCR triage (`inspect`/`--look`), pdfplumber
+  compatibility switches, batch directory/stdin/`--jobs`/JSONL/CSV outputs
+  and the per-page-failure exit-code contract.  Table extraction to
+  JSON/cells/CSV/Markdown is aligned (rule grids plus ruleless glyph-gap
+  fallback).  OCR/table/markdown/layout ordering is
   outside this wave (OCR is a non-goal; table/Markdown are extraction-product
   formats).  `--find` diacritics and `a|b` alternatives are aligned; regex
   queries are not added (keeps wasm size/performance unchanged).
