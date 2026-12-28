@@ -24,7 +24,7 @@ are listed as non-goals rather than gaps.
 > PdfCraft-aligned editing is planned as one optional `edit` build feature
 > (ARCH-TODO A13/T13).  Remaining gaps are tracked in `TODO.md`: windfoil
 > wasm/worker integration, named-icon tree / third-party FixedPrint render,
-> FormCalc Parse locale/date-name edges, wasm size, optional `edit` feature
+> FormCalc Parse locale/date-name edges (timezone shift and two-digit year pivot aligned with pdfium), wasm size, optional `edit` feature
 > gating, and external/deployment items (fuzz ≥100h, npm publish).  Non-goals
 > remain editor UI, PDFCraft measure/compare/OCR/3D, OCR pipeline and a full
 > metadata/content PII scrubber is host process work.
