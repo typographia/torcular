@@ -1013,3 +1013,5 @@
 - [x] XFA ICCBased 图像转换（2026-12-28）：XFA painter `PaintedImage` 增加 `icc`，JPEG 经 `embedded_icc(Dct)`、PNG 经 `png::Info.icc_profile` 解析后写入 `ImageData.icc`；XFA writer `embed_jpeg` 对带 ICC profile 的 JPEG 新增 `/ICCBased` profile stream（`/N` 按 Gray/RGB/CMYK）并输出 `ColorSpace [/ICCBased ref]`。验证：content `paints_inline_jpeg_with_embedded_icc_profile` 通过；`cargo check -p torcular-write --features edit`、write `cmyk_jpeg_is_embedded_as_device_cmyk_dct`、perf-lint 0 通过。
 
 - [x] XFA PNG ICCBased 写入（2026-12-28）：`xfa_pages.rs` 的 `embed_png` 读取 `png::Info.icc_profile` 并传给 `embed_raw_image`，有效 profile 生成 `/ICCBased` profile stream（Gray `/N 1`、RGB `/N 3`）并写 `ColorSpace [/ICCBased ref]`；raster 路径传 `None` 保持 DeviceGray/DeviceRGB。验证：`cargo check -p torcular-write --features edit,image-png` 通过。
+
+- [x] XFA-2f 字体别名补充（2026-12-28）：`xfa_page.rs::xfa_typeface_alias` 增加 `MyriadPro-Light`/`MyriadPro-Semibold`/`MyriadPro-LightIt`/`MyriadPro-SemiboldIt`/`MinionProSmBd`（归一化键）→ `Liberation Serif`，与 pdfium POSIX XFA 字体表一致；验证：`cargo check -p torcular-content` 通过。
