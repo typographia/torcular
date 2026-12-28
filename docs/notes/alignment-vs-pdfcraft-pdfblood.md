@@ -85,7 +85,8 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 6. **XFA application edge cases** — XFA-2e absolute-positioned repeated
    instance pagination, XFA-2f remaining typeface metric parity, XFA
    ICCBased image conversion and TIFF planar/TransparencyMask/cap edges remain (predicted-subsampled YCbCr
-   now ignores the Predictor tag like libtiff; CMYK/YCCK JPEG handled).
+   ignores Predictor like libtiff and FillOrder=2 LSB-first 8-bit
+   Gray/RGB/Palette plus 1/2/4-bit Gray now decode; CMYK/YCCK JPEG handled).
 7. **Other PdfCraft surfaces** — image/text document creation, general
    DOCX/HTML/RTF export, print imposition, word-level compare, 3D PRC/U3D
    and the egui/automation/MCP workbench (mostly non-goals or consumer/UI;

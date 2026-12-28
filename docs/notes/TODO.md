@@ -1005,3 +1005,5 @@
 - [x] 自动打标图像页语义化（2026-12-28）：`tagging.rs` 新增 `page_text_and_image` 扫描页面内容流与 `/Resources /XObject`，对无文本操作符且有图像 `Do`/BI 的页面生成 `/S /Figure` 结构元素（其余仍为 `/P`），保持 `/Document` 根、每页 marked-content 包裹与幂等语义；新增单测 `auto_tag_uses_figure_for_image_only_pages` 验证图像页输出 Figure。验证：write tagging 5 tests 通过。
 
 - [x] 加密输入重保护（2026-12-28）：`torcular-write/src/protect.rs` 新增 `protect_document(Document, input_bytes, options)` 拆分加密逻辑；engine `Document::protect` 对用密码/密钥打开的加密文档直接取已解密图重保护（新密码/权限，一步完成），未加密输入仍走原 `protect`；CLI `protect` 复用 `--password` 输入口令并更新 usage。验证：write protect 6 tests（新增 `decrypt_then_protect_changes_the_password`）、CLI protect 4 tests（新增 `protect_can_decrypt_and_reprotect_an_encrypted_input`，旧空密码重保护断言更新）、perf-lint 0。
+
+- [x] XFA TIFF FillOrder=2 支持（2026-12-28）：`xfa_image_decode.rs` 新增 `decode_tiff_fill_order2`，对 FillOrder=2 的 8-bit Gray/RGB/Palette 与 1/2/4-bit Gray 读条带/解码压缩后逐字节位反转再展开（条带偏移/字节数/压缩复用 `tiff_chunk`）；新增 fixture `rgb_fillorder2.tif`（rgb.tif 数据位反转 + FillOrder=2 tag）与单测 `tiff_fill_order_two_rgb_decodes_like_lsb_first` 验证与基线一致。验证：`cargo test -p torcular-content --features image-tiff --lib xfa_image_decode::tests::tiff_fill_order_two` 通过。
