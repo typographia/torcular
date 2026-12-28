@@ -41,5 +41,12 @@ if [ "${1:-}" = "--bundle" ]; then
         mv "$out/torcular_web_bg.wasm.opt" "$out/torcular_web_bg.wasm"
         echo "wasm-opt ($level): $(du -h "$out/torcular_web_bg.wasm" | cut -f1)"
     fi
-    echo "wasm bundle: $out"
+    bytes=$(stat -c '%s' "$out/torcular_web_bg.wasm")
+    budget=${TORCULAR_WASM_MAX_BYTES:-17000000}
+    echo "wasm bundle: $out (${bytes} bytes, budget ${budget})"
+    if [ "$bytes" -gt "$budget" ]; then
+        echo "wasm bundle exceeds size budget: ${bytes} > ${budget} bytes" >&2
+        echo "reduce features/code or raise TORCULAR_WASM_MAX_BYTES deliberately" >&2
+        exit 1
+    fi
 fi

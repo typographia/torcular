@@ -92,9 +92,11 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   release CLI 构建与 content/render 库测试。**macOS 明确不支持**：不提供
   native 构建、Apple SDK 配置或 CI job，native macOS 构建以明确 compile
   error 拒绝。iOS/Android 同理更后。
-- [ ] wasm 体积：当前 wasm-opt (-Oz) 产物约 16MB（pdf.js 核心 ~2-4MB）。
-  freetype-hinting/cjk-bundled-fonts 已是 feature 关闭默认；进一步可做
-  wasm-opt LTO/按需拆分 worker 包并建立体积预算门禁。
+- [~] wasm 体积：当前 wasm-opt (-Oz) 产物 16,442,926 bytes（约 16MB；
+  pdf.js 核心 ~2-4MB）。`tools/check-wasm.sh --bundle` 已加入体积预算门禁
+  （默认 17,000,000 bytes，可用 `TORCULAR_WASM_MAX_BYTES` 显式调整，超出
+  退出 1）；freetype-hinting/cjk-bundled-fonts 仍是默认关闭 feature；
+  进一步缩减需压缩/裁剪内置 Liberation/CMap 数据或按需拆分 worker 包。
 
 ## 协同约定（与性能 agent）
 
