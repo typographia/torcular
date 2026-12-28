@@ -1021,3 +1021,5 @@
 - [x] XFA TIFF 内嵌 ICC profile（2026-12-28）：`DecodedImage` 增加 `icc: Option<Vec<u8>>`，TIFF 解码读取 tag 34675（≥20 字节）并在 planar/fillorder2 路径继续传递；painter 经 `IccProfile::parse` 挂到 `ImageData.icc`，writer `embed_raster` 传给 `embed_raw_image` 写 `/ColorSpace [/ICCBased ref]`；新增 `gray8_icc.tif` / `gray.icc` fixture 与 3 个测试（解码器、painter、writer）。验证：content edge_tests 5 tests、painter TIFF ICC 测试、write TIFF ICC 测试通过；perf-lint 0。
 
 - [x] PS VM 域错误 Ghostscript 对拍启用（2026-12-28）：PS VM 域错误（div/mod/idiv 除零、sqrt 负数、ln 负数、atan(0,0)、负 repeat 次数）已匹配 Ghostscript，`gs_diff.rs` 将 `known_gap_domain_errors_match_ghostscript` 改为 `domain_errors_match_ghostscript` 并移除 ignore；`stopped` 保留栈上先前操作数（与 Ghostscript 一致），比较改为只比对栈顶结果；剩余 1 个忽略项为字符串 save/restore 参考差异。验证：`cargo test -p torcular-content --test gs_diff` 11 passed / 1 ignored、perf-lint 0。
+
+- [x] PS VM 域/类型错误与位移边界对齐（2026-12-28）：PostScript 模式新增 `idiv`/`mod`/`bitshift` 非整数操作数 TypeMismatch、`exp` 非有限结果（0^-1、负底数小数指数、溢出）RangeError，并将 `bitshift` 改为 i64 语义（shift ≥64 返回 0，负右移算术扩展）；扩展 `gs_diff.rs` 域错误用例与 `large_bitshift_counts_match_ghostscript`。验证：content ps_vm 283 tests、gs_diff 12 passed / 1 ignored、perf-lint 0。

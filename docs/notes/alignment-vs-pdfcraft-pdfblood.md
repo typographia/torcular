@@ -101,9 +101,11 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    not met), SVG exporter warnings for rotated/skewed images/masks/patterns/
    shadings, PS VM/JIT residual coverage (opaque image operands, cache
    sharing, exotic PubSec; PostScript-mode div/mod/idiv by zero, sqrt/ln/log
-   domain errors, atan(0,0) and negative repeat now raise catchable errors
-   while Type 4 keeps its lenient clamps, and the Ghostscript differential
-   suite now runs the domain-error cases), optional optimizer-grade linearization grouping;
+   domain errors, atan(0,0), fractional integer operands, non-finite `exp`
+   and negative repeat now raise catchable errors while Type 4 keeps its
+   lenient clamps, and PostScript `bitshift` uses Ghostscript's 64-bit
+   semantics; the Ghostscript differential suite now runs the domain-error
+   and large-bitshift cases), optional optimizer-grade linearization grouping;
    display-list Type-4 shading wall-clock deadline and instruction budget are
    now bounded (shading skipped on timeout).
 
