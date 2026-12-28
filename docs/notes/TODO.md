@@ -27,7 +27,7 @@
 - [x] M1：`torcular forms` 枚举 AcroForm 字段（名称/类型/值/选项/只读/必填/Rect，plain/JSON）
 - [x] M1：`torcular attachments` 枚举 EmbeddedFiles，支持 `--save DIR` 提取，plain/JSON
 - [x] 平台：确定 wasm 核心 + CPU tile/Canvas2D → WebGL2 → WebGPU 的渲染路线，不采用 Canvas2D fillText
-- [x] 可选特性：JS（qjs 沙箱）/ XFA（只读静态优先）/ T7 字节级 canonical raster 的定位与里程碑
+- [x] 可选特性（2026-12-28 复核）：JS（qjs 沙箱）/ XFA（静态优先 + 有界动态 FormCalc/脚本）/ 编辑（`edit` 构建 feature，默认关闭，对齐 PdfCraft 模块面）/ T7 字节级 canonical raster 的定位与里程碑
 - [x] M5：新建 torcular-web 适配器 crate；wasm 构建、`page_count`、CPU→Canvas2D `render_page_to_canvas`
 - [x] M5：torcular-web `TorcularDocument` 常驻句柄 + 页面栅格缓存 + 分块渲染 + `page_version`/`invalidate` damage API；worker + OffscreenCanvas 示例（examples/worker.js）；blit 前置 premultiplied→straight 转换
 - [x] M5（2026-11-08）：demo 可选择/复制文本层——`TorcularDocument::page_text_runs` 返回 PDF 点坐标行几何（含 `Tr 3` 不可见 OCR 文本），`examples/text-layer.js` 透明 DOM 覆盖 + Copy 按钮；headless Chrome 对 Tesseract glyphless OCR PDF 验证选中文本
@@ -43,6 +43,7 @@
 - [x] DocLayNet 量化门禁 v1（2026-11-16，tools/doclaynet-coverage.py）：DocLayNet_extra 实为**文本单元格标注**（bbox+text+font，COCO 1025 栅格空间）而非 COCO 布局多边形——门禁按数据实况定义为文本域覆盖：cell recall（中心在文本类框内或 ≥0.5 面积）+ 文本域 precision。首跑 198 页（357 对样本自截断档案流式提取）：**recall 0.7788 / precision 0.5216 / 0 失败**（多栏年报 0.99-1.00；IBM-i 疏编号列表 0.08 为 recall 地板）。注：原"mAP ≥0.72"目标在无类标注数据上不可计算，本覆盖门禁为等价量化物
 - [~] M4 剩余切片（翻译/布局流水线，2026-12-28 状态）：TeX 公式接入与渲染门控已完成（`translate-dual --tex-formula` + `tex-formula-render.py --check`，见 2026-12-27 条目）；**ORT-Web / 发行版原生 ORT 通道已按用户决策退出目标**（浏览器 PP-OCR 由宿主直接调度 GPU/NPU，无 ONNX/ORT 栈）；OCR 外部接口与 `LayoutAnalysis` 契约已完成（`layout detect --analysis-out`、`layout-ort-web.mjs`、`translate-dual --analysis`）。剩余：**CDM 公式质量门控**（当前仅有墨迹非空检查）及外部 OCR provider 的最终宿主接入约定。
 - [x] TODO（host/UI，非引擎渲染）：WebGL2 tile compositor（pan/zoom 复用缓存页面纹理）；WebGL2/WebGPU worker 合成器与纹理复用已落地（commits `71b8c94`/`71d9a9f`/`aee7cfc`），Canvas2D tile 渲染通过 raster gate。
+- [~] 可选编辑构建 feature（`edit`，PdfCraft 对齐，2026-12-28 规划状态）：把编辑能力收敛为**一个**默认关闭的 Cargo 构建 feature，由 `torcular-write` → `torcular-engine` → `torcular-cli`/`torcular-web` 透传；默认 reader/renderer/wasm 构建不编译编辑代码、不携带 edit-only 依赖。内部按 PdfCraft 编辑面组织模块（A3 事务/保存、A4 页树 organize、A5/A6 批注与外观、A7 内容手术/redaction、forms、metadata/attachments/XFDF 写、签名创建、optimize、preflight/audit），不拆成一操作一 feature；`xfa`/`js-qjs` 保持独立可选且 `edit` 不隐式开启它们。当前缺口：Cargo feature 门控尚未实装（现有 write/编辑 API 仍无条件编译）；与 PdfCraft 的逐 crate 对齐矩阵、默认构建无 edit 符号/依赖门禁、`edit` 全域测试矩阵及编辑保真/回写门禁见 `docs/notes/reader-todo-and-arch-todo.md` A13/T13。
 - [~] GPU 矢量/字形覆盖率参考评估（2026-12-28 状态）：`torcular-gpu --features windfoil` 纹理化风车填充原型已通过 lyon 对比（0.305/255，release 2.25ms vs 3.61ms）；Firefox Linux Release 无默认 WebGPU，WebGL2 是基线（WebGPU 需 pref/Nightly/Windows）。剩余：WebGL2 GLSL ES 3.00 shader 移植与独立 JS 渲染模块已完成（`crates/torcular-gpu/src/windfoil_glsl.rs` + `crates/torcular-web/examples/windfoil-webgl2.js`，glslang 编译通过、headless Chrome SwiftShader 像素对照 ≤1/255）；尚需 wasm 导出 band/instance 数据与 worker 集成，保持 per-op CPU 回退，暂不替换 CPU/T7 主路径（macOS 不支持）。详见 `docs/notes/windfoil-slug-review.md`、`docs/notes/firefox-gpu-support.md`。
 - [x] P1（2026-11-07）：TrueType hinting 已实现——skrifa 0.45 内置 TT 字节码解释器接入 glyf 面（CFF 保持不提示，对齐 pdfium cfx_face.cpp 政策；FT_RENDER_MODE_NORMAL 目标）。实测 C2 净负（skrifa 解释器与 pdfium FreeType 构建发散：2 个内嵌 TT fixture 翻失败），故 `TORCULAR_HINTING=1` 选通、默认关闭；发散已登记 known-differences
 - [x] P1（2026-11-08）：数学/TeX 字形名——ToUnicode 桥接（code → char → `uniXXXX`/`uXXXXX` charset 名）+ Differences AGL 名直查 charset；Lancet 数学页符号渲染正确（实测 CM_Maths_Symbols charset 为 uni2264/uni2265 命名，内容码走 CFF 内建编码亦通）。残余为 AA 光栅差异（非字形名问题）
@@ -288,7 +289,7 @@
 
 - [x] 六份提取规格 100/100 条规则 `implemented`，0 partial / 0 missing / 0 violated（`tools/spec-status.py --strict`）。
 - [x] 本轮并行关闭：C3/C5/C13/C14/C16/C17；R1/R6/R7/R8/R9/R10/R11/R12/R13/R14/R15；M1/M7/M9/M10/M11/M12/M13/M14/M15/M16/M17；D9/D10/D14/D15；P4/P6/P9/P11/P12/P13/P14/P16；F14。
-- [~] 产品级后续（非渲染，2026-12-28 状态）：批注类型与 a11y 报告已完成；XFA 静态布局/渲染与动态 FormCalc/JS 脚本主体已接入（xfa 194 tests）；Acrobat JS 模型主体已完成，剩余边缘见上方 R6+ 条目及动态 XFA 限制（`Parse` 部分日期/数值图案（日期名称/字面量/严格校验、数值本地小数分隔/括号负数/指数已扩展）；`Uuid` 已确定性化，CLI 已支持 `--now`/`--timezone` 时钟覆盖）。
+- [~] 产品级后续（非渲染，2026-12-28 状态）：批注类型与 a11y 报告已完成；XFA 静态布局/渲染与动态 FormCalc/JS 脚本主体已接入（xfa 194 tests）；Acrobat JS 模型主体已完成，剩余边缘见上方 R6+ 条目及动态 XFA 限制（`Parse` 部分日期/数值图案（日期名称/字面量/严格校验、数值本地小数分隔/括号负数/指数已扩展）；`Uuid` 已确定性化，CLI 已支持 `--now`/`--timezone` 时钟覆盖）。编辑能力按上方 `edit` 可选构建 feature + PdfCraft 对齐面收口；编辑库之外的 UI/measure/compare/OCR/3D 仍为非目标。
 
 ## 2026-11-09 T3/T2 skip audit
 

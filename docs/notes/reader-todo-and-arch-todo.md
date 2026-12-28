@@ -7,8 +7,9 @@ unblock several features) and **TODO** (feature items that may only start once
 their architecture prerequisite landed), and fixes the construction order so a
 feature is never built on a temporary, per-call-site mechanism.
 
-Status: in progress 2026-12-14.  Nothing here is committed work until it has an
-acceptance entry and a gate command.
+Status: in progress 2026-12-14 (2026-12-28 addendum: optional `edit` build
+feature boundary + PdfCraft alignment, A13/T13).  Nothing here is committed
+work until it has an acceptance entry and a gate command.
 
 Landed so far (branch `main`, umbrella commits in brackets):
 
@@ -295,6 +296,76 @@ regression proof.  **No feature work starts in an item's area before it lands.**
   `openssl smime -verify` also accept; the signed file's preceding bytes are
   unchanged (incremental property).
 
+### A13 — Optional `edit` build feature, PdfCraft-aligned *(needs A3; coordinates A4/A5/A6/A7/A11/A12)*
+
+- **Root cause.** Editing code currently compiles unconditionally into the
+  default reader/writer/wasm build and is spread across `torcular-write`,
+  `torcular-engine`, `torcular-cli` and `torcular-web`.  PdfCraft demonstrates
+  the full editor surface (30+ crates: `cos`, `content`, `edit`, `engine`,
+  `render`, `fonts`, `forms`, `xfa`/`xfdf`, `redact`, `sign`, `preflight`,
+  `optimize`, `annot`, `measure`, `compare`, `ocr`, `ui-egui`), but Torcular
+  must keep the default reader/wasm lean and the optional features orthogonal.
+  Without one feature boundary every edit API either leaks into default builds
+  or grows per-operation feature flags.
+- **Target.** One Cargo feature named `edit`, **default off**, forwarded
+  `torcular-write` → `torcular-engine` → `torcular-cli` / `torcular-web`
+  (and wasm SDK declarations).  The base `torcular-write` keeps only
+  serialization, incremental update, content-stream primitives and
+  translation write-back; the edit library modules are compiled only with
+  `edit`: A3 transaction/save/snapshot, A4 page-tree organize, A5/A6
+  annotation model + authoring + appearance regeneration, A7 content
+  mutation/redaction, forms fill/flatten/field edit, metadata/attachments/XFDF
+  write, signature creation (verification stays core), optimize/compaction and
+  preflight/audit.  `xfa` and `js-qjs` stay independent optional features;
+  `edit` never enables them implicitly.  One feature bundles every edit module;
+  modules inside it are plain Rust modules, never one Cargo feature per
+  operation.  Hosts compile out/reject edit commands and bindings without
+  `edit` with an explicit feature error, and the SDK documents conditional
+  edit methods.
+- **Alignment matrix (PdfCraft surface → Torcular `edit` scope).**
+
+  | PdfCraft surface | Torcular target | Feature/scope | Current status / gap |
+  | --- | --- | --- | --- |
+  | `cos` + `content` + `edit` | object/content edit transaction, COW/snapshot, byte-span splice, incremental save | `edit` (A3/A7; shared kernel also used by translation) | primitives exist in `torcular-write` (`EditTransaction`, `content_edit`, translate spans); Cargo gating and public edit API normalisation pending |
+  | `engine` + `render` | facade + renderer | core `torcular-engine`/render; edit methods gated | core exists; split edit methods behind `edit`, keep reader methods default |
+  | `fonts` | font parse, subsetting, embedding | core + base writer | exists; editing font operations share the same subsetting path, no duplicate editor font stack |
+  | `forms` | AcroForm fill/flatten/field/widget edit | `edit` | fill/flatten exists unconditionally; move field-edit surface behind `edit`, keep read model core |
+  | `xfa` / `xfdf` | XFA packets/dynamic scripts + XFDF import/export | `xfa` feature + `edit` (XFDF write/import) | `xfa` exists; XFDF exists unconditionally; XFDF/write side to gate, XFA stays orthogonal |
+  | `annot` | annotation read model + authoring/edit/AP regeneration | read model core; authoring/edit in `edit` | model/AP/subtypes exist; gate authoring/edit APIs; keep reads available to reader |
+  | `redact` | text/image/annotation/object redaction | `edit` (A7) | exists in `torcular-write`/CLI; gate |
+  | `sign` | signature create (verify core) | `edit` for creation; verification default | verification deep and landed; creation exists but is currently unconditional; PAdES-B vs C/LT profile decision remains |
+  | `preflight` / audit | PDF/A preflight-lite/audit reports | `edit` (P2) | diagnostics only today; fixture oracle (veraPDF where applicable) and report schema pending |
+  | `optimize` | full rewrite/compaction/object streams/linearization/size | `edit` (P2; base full/incremental write stays core) | full write/object streams exist; compaction policy and size/no-visual-drift gates pending |
+  | `measure` / `compare` | document measure / compare | non-goal of engine (outside `edit`) | recorded non-goal; revisit only by explicit scope change |
+  | `ocr` | OCR pipeline | external non-goal | engine consumes text layer; OCR is a separate host/pipeline |
+  | `ui-egui` | editor UI | consumer product; no UI in engine | optional `edit` is a library; reader/editor UIs live in consumer repos |
+  | 3D/PRC/rich media | — | non-goal | unchanged |
+
+- **Deletes / guards.** No edit subcommand, wasm binding or edit-only jump in
+  the default build; no edit-only dependency in the default dependency graph;
+  no second save path (everything ends in A3/`EditTransaction`); no per-edit
+  Cargo feature proliferation.  The default reader/writer/translation path
+  stays byte-identical.
+- **Acceptance.**
+  1. Default build diff: `cargo tree`/binary/wasm inspection shows no
+     edit-only dependencies, symbols or CLI/web edit entry points; all existing
+     default tests, raster/text/XFA gates and wasm size budget unchanged.
+  2. Feature matrix: `cargo test -p torcular-write --features edit`,
+     `cargo test -p torcular-engine --features edit`,
+     `cargo test -p torcular-cli --features edit`,
+     `cargo test -p torcular-web --features edit` (plus
+     `edit,xfa` and `edit,js-qjs` combinations) is green;
+     `tools/sdk-consistency.py` passes with conditional declarations.
+  3. PdfCraft-alignment gates: page operations round-trip manifest/geometry;
+     form/annotation regenerated AP renders against pdfium with existing
+     MAE ≤ 0.001 tolerance; redaction leaves no text hit and paper-white
+     pixels; metadata/attachments/XFDF round-trip; signing self-verifies and
+     verifies with pdfium/openssl while preserving the incremental prefix;
+     preflight/audit matches its fixture oracle (veraPDF/known differences);
+     optimize output stays inside render gate and does not grow size.
+  4. Incremental edits keep untouched bytes byte-identical; wasm edit build is
+     measured separately and never enters the default bundle.
+
 ## 3. TODO (feature items)
 
 | id | feature | needs | acceptance (oracle / metric / threshold) |
@@ -311,20 +382,29 @@ regression proof.  **No feature work starts in an item's area before it lands.**
 | T10 | signature creation (PAdES basic) | A12 | self-verified + pdfium + openssl; incremental prefix unchanged |
 | T11 | redaction apply (content + annotations removal) | A7, A5 | no text hit remains under any quad; pixels are paper-white; manifest of removed objects |
 | T12 | CLI/web parity sweep | A2 | every command has an SDK method (or a documented reason); no engine code in hosts |
+| T13 | optional `edit` build feature + PdfCraft alignment boundary | A13, A3 | default build has no edit symbols/deps; `--features edit` matrix green; A13 alignment gates pass; CLI/web/sdk expose edit methods only with the feature |
 
 ## 4. Construction order
 
 ```
 A1 errors ─┬─> A2 facade ──────────────────────────────> T12
-           ├─> A3 edit/save ─┬─> A4 page tree ──────────> T1
-           │                 ├─> A6 AP emitter ─> A5 ───> T2, T3, T11(A7)
-           │                 ├─> A7 content kernel ──────> T11
-           │                 ├─> A11 metadata ───────────> T5, T6
-           │                 └─> A12 signatures ─────────> T10
+           ├─> A3 edit/save ─┬─> A13 edit feature ──────> T13
+           │                 │      ├─> A4 page tree ──> T1
+           │                 │      ├─> A6 AP emitter ─> A5 ───> T2, T3, T11(A7)
+           │                 │      ├─> A7 content kernel ─────> T11
+           │                 │      ├─> A11 metadata ──────────> T5, T6
+           │                 │      └─> A12 signatures ────────> T10
            ├─> A8 query ────────────────────────────────> T4, T7
            └─> A10 loader ──────────────────────────────> T9
 A9 render job (no deps) ────────────────────────────────> T8
 ```
+
+All T1/T2/T3/T5/T6/T10/T11 edit surfaces and the writer-side editing APIs are
+inside the single `edit` build feature; T4/T7/T8/T9/T12 reader/infrastructure
+items stay in the default build.  `xfa` and `js-qjs` remain independent
+optional features and are never turned on by `edit`.  A13 lands before new
+edit-facing API work; existing unconditional edit APIs are migrated behind the
+feature without changing default output.
 
 Phases, each ending in a green gate run:
 
@@ -359,11 +439,13 @@ that creates the single code path:
 Each perf claim is recorded with the two numbers and the gate command in the
 same note that records the merge (`docs/02-acceptance.md` style).
 
-## 6. Out of scope (unchanged from `reader-gap-plan.md`)
+## 6. Out of scope
 
-3D/PRC, rich media, measure/compare, OCR, dynamic XFA/FormCalc, redaction
-*editing UI*, a dedicated print pipeline, encryption on write, annotation
-editor UI.  The four accepted reference differences stay accepted.
+3D/PRC, rich media, measure/compare, OCR, editor UI / egui workbench,
+PdfCraft's application-only surfaces, a dedicated print pipeline, encryption on
+write, annotation editor UI.  Dynamic XFA/FormCalc lives in the independent
+optional `xfa` feature (not in the default build), and redaction *editing UI*
+is a consumer concern.  The four accepted reference differences stay accepted.
 
 ## 7. Open decisions that block scheduling
 
