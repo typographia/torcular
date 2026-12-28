@@ -14,14 +14,14 @@ cargo test -p torcular-write --features edit --quiet --lib
 cargo test -p torcular-engine --features edit --quiet --lib
 cargo test -p torcular-web --features edit --quiet --lib
 cargo test -p torcular-cli --features edit --quiet \
-  --test preflight_optimize --test protect --test sanitize --test annotate \
-  --test annotate_ext --test pages --test pages_edit --test signatures \
+  --test preflight_optimize --test protect --test sanitize --test flatten \
+  --test annotate --test annotate_ext --test pages --test pages_edit --test signatures \
   --test outline --test attachments --test forms_edit --test js_edit
 
 echo "== edit: default build hides edit commands"
 cargo build -p torcular-cli --quiet
 BIN="$ROOT/target/debug/torcular"
-for command in annotate pages redact preflight optimize protect sanitize; do
+for command in annotate pages redact preflight optimize protect sanitize flatten; do
   set +e
   output="$("$BIN" "$command" /nonexistent-edit-gate.pdf 2>&1)"
   status=$?

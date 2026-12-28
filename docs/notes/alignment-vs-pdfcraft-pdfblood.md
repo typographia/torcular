@@ -28,8 +28,11 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 | Search (pdfblood `--find`) | Diacritic-insensitive matching and `a\|b` alternatives in `SearchPolicy`, CLI `--ignore-diacritics` / `--any` | `crates/torcular-layout/src/search.rs`; layout 102 |
 | Write-time AES-256 protection | `protect` module (Standard V5/R6, random 256-bit key, `/ID`, permissions, `EncryptMetadata`, key scrub); engine/CLI `torcular protect`/web `protect`/SDK; rejects encrypted input | `crates/torcular-write/src/protect.rs`; write 399+1 ignored, engine 17, web edit 112, CLI `protect` 3 |
 | Optimizer image pipeline | Optional `optimize` JPEG recompression/downsampling guarded like paperbat `compress.rs` (skip masks/SMask/`/Decode`/CMYK/non-8-bit/small; only keep smaller; Flate RGB + DCT); CLI `--images`/`--image-quality`/`--max-image-dim`, web/SDK options | `crates/torcular-write/src/optimize_images.rs`; write 399+1 ignored, CLI `preflight_optimize` 8 |
-| Sanitize metadata/hidden data | `sanitize` module: `/Info` + XMP/`PieceInfo`, optional embedded files/attachments, XFA, catalog/page/object JavaScript (`/AA`/JS `/A`/`/OpenAction`/`/Names /JavaScript`), annotations + AcroForm; CLI/web/SDK | `crates/torcular-write/src/sanitize.rs`; write 399+1 ignored, engine 17, CLI `sanitize` 2, web edit 112 |
-| wasm bundle | Default (`edit` off) bundle stays `8,357,326 bytes` (budget 17,000,000); edit-gated protection/image/sanitize code is optional and target checks pass | `tools/check-wasm.sh --bundle` |
+| Sanitize metadata/hidden data | `sanitize` module: `/Info` + XMP/`PieceInfo`, optional embedded files/attachments, XFA, catalog/page/object JavaScript (`/AA`/JS `/A`/`/OpenAction`/`/Names /JavaScript`), annotations + AcroForm, page `/Thumb` thumbnails (`--keep-thumbnails` opt-out); CLI/web/SDK | `crates/torcular-write/src/sanitize.rs`; write 400+1 ignored, engine 17, CLI `sanitize` 2, web edit 114 |
+| Public flatten API (Xournal++-style burn-in) | `flatten_annotations` / `flatten_annotations_in_pages`; engine `Document::flatten_annotations(pages, mode)` (1-based `PageSelection`, increment or rewrite); CLI `torcular flatten <in> --out OUT.pdf [--pages SPEC] [--incremental] [--json]`; web `flattenAnnotations(spec?, incremental?)` → `{bytes, flattened}`; SDK `FlattenResult` | `crates/torcular-write/src/formfill.rs`, `crates/torcular-engine/src/annotate.rs`, `crates/torcular-web/src/document_flatten.rs`; engine 17, CLI `flatten` 2, web edit 114 |
+| Accessibility static checks | `A11yReport` adds `title`, deterministic `issues` (`code`/`severity`/`page`/`role`, 7 `a11y.*` rules: language/title/figure-alt/heading-skip/table-headers/form-field-tooltip/link-description) and `score` (100 − 5·warn − 20·error − info); CLI `a11y --strict` exits 1 on issues and JSON gains title/score/issues; web/SDK extended | `crates/torcular-content/src/a11y.rs`; content a11y 3, CLI `a11y` 2, web edit 114 |
+| Redaction thumbnail scrub | Redaction now also drops page `/Thumb` streams so cached previews cannot leak the original; `RedactionReport.thumbnailsRemoved` exposed through CLI/web/SDK | `crates/torcular-write/src/redact.rs`; write edit 400+1 ignored, web edit 114 |
+| wasm bundle | Default (`edit` off) bundle `8,364,818 bytes` (budget 17,000,000); edit-gated protection/image/sanitize/flatten code is optional and target checks pass | `tools/check-wasm.sh --bundle` |
 | Earlier waves relevant here | `edit` feature, preflight/optimize/linearization, page/attachment/outline/annotation/JS/document-JS editing, XFA dynamic scripts/FormCalc, PDF JS host/browser runtime, annotation OCR/text layer, wasm size reduction | `docs/notes/TODO.md` (2026-12-26..28 entries) |
 
 ## Remaining PdfCraft gaps (not translation/layout/OCR)
@@ -46,18 +49,19 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    full veraPDF equivalence/conversion is not implemented and the veraPDF
    checkout/tool is not installed here. PDF/A authoring remains an explicit
    non-goal.
-3. **Deep redaction / sanitization edges** — Torcular now scrubs metadata,
-   embedded files, XFA, JavaScript and annotation layers, and redacts text
-   plus fully covered images; still open: vector-path splitting, partial
-   image pixel redaction, layer/OCG reuse remnants, faux-redaction audit and
-   encrypted-input re-protection (decrypt then protect is two steps).
+3. **Deep redaction / sanitization edges** — Torcular scrubs metadata,
+   embedded files, XFA, JavaScript, annotation layers and page thumbnails,
+   and redacts text plus fully covered images; still open: vector-path
+   splitting, partial image pixel redaction, layer/OCG reuse remnants,
+   faux-redaction audit and encrypted-input re-protection (decrypt then
+   protect is two steps).
 4. **Optimizer content pipeline edges** — image JPEG recompression and
    downsampling are implemented; still open: fragment merging,
    thumbnail/alternate-image discard, per-object space accounting and
    re-encrypting already-protected inputs.
 5. **Accessibility checker/autotagging** — Torcular exposes the structure
-   tree and a basic a11y report; PdfCraft has the 32-rule checker,
-   autotagging/alt-text editing and HTML report.
+   tree plus 7 static checks/score/issues (`a11y --strict`); PdfCraft's full
+   32-rule checker, autotagging/alt-text editing and HTML report remain open.
 6. **XFA application edge cases** — XFA-2e absolute-positioned repeated
    instance pagination, XFA-2f remaining typeface metric parity, XFA image
    CMYK/YCCK JPEG/ICCBased conversion and TIFF planar/predicted-subsampled
@@ -97,7 +101,7 @@ rather than PDF engine semantics:
 | Text markup highlight/underline/strikeout/squiggly, sticky notes, FreeText | `annot_model` subtypes + AP regeneration + XFDF `<annots>` | aligned |
 | Freehand ink, highlighter, stroke width/colour/opacity, round caps | Ink/Highlight annotations (`1 J 1 j`, opacity/Multiply); `InkList` editing + XFDF `inklist` | aligned |
 | Shapes, polygons, line endpoints, carets, stamps | Square/Circle/Line/Polygon/PolyLine/Caret/Stamp/Freetext models, `annot_spec`, XFDF | aligned (picture Stamp content only via existing appearance spec) |
-| Annotate on original PDF, keep untouched pages, export PDF | incremental save preserves prefix; `flatten_annotations_in_range` burns APs into page content; `flattenPages` JS path | aligned at engine level (no public CLI/web flatten flag yet) |
+| Annotate on original PDF, keep untouched pages, export PDF | incremental save preserves prefix; `torcular flatten` / web `flattenAnnotations` / `flattenPages` JS path burn APs into page content | aligned (engine/CLI/web/SDK) |
 | Layers / optional content | PDF OCG read/visibility, OCG edits and annotation `/OC` rendering | read/render aligned; note-layer authoring is UI/app work |
 | Undo/redo, selection/move/resize, partial eraser, stroke stabilizer | writer edit primitives exist (rect/keys/strokes); UI interaction/history is consumer work | app-level |
 | Audio notes, LaTeX notes, `.xopp` file format, background styles | not PDF engine features | out of scope (app/format) |
@@ -109,8 +113,6 @@ rather than PDF engine semantics:
    LTV verification and long-term signatures can be constructed offline.
 2. PKCS#12 signing identity/chain selection with a host JS callback on
    wasm and file/flag inputs in the CLI (no GUI or MCP).
-3. Public `flatten_annotations` engine/CLI/web API for Xournal++-style
-   burn-in exports.
-4. Deep redaction edges (vector paths, partial images, faux-redaction audit).
-5. XFA-2e repeated-instance pagination and XFA image TIFF/CMYK edge fixtures.
-6. GPU GIR parity gate and display-list Type-4 shading deadline.
+3. Deep redaction edges (vector paths, partial images, faux-redaction audit).
+4. XFA-2e repeated-instance pagination and XFA image TIFF/CMYK edge fixtures.
+5. GPU GIR parity gate and display-list Type-4 shading deadline.
