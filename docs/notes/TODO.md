@@ -1029,3 +1029,5 @@
 - [x] LTV 等级按签名时间戳与归档覆盖修正（2026-12-28）：CLI `signatures --json` 的每签名 `ltv` 由固定优先级改为：仅当存在签名时间戳（或字段本身为 `ETSI.RFC3161` 文档时间戳）才进入 B-T；B-LT 要求签名时间戳 + `/DSS`；B-LTA 还要求归档时间戳链有效且存在已验证归档时间戳覆盖该签名/时间戳的 ByteRange 末端，新增 `ltv.archive_covers_signature` 字段，`ltv.ready` 要求 `/DSS` 存在且归档覆盖。新增 CLI 测试覆盖 B-B→B-T→B-LT→B-LTA 全链路。验证：CLI signatures 5 tests、perf-lint 0。
 
 - [x] XFA TIFF Planar 扩展（2026-12-28）：`decode_tiff_planar` 新增 RGB16（按文件字节序取高字节）、CMYK8、GrayA8、RGBA8（拆分 alpha）、Gray16 支持，并按位深处理 16-bit Predictor=2 水平差分；新增 fixture `planar_rgba.tif`、`planar_rgb16.tif`、`planar_cmyk.tif` 与单测 `planar_rgba_cmyk_and_rgb16_decode`。验证：content edge_tests 6 tests、perf-lint 0。
+
+- [x] PS VM 字符串区间/搜索操作符（2026-12-28）：`execute_name` 新增 PostScript 模式 `getinterval`、`putinterval`（字符串/数组，越界 RangeError）、`search`、`anchorsearch`（成功 post/match/pre/true 或 post/match/true，失败原串/false），与 Ghostscript 行为对齐；新增 `string_interval_and_search_operators_match_ghostscript` 与错误用例。验证：`cargo test -p torcular-content --test gs_diff` 13 passed / 1 ignored、perf-lint 0。
