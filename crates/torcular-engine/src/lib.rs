@@ -828,13 +828,28 @@ impl Document {
     }
 
     /// Encrypts the document with the PDF 2.0 Standard handler (AES-256).
-    /// Returns the rewritten bytes and a report; encrypted input is rejected.
+    /// Encrypted input opened with a password/key is decrypted through the
+    /// opened graph and re-protected with the supplied options.
     #[cfg(feature = "edit")]
     pub fn protect(
         &self,
         options: &ProtectOptions,
     ) -> Result<(Vec<u8>, ProtectReport), EngineError> {
-        torcular_write::protect::protect(self.file()?, options).map_err(|error| {
+        let result = if self
+            .file()
+            .ok()
+            .and_then(|file| file.was_encrypted().ok())
+            .unwrap_or(false)
+        {
+            torcular_write::protect::protect_document(
+                self.graph()?,
+                self.bytes()?.len(),
+                options,
+            )
+        } else {
+            torcular_write::protect::protect(self.file()?, options)
+        };
+        result.map_err(|error| {
             EngineError::new(ErrorKind::Edit)
                 .with_context("protect")
                 .with_detail(error.to_string())

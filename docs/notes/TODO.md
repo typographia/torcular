@@ -1003,3 +1003,5 @@
 - [x] XFA TIFF 预测标记子采样 YCbCr 兼容（2026-12-28）：`xfa_image_decode.rs` 对 `Subsampling != (1,1)` 的 YCbCr 不再因 Predictor!=1 报错，而是与 libtiff 行为一致地忽略 Predictor 标记继续按 MCU 原始字节解码；新增 fixture `tests/fixtures/xfa_image/ycbcr420_predictor.tif`（ycbcr420.tif 增加 Predictor=2 tag）与单测 `tiff_predictor_tag_on_subsampled_ycbcr_is_ignored_like_libtiff` 断言解码结果与基线一致。验证：`cargo test -p torcular-content --features image-tiff --lib xfa_image_decode::tests::tiff_predictor_tag` 通过。
 
 - [x] 自动打标图像页语义化（2026-12-28）：`tagging.rs` 新增 `page_text_and_image` 扫描页面内容流与 `/Resources /XObject`，对无文本操作符且有图像 `Do`/BI 的页面生成 `/S /Figure` 结构元素（其余仍为 `/P`），保持 `/Document` 根、每页 marked-content 包裹与幂等语义；新增单测 `auto_tag_uses_figure_for_image_only_pages` 验证图像页输出 Figure。验证：write tagging 5 tests 通过。
+
+- [x] 加密输入重保护（2026-12-28）：`torcular-write/src/protect.rs` 新增 `protect_document(Document, input_bytes, options)` 拆分加密逻辑；engine `Document::protect` 对用密码/密钥打开的加密文档直接取已解密图重保护（新密码/权限，一步完成），未加密输入仍走原 `protect`；CLI `protect` 复用 `--password` 输入口令并更新 usage。验证：write protect 6 tests（新增 `decrypt_then_protect_changes_the_password`）、CLI protect 4 tests（新增 `protect_can_decrypt_and_reprotect_an_encrypted_input`，旧空密码重保护断言更新）、perf-lint 0。
