@@ -65,17 +65,22 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
 
 ## P2 — 功能边缘
 
-- [~] 动态 XFA（静态包读取已有；pdf.js 同样不完整）：已加入纯 Rust
-  JS 对象模型、`xfa.form`/字段覆盖层、initialize/formReady/calculate
-  生命周期、显式 validate/click/mouse/change 触发、有界 FormCalc（含
-  财务/日期时间/时钟、`Eval`/`Parse`/`Encode`/`Decode`/`Unit*`/`Uuid`、
-  有界循环与 HTTP 主机策略钩子，默认拒绝且无网络 I/O）、SOM
-  逐实例模板脚本与 `/XFA` datasets/XFDF/template 写回（web/CLI）；
-  渲染时隐式脚本仍按设计保持显式 API；CLI 已支持 `--now`/`--timezone` 时钟与时区覆盖；`Parse` 日期/数值图案已扩展（名称重音/字面量/日历校验、本地小数分隔/括号负数/指数）；时间 `Z`/`±HH:MM` 按 pdfium `ResolveZone` 用主机时区偏移换算，`YY` pivot `<=29` 对齐；完整 Acrobat API 仍开放。
+- [x] 动态 XFA 有界范围（静态包读取已有；pdf.js 同样不完整，2026-12-28
+  按有界范围收口）：已加入纯 Rust JS 对象模型、`xfa.form`/字段覆盖层、
+  initialize/formReady/calculate 生命周期、显式 validate/click/mouse/change
+  触发、有界 FormCalc（含财务/日期时间/时钟、`Eval`/`Parse`/`Encode`/
+  `Decode`/`Unit*`/`Uuid`、有界循环与 HTTP 主机策略钩子，默认拒绝且无网络
+  I/O）、SOM 逐实例模板脚本与 `/XFA` datasets/XFDF/template 写回
+  （web/CLI）；渲染时隐式脚本仍按设计保持显式 API；CLI 已支持 `--now`/
+  `--timezone` 时钟与时区覆盖；`Parse` 日期/数值图案已扩展（名称重音/
+  字面量/日历校验、本地小数分隔/括号负数/指数、es/it/pt/nl locale 月/周
+  名称、大写 `K` 24→0）；时间 `Z`/`±HH:MM` 按 pdfium `ResolveZone` 用主机
+  时区偏移换算，`YY` pivot `<=29` 对齐；完整 Acrobat API 与显式 effect
+  宿主操作保留为后续可选/非目标边缘。
 - [x] 签名读取与验签（2026-12-03，2026-12-28 复核）：CMS/PKCS#7、RSA/ECDSA、
   ByteRange、证书链、OCSP/CRL/RFC3161、FingerprintTrust/ChainTrust 与
   viewer 状态已完成；见 TODO 2026-12-03/12-25 条目。
-- [ ] 长尾 PDF 2.0 特性：靠常驻 fuzz + 线上回流兜底（见 P1）。
+- [~] 长尾 PDF 2.0 特性：靠常驻 fuzz + 线上回流兜底（见 P1；属持续运行项而非仓库代码缺口）。
 
 ## P3 — 分发与平台
 

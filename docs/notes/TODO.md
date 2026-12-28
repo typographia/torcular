@@ -289,7 +289,7 @@
 
 - [x] 六份提取规格 100/100 条规则 `implemented`，0 partial / 0 missing / 0 violated（`tools/spec-status.py --strict`）。
 - [x] 本轮并行关闭：C3/C5/C13/C14/C16/C17；R1/R6/R7/R8/R9/R10/R11/R12/R13/R14/R15；M1/M7/M9/M10/M11/M12/M13/M14/M15/M16/M17；D9/D10/D14/D15；P4/P6/P9/P11/P12/P13/P14/P16；F14。
-- [~] 产品级后续（非渲染，2026-12-28 状态）：批注类型与 a11y 报告已完成；XFA 静态布局/渲染与动态 FormCalc/JS 脚本主体已接入（xfa 195 tests；`Parse` 时间图案/时区换算/替代模式 `|`/两位年 pivot、es/it/pt/nl locale 月名/星期名已扩展）；Acrobat JS 模型主体已完成（含 named-icon 树、FixedPrint 与 annotation `/OC`），剩余边缘仅显式 effect 宿主操作与可选 Boa provider；编辑能力按上方 `edit` 可选构建 feature + PdfCraft 对齐面收口（Cargo 门控与读写分离已实装，默认构建不携带 edit-only 依赖/wasm 绑定）；编辑库之外的 UI/measure/compare/OCR/3D 仍为非目标。
+- [x] 产品级后续（非渲染，2026-12-28 状态）：批注类型与 a11y 报告已完成；XFA 静态布局/渲染与动态 FormCalc/JS 脚本主体已接入（xfa 195 tests；`Parse` 时间图案/时区换算/替代模式 `|`/两位年 pivot、es/it/pt/nl locale 月名/星期名已扩展）；Acrobat JS 模型主体已完成（含 named-icon 树、FixedPrint 与 annotation `/OC`），剩余边缘仅显式 effect 宿主操作与可选 Boa provider；编辑能力按上方 `edit` 可选构建 feature + PdfCraft 对齐面收口（Cargo 门控与读写分离已实装，默认构建不携带 edit-only 依赖/wasm 绑定，默认 wasm 缩减至 15,176,304 bytes；A13 preflight/optimize P2 与完整 Acrobat API、显式 effect 宿主操作、可选 Boa provider 保留为后续可选/非阻塞边缘）；编辑库之外的 UI/measure/compare/OCR/3D 仍为非目标。
 
 ## 2026-11-09 T3/T2 skip audit
 
