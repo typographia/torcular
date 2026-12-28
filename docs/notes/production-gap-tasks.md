@@ -54,9 +54,10 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
 - 已关闭（决策记录）：JPX level-1 HL/LH（三方共识在 torc 侧）、
   bug_867501 最后一 MQ 位（pdfium 损坏恢复语义）、glyph-AA 指纹
   （统计标准达标）、RTL 行分区（语义口径）。
-- [ ] **exceeds-oracle 4 条的出口**：Brotli×3 + shading 描边——我们
-  比 pdfium 渲染得更多。决定：保持现状（超集无害）或在 viewer 层
-  提供 `compat: pdfium` 开关。低优先。
+- [x] **exceeds-oracle 4 条的出口**（2026-12-28 决策）：Brotli×3 + shading
+  描边——我们比 pdfium 渲染得更多。采用「保持 spec-faithful 超集」策略，
+  不新增 `compat: pdfium` 开关（避免在 reader 层引入第二套光栅语义）；
+  4 条继续在 known-differences 中记为 deliberate superset。
 - [x] 超限图像拒绝解码诊断（2026-12-28）：渲染器有 64M 像素 / 解码预算
   上限，解释器诊断在构建每页 display list 时缓存，wasm 新增
   `TorcularDocument.pageDiagnostics(page) -> string[]`（SDK 已声明），
