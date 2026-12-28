@@ -102,7 +102,8 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    shadings, PS VM/JIT residual coverage (opaque image operands, cache
    sharing, exotic PubSec; PostScript-mode div/mod/idiv by zero, sqrt/ln/log
    domain errors, atan(0,0) and negative repeat now raise catchable errors
-   while Type 4 keeps its lenient clamps), optional optimizer-grade linearization grouping;
+   while Type 4 keeps its lenient clamps, and the Ghostscript differential
+   suite now runs the domain-error cases), optional optimizer-grade linearization grouping;
    display-list Type-4 shading wall-clock deadline and instruction budget are
    now bounded (shading skipped on timeout).
 

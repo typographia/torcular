@@ -1019,3 +1019,5 @@
 - [x] XFA TIFF FillOrder=2 扩展与模块拆分（2026-12-28）：`xfa_image_decode/tiff_edges.rs` 抽出 `decode_tiff_planar`/`decode_tiff_fill_order2`（主文件降至 1762 行满足 ARCH006），FillOrder=2 新增 Gray16、RGB16（按字节序取高字节）、CMYK8、GrayA8、RGBA8 支持（拆 alpha 通道）；新增 fixture `gray16_fillorder2.tif` 与单测 `tiff_fill_order_two_gray16_matches_lsb_first`。验证：content edge_tests 4 tests 通过、perf-lint 0。
 
 - [x] XFA TIFF 内嵌 ICC profile（2026-12-28）：`DecodedImage` 增加 `icc: Option<Vec<u8>>`，TIFF 解码读取 tag 34675（≥20 字节）并在 planar/fillorder2 路径继续传递；painter 经 `IccProfile::parse` 挂到 `ImageData.icc`，writer `embed_raster` 传给 `embed_raw_image` 写 `/ColorSpace [/ICCBased ref]`；新增 `gray8_icc.tif` / `gray.icc` fixture 与 3 个测试（解码器、painter、writer）。验证：content edge_tests 5 tests、painter TIFF ICC 测试、write TIFF ICC 测试通过；perf-lint 0。
+
+- [x] PS VM 域错误 Ghostscript 对拍启用（2026-12-28）：PS VM 域错误（div/mod/idiv 除零、sqrt 负数、ln 负数、atan(0,0)、负 repeat 次数）已匹配 Ghostscript，`gs_diff.rs` 将 `known_gap_domain_errors_match_ghostscript` 改为 `domain_errors_match_ghostscript` 并移除 ignore；`stopped` 保留栈上先前操作数（与 Ghostscript 一致），比较改为只比对栈顶结果；剩余 1 个忽略项为字符串 save/restore 参考差异。验证：`cargo test -p torcular-content --test gs_diff` 11 passed / 1 ignored、perf-lint 0。

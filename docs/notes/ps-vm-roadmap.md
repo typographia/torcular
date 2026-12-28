@@ -883,7 +883,7 @@ encodings; rendering still intentionally does not execute scripts implicitly);
 non-DeviceCMYK marks in CMYK groups intentionally fall back to the normal
 group path; translation TeX engine/CDM gating and ORT-Web wasm / release
 sidecar channel; broader Ghostscript differential/fuzz coverage (the expanded
-suite has 2 documented ignored engine/reference gaps; dictionary `maxlength`
+suite has 1 documented ignored reference discrepancy, string save/restore; dictionary `maxlength`
 capacity, `store` operand order, negative-half `round` and `exit` inside
 `for`/`forall` now match Ghostscript, with additional `count`/`clear`/`mark`/
 array/dictionary capacity, bitwise `and`/`or`/`not`/`bitshift`, `cvr`,
