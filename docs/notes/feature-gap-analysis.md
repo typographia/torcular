@@ -22,12 +22,14 @@ are listed as non-goals rather than gaps.
 > loading hints and image extraction are in the engine; native band-parallel
 > render (`render_parallel`) and WebGL2/WebGPU tile compositors exist;
 > PdfCraft-aligned editing is planned as one optional `edit` build feature
-> (ARCH-TODO A13/T13).  Remaining gaps are tracked in `TODO.md`: windfoil
-> wasm/worker integration, named-icon tree / third-party FixedPrint render,
-> FormCalc Parse locale/date-name edges (timezone shift and two-digit year pivot aligned with pdfium), wasm size, optional `edit` feature
-> gating, and external/deployment items (fuzz ≥100h, npm publish).  Non-goals
-> remain editor UI, PDFCraft measure/compare/OCR/3D, OCR pipeline and a full
-> metadata/content PII scrubber is host process work.
+> (ARCH-TODO A13/T13).  Remaining gaps are tracked in `TODO.md`: wasm size,
+> optional `edit` feature gating, FormCalc Parse remaining locale/date-name
+> subsets, windfoil large-page/tiled GPU path, and external/deployment items
+> (fuzz ≥100h, npm publish, Acrobat private named-icon storage).  The windfoil
+> worker bridge, named-icon tree, FixedPrint/annotation OC renderer support and
+> FormCalc Parse timezone/alternatives are now landed.  Non-goals remain editor
+> UI, PDFCraft measure/compare/OCR/3D, OCR pipeline and a full metadata/content
+> PII scrubber is host process work.
 
 ## Current matrix (2026-11-25)
 

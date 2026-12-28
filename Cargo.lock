@@ -7093,6 +7093,7 @@ dependencies = [
  "js-sys",
  "serde_json",
  "torcular-content",
+ "torcular-display",
  "torcular-js",
  "torcular-layout",
  "torcular-render",

@@ -47,6 +47,7 @@
   Firefox 约束见 `docs/notes/firefox-gpu-support.md`：Linux Release 的 WebGPU 默认关闭
   （`dom.webgpu.enabled=@IS_EARLY_BETA_OR_EARLIER@`），WebGL2 默认开启；原型数据走
  纹理/顶点属性而非 storage buffer，兼容双方（Firefox WebGPU 的 2D 纹理上限 8192）。
-- [x] WebGL2 shader 移植与独立渲染模块（2026-12-28）：`torcular-gpu/src/windfoil_glsl.rs` 提供 GLSL ES 3.00 顶点/片元源码（与 WGSL 同布局同覆盖数学，测试包含 GLSL 编译与 JS 源码同步），`torcular-web/examples/windfoil-webgl2.js` 实现 WebGL2 纹理/实例上传、FBO/画布渲染与预乘读回；headless Chrome SwiftShader 冒烟对照 Rust wgpu 输出最大通道差 ≤1/255（矩形/圆/半透明/even-odd/guard/分数 alpha）。剩余：wasm 导出 band/instance 数据与 worker 集成、per-op CPU 回退；仍不替换 CPU/T7。
+- [x] WebGL2 shader 移植与独立渲染模块（2026-12-28）：`torcular-gpu/src/windfoil_glsl.rs` 提供 GLSL ES 3.00 顶点/片元源码（与 WGSL 同布局同覆盖数学，测试包含 GLSL 编译与 JS 源码同步），`torcular-web/examples/windfoil-webgl2.js` 实现 WebGL2 纹理/实例上传、FBO/画布渲染与预乘读回；headless Chrome SwiftShader 冒烟对照 Rust wgpu 输出最大通道差 ≤1/255（矩形/圆/半透明/even-odd/guard/分数 alpha）。
+- [x] Windfoil wasm 导出与 worker 集成（2026-12-28）：`windfoil_scene.rs` 共享表构建器；wasm `windfoilScene(page,dpi)` 返回 curves/rows/instances/warnings/supported；`worker.js` opt-in `renderer:'windfoil'` 使用 WebGL2 渲染并在警告/异常/缺失上下文/预算超限时回退 CPU tile，保持 `seq`/cancel；viewer 支持 `renderer=windfoil`。剩余可选优化：整页场景缓存、大页分块、更多非填充 op GPU 化；主路径仍 CPU/T7。
 - [ ] 若浏览器主路线启用 WebGPU（而非 WebGL2），再评估把 glyph mask cache 替换为
   outline gather + banded-ink guard；保留 CPU/WebGL2 回退。
