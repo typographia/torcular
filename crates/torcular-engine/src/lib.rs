@@ -22,6 +22,8 @@ pub use torcular_write::metadata::InfoEdits;
 #[cfg(feature = "edit")]
 pub use torcular_write::optimize::{OptimizeOptions, OptimizeReport};
 #[cfg(feature = "edit")]
+pub use torcular_write::outline::{OutlineEdit, OutlineEditReport, OutlineEntry};
+#[cfg(feature = "edit")]
 pub use torcular_write::preflight::{
     PreflightFinding, PreflightProfile, PreflightReport, Severity,
 };
@@ -471,6 +473,37 @@ impl Document {
         let parsed = self.parsed()?;
         torcular_content::images::page_images(&parsed, page, rasterizer).map_err(EngineError::from)
     }
+    /// The outline tree with item object ids so a host can address edits.
+    #[cfg(feature = "edit")]
+    pub fn outline_entries(&self) -> Result<Vec<OutlineEntry>, EngineError> {
+        let parsed = self.parsed()?;
+        torcular_write::outline::outline_entries(&parsed)
+            .map_err(|error| EngineError::from(error).with_context("outline"))
+    }
+
+    /// Applies outline/bookmark edits and returns the saved bytes plus counts.
+    #[cfg(feature = "edit")]
+    pub fn edit_outline(
+        &self,
+        edits: &[OutlineEdit],
+        incremental: bool,
+    ) -> Result<(Vec<u8>, OutlineEditReport), EngineError> {
+        let file = self.file()?;
+        let mut report = None;
+        let bytes = torcular_write::annotation::write_with_edit(file, incremental, |document| {
+            let result = torcular_write::outline::apply_outline_edits(document, edits)
+                .map_err(|error| error.to_string())?;
+            report = Some(result);
+            Ok(())
+        })
+        .map_err(|error| {
+            EngineError::new(ErrorKind::Edit)
+                .with_context("outline")
+                .with_detail(error.to_string())
+        })?;
+        Ok((bytes, report.unwrap_or_default()))
+    }
+
     /// Runs the PDF/A-lite preflight or structural audit over the opened
     /// bytes.  The document is not modified.
     #[cfg(feature = "edit")]
@@ -977,6 +1010,35 @@ mod tests {
         assert!(optimized.len() <= input_len);
         assert_eq!(optimize_report.output_bytes, optimized.len());
         assert_eq!(Document::open(optimized).unwrap().page_count(), 2);
+    }
+
+    #[cfg(feature = "edit")]
+    #[test]
+    fn outline_edits_round_trip_through_the_facade() {
+        let document = Document::open(two_page_pdf()).expect("opens");
+        let (saved, report) = document
+            .edit_outline(
+                &[OutlineEdit::Add {
+                    parent: None,
+                    index: None,
+                    title: "First".into(),
+                    page: Some(2),
+                    uri: None,
+                    style: Some(2),
+                    color: Some([0.0, 0.0, 1.0]),
+                    open: true,
+                }],
+                false,
+            )
+            .expect("outline edit");
+        assert_eq!(report.added, 1);
+        let reopened = Document::open(saved).expect("reopens");
+        let entries = reopened.outline_entries().expect("entries");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].title, "First");
+        assert_eq!(entries[0].page, Some(2));
+        assert_eq!(entries[0].style, Some(2));
+        assert_eq!(entries[0].color, Some([0.0, 0.0, 1.0]));
     }
 
     #[cfg(feature = "edit")]

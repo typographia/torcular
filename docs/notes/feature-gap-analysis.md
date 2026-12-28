@@ -34,7 +34,9 @@ are listed as non-goals rather than gaps.
 > pdfium/poppler/mutool linearized-output smoke.  Remaining gaps are tracked
 > in `TODO.md`: FormCalc Parse remaining locale/date-name subsets, windfoil
 > large-page/tiled GPU path, full veraPDF oracle, and external/deployment
-> items (fuzz ≥100h, npm publish, Acrobat private named-icon storage).  The windfoil worker bridge,
+> items (fuzz ≥100h, npm publish, Acrobat private named-icon storage).
+> Outline/bookmark editing (ids + add/update/remove/move with `/Count` rebuild)
+> is also landed across write, engine, CLI and wasm SDK.  The windfoil worker bridge,
 > named-icon tree, FixedPrint/annotation OC renderer support, FormCalc Parse
 > timezone/alternatives/locale names, wasm budget gate (17MB), uncompressed-
 > XMP fuzz scrubber, preflight and optimize are now landed.  Non-goals remain editor
