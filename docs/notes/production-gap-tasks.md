@@ -57,10 +57,10 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
 - [ ] **exceeds-oracle 4 条的出口**：Brotli×3 + shading 描边——我们
   比 pdfium 渲染得更多。决定：保持现状（超集无害）或在 viewer 层
   提供 `compat: pdfium` 开关。低优先。
-- [~] 超限图像拒绝解码诊断（2026-12-28 复核）：渲染器有 64M 像素 /
-  解码预算上限，解释器已收集 `diagnostics()` 并可由引擎/CLI 输出，但
-  wasm `TorcularDocument` 尚未把每页 diagnostics（含超限图像计数）暴露
-  为 SDK 事件。
+- [x] 超限图像拒绝解码诊断（2026-12-28）：渲染器有 64M 像素 / 解码预算
+  上限，解释器诊断在构建每页 display list 时缓存，wasm 新增
+  `TorcularDocument.pageDiagnostics(page) -> string[]`（SDK 已声明），
+  调用方可在渲染后读取超限/转换失败等诊断而非静默白块。
 
 ## P2 — 功能边缘
 
