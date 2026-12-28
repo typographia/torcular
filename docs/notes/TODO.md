@@ -989,3 +989,5 @@
 - [x] 无障碍规则再扩展 3 条（2026-12-28）：`a11y.rs` 新增 `a11y.nested-alt`（Figure 嵌套于 Figure，warning）、`a11y.heading-first`（首个标题不是 H1，info）、`a11y.list-item-body`（LI 缺少 LBody，warning），共 20 条静态规则；验证：content a11y 4 tests 通过、CLI `a11y` 3 tests 通过。
 
 - [x] 无障碍规则扩展至 22 条（2026-12-28）：新增 `a11y.permission-flag`（加密文档权限未授予 accessibility extraction 标志，warning）与 `a11y.navigation-links`（Link 注释无 `/A` 与 `/Dest`，warning，按页）；验证：content a11y 4 tests（更新规则码与 score=47 断言）、CLI `a11y` 3 tests 通过。
+
+- [x] 无障碍规则扩展至 25 条（2026-12-28）：新增 `a11y.tagged-content`（结构树无任何 MCID 内容引用，warning）并按注释类型细分未打标警告为 `a11y.tagged-form-fields`（Widget，role Form）、`a11y.tagged-multimedia`（Movie/Sound/Screen/RichMedia）与 `a11y.annotation-untagged`（其余）；验证：content a11y 4 tests（更新规则码与 score=42 断言）、CLI `a11y` 3 tests 通过。
