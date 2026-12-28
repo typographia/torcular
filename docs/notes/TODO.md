@@ -969,3 +969,5 @@
 - [x] 文本批量目录与 JSONL 输出（2026-12-28）：CLI `torcular text` 支持目录输入（排序遍历目录内文件逐个提取，遇到首个失败返回对应退出码）与 `--jsonl` 输出（与 `--json` 互斥，冲突 exit 2；每条行记录一行紧凑 JSON 并附加 `file` 字段，单页/多页懒加载与 eager 路径统一）；usage 同步。验证：CLI `tests/tables.rs` 新增 `text_jsonl_and_directory_batch_emit_one_record_per_line`（单文件 JSONL 字段、目录双文件批次、`--json --jsonl` 冲突），`cargo test -p torcular-cli --test tables` 3 tests 通过。
 
 - [x] 文本标准输入批处理（2026-12-28）：CLI `torcular text -` 从 stdin 读取 PDF 字节，经 `Document::open_with` 直接解析并按既有单页/多页输出路径处理（`--json`/`--jsonl`/纯文本/`--map` 等；`--markdown` 对 stdin 显式 exit 2），JSONL 记录 `file` 字段为 `<stdin>`；usage 更新为 `<file|->`。验证：CLI `tests/tables.rs` 新增 `text_reads_pdf_bytes_from_stdin`（管道写入 PDF、JSONL 字段与文本断言、`--markdown` 拒绝 exit 2），`cargo test -p torcular-cli --test tables` 4 tests 通过。
+
+- [x] PS VM PostScript 域错误可捕获（2026-12-28）：`torcular-content/src/ps_vm.rs` 在非 Type4（PostScript）模式下对 `div`/`idiv`/`mod` 除零、`sqrt` 负数、`ln`/`log` 非正数、`atan(0,0)` 以及 `repeat` 负计数返回 `VmError::RangeError`，由 `stopped` 捕获并压入 true；Type4 shading 模式保持原有宽松钳制/回退语义不变。验证：`cargo test -p torcular-content --lib ps_vm::tests` 65 tests 通过（新增 `postscript_domain_errors_raise_and_are_catchable_by_stopped` 覆盖 7 类错误）。

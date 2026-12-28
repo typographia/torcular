@@ -96,7 +96,9 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 9. **Engine/performance follow-ups** — GPU GIR parity (SSIM target ≥ 0.995
    not met), SVG exporter warnings for rotated/skewed images/masks/patterns/
    shadings, PS VM/JIT residual coverage (opaque image operands, cache
-   sharing, exotic PubSec), optional optimizer-grade linearization grouping;
+   sharing, exotic PubSec; PostScript-mode div/mod/idiv by zero, sqrt/ln/log
+   domain errors, atan(0,0) and negative repeat now raise catchable errors
+   while Type 4 keeps its lenient clamps), optional optimizer-grade linearization grouping;
    display-list Type-4 shading wall-clock deadline and instruction budget are
    now bounded (shading skipped on timeout).
 
