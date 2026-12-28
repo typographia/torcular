@@ -83,8 +83,8 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    tables/figures per content block) remain open; coarse page-level
    auto-tagging is available.
 6. **XFA application edge cases** — XFA-2e absolute-positioned repeated
-   instance pagination, XFA-2f additional Myriad/Minion face-name metric aliases, XFA inline JPEG/PNG embedded ICC profiles are attached as `ImageData.icc`
-   (painter) and `/ColorSpace [/ICCBased ...]` (JPEG and PNG writers); XFA
+   instance pagination, XFA-2f additional Myriad/Minion face-name metric aliases, XFA inline JPEG/PNG/TIFF (tag 34675) embedded ICC profiles are attached as `ImageData.icc`
+   (painter) and `/ColorSpace [/ICCBased ...]` (JPEG, PNG and TIFF raster writers); XFA
    TIFF planar/TransparencyMask/cap edges remain (predicted-subsampled YCbCr
    ignores Predictor like libtiff and FillOrder=2 LSB-first 8-bit
    Gray/RGB/Palette plus 1/2/4-bit Gray and PlanarConfiguration=2 8-bit
