@@ -20,6 +20,12 @@ pub use torcular_write::edit::SaveMode;
 #[cfg(feature = "edit")]
 pub use torcular_write::metadata::InfoEdits;
 #[cfg(feature = "edit")]
+pub use torcular_write::optimize::{OptimizeOptions, OptimizeReport};
+#[cfg(feature = "edit")]
+pub use torcular_write::preflight::{
+    PreflightFinding, PreflightProfile, PreflightReport, Severity,
+};
+#[cfg(feature = "edit")]
 pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport};
 
 #[cfg(feature = "edit")]
@@ -465,6 +471,30 @@ impl Document {
         let parsed = self.parsed()?;
         torcular_content::images::page_images(&parsed, page, rasterizer).map_err(EngineError::from)
     }
+    /// Runs the PDF/A-lite preflight or structural audit over the opened
+    /// bytes.  The document is not modified.
+    #[cfg(feature = "edit")]
+    pub fn preflight(
+        &self,
+        profile: PreflightProfile,
+    ) -> Result<PreflightReport, EngineError> {
+        torcular_write::preflight::preflight(self.file()?, profile)
+            .map_err(|error| EngineError::from(error).with_context("preflight"))
+    }
+
+    /// Rewrites and compacts the document (full rewrite; optional garbage
+    /// collection, stream deduplication, compression and object streams).
+    /// Never returns bytes larger than the input unless
+    /// `keep_original_if_larger` is disabled.
+    #[cfg(feature = "edit")]
+    pub fn optimize(
+        &self,
+        options: &OptimizeOptions,
+    ) -> Result<(Vec<u8>, OptimizeReport), EngineError> {
+        torcular_write::optimize::optimize(self.file()?, options)
+            .map_err(|error| EngineError::from(error).with_context("optimize"))
+    }
+
     /// Apply redaction; the report says what was removed.
     #[cfg(feature = "edit")]
     pub fn redact(&self, plan: &RedactionPlan) -> Result<(Vec<u8>, RedactionReport), EngineError> {
@@ -929,6 +959,24 @@ mod tests {
                 .as_deref(),
             Some("Renamed")
         );
+    }
+
+    #[cfg(feature = "edit")]
+    #[test]
+    fn preflight_and_optimize_work_through_the_facade() {
+        let document = Document::open(two_page_pdf()).expect("opens");
+        let report = document
+            .preflight(PreflightProfile::Audit)
+            .expect("preflight");
+        assert_eq!(report.page_count, 2);
+        assert_eq!(report.status, "pass");
+        let input_len = document.bytes().unwrap().len();
+        let (optimized, optimize_report) = document
+            .optimize(&OptimizeOptions::default())
+            .expect("optimize");
+        assert!(optimized.len() <= input_len);
+        assert_eq!(optimize_report.output_bytes, optimized.len());
+        assert_eq!(Document::open(optimized).unwrap().page_count(), 2);
     }
 
     #[cfg(feature = "edit")]
