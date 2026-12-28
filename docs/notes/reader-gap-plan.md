@@ -240,9 +240,10 @@ as the pre-refactor tag.
 
 ## Non-goals
 
-OCR, 3D/PRC, rich media, measure/compare/Bates, write-time encryption,
+OCR, 3D/PRC, rich media, measure/compare/Bates,
 Adobe.PubSec decryption without a recipient key, dynamic XFA/FormCalc form
 runtime, annotation authoring (stamp/ink/caret and the viewer editor family),
 redaction application, a dedicated print-DPI/vector pagination pipeline, a
 full annotation editor, and a complete editing workbench.  Unapplied redaction
-marks are not a reader gap.
+marks are not a reader gap.  Write-time AES-256 protection is available in the
+optional `edit` feature (`torcular protect` / `Document::protect`).

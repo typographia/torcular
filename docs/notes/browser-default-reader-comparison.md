@@ -19,7 +19,7 @@
 | 能力 | pdfium | pdf.js | Torcular | 差距 |
 |---|---|---|---|---|
 | 解析：xref 流/对象流/损坏恢复 | ✅ | ✅ | ✅（恢复根 + 损坏容忍，fuzz 持续战役） | — |
-| 加密读取（RC4 / AES-128/256） | ✅ | ✅ | ✅（写时加密非目标） | — |
+| 加密读取（RC4 / AES-128/256） | ✅ | ✅ | ✅（写时 AES-256 `protect` 在 `edit` feature） | — |
 | 字体：TrueType/CFF/Type1/Type3 轮廓 | ✅ FreeType | ✅ | ✅（skrifa/stet） | — |
 | 文本提取与 ToUnicode 语义 | ✅ | ✅（含 Cdd 十六进制翻转、多字节 UCS2） | ✅（本轮对齐：标准 AGL、Cxx 十六进制、代理对、计数提示、currendict、空壳 CMap） | — |
 | 无 /Encoding 默认编码阶梯 | ✅ | ✅（Standard/WinAnsi/MacRoman 阶梯） | ✅（2026-11-11 对齐，descriptor 先读） | — |

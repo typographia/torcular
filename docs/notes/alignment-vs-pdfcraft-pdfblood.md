@@ -15,16 +15,21 @@ Compared the current tree with:
 Excluded from scheduling: translation and layout recognition/OCR, plus the
 recorded non-goals in `docs/00-goal.md` and
 `docs/notes/reader-todo-and-arch-todo.md` §6 (3D/PRC, measure/compare,
-editor UI, full PDF/A authoring, print pipeline, write-time encryption).
+editor UI, full PDF/A authoring, print pipeline).  Write-time encryption was
+initially excluded and is now implemented for the PDF 2.0 Standard handler
+(AES-256) in the paperbat-inspired wave below.
 
 ## Completed alignment in this wave
 
 | Area | Change | Evidence |
 | --- | --- | --- |
-| XFDF annotations | `<annots>` export/import for Text, Link, Highlight, Underline, StrikeOut, Squiggly, Square, Circle, Line, Polygon, PolyLine, Ink, Caret, Stamp, FreeText; `/NM` update or create; fields + annotations one transaction/incremental save; engine/CLI/web/SDK | `crates/torcular-write/src/xfdf/`, `docs/notes/xfdf.md`; write 385+1 ignored, engine 15, web edit 110, CLI `forms_edit` 3 |
+| XFDF annotations | `<annots>` export/import for Text, Link, Highlight, Underline, StrikeOut, Squiggly, Square, Circle, Line, Polygon, PolyLine, Ink, Caret, Stamp, FreeText; `/NM` update or create; fields + annotations one transaction/incremental save; engine/CLI/web/SDK | `crates/torcular-write/src/xfdf/`, `docs/notes/xfdf.md`; write 399+1 ignored, engine 17, web edit 112, CLI `forms_edit` 3 |
 | XFA 1D barcodes | Standard / Industrial / Matrix 2 of 5 added through `xfa_code2of5`, XFA layout names, painter and writer parity | `crates/torcular-content/src/xfa_code2of5.rs`, `p3-gaps.md`; content 933, xfa 196 |
 | Search (pdfblood `--find`) | Diacritic-insensitive matching and `a\|b` alternatives in `SearchPolicy`, CLI `--ignore-diacritics` / `--any` | `crates/torcular-layout/src/search.rs`; layout 102 |
-| wasm bundle | XFDF annotations, XFA 2-of-5 and search extensions add ~30 KB after wasm-size + wasm-opt (`8,357,326 bytes`, budget 17,000,000) | `tools/check-wasm.sh --bundle` |
+| Write-time AES-256 protection | `protect` module (Standard V5/R6, random 256-bit key, `/ID`, permissions, `EncryptMetadata`, key scrub); engine/CLI `torcular protect`/web `protect`/SDK; rejects encrypted input | `crates/torcular-write/src/protect.rs`; write 399+1 ignored, engine 17, web edit 112, CLI `protect` 3 |
+| Optimizer image pipeline | Optional `optimize` JPEG recompression/downsampling guarded like paperbat `compress.rs` (skip masks/SMask/`/Decode`/CMYK/non-8-bit/small; only keep smaller; Flate RGB + DCT); CLI `--images`/`--image-quality`/`--max-image-dim`, web/SDK options | `crates/torcular-write/src/optimize_images.rs`; write 399+1 ignored, CLI `preflight_optimize` 8 |
+| Sanitize metadata/hidden data | `sanitize` module: `/Info` + XMP/`PieceInfo`, optional embedded files/attachments, XFA, catalog/page/object JavaScript (`/AA`/JS `/A`/`/OpenAction`/`/Names /JavaScript`), annotations + AcroForm; CLI/web/SDK | `crates/torcular-write/src/sanitize.rs`; write 399+1 ignored, engine 17, CLI `sanitize` 2, web edit 112 |
+| wasm bundle | Default (`edit` off) bundle stays `8,357,326 bytes` (budget 17,000,000); edit-gated protection/image/sanitize code is optional and target checks pass | `tools/check-wasm.sh --bundle` |
 | Earlier waves relevant here | `edit` feature, preflight/optimize/linearization, page/attachment/outline/annotation/JS/document-JS editing, XFA dynamic scripts/FormCalc, PDF JS host/browser runtime, annotation OCR/text layer, wasm size reduction | `docs/notes/TODO.md` (2026-12-26..28 entries) |
 
 ## Remaining PdfCraft gaps (not translation/layout/OCR)
@@ -33,40 +38,42 @@ editor UI, full PDF/A authoring, print pipeline, write-time encryption).
    verifies CMS/ByteRange/chains/OCSP/CRL/RFC3161, but does not build
    signature timestamps, `/DSS` + `/VRI` stores, document timestamps or
    archive timestamps. Open decision in `reader-todo-and-arch-todo.md` §7;
-   needs a host TSA/revocation provider (no sockets in the library).
+   needs a host TSA/revocation provider (no sockets in the library).  Host
+   boundary: identity/certificate/field selection is supplied by the host
+   (CLI args or JS callback/arguments); Torcular provides no GUI, file
+   picker, MCP server or credential store.
 2. **PDF/A validation/conversion** — preflight is a PDF/A-1/2/3-lite audit;
    full veraPDF equivalence/conversion is not implemented and the veraPDF
    checkout/tool is not installed here. PDF/A authoring remains an explicit
    non-goal.
-3. **Encryption on write** — read/decrypt (Standard R2–R6 + PubSec) exists;
-   writing/re-encrypting encrypted documents is rejected and listed out of
-   scope in ARCH-TODO §6.
-4. **Sanitization / deep redaction** — Torcular removes selected text,
-   annotations, paint and prunes objects; PdfCraft also scrubs hidden data
-   (attachments, layers, metadata, form/XFA remnants), images/vectors and
-   audits faux redactions.
-5. **Optimizer image/content pipeline** — Torcular has GC, stream dedupe,
-   Flate compression, object/xref streams, no-growth and linearization;
-   PdfCraft adds image downsampling/recompression, fragment merging,
-   thumbnail/alternate-image discard and space accounting.
-6. **Accessibility checker/autotagging** — Torcular exposes the structure
+3. **Deep redaction / sanitization edges** — Torcular now scrubs metadata,
+   embedded files, XFA, JavaScript and annotation layers, and redacts text
+   plus fully covered images; still open: vector-path splitting, partial
+   image pixel redaction, layer/OCG reuse remnants, faux-redaction audit and
+   encrypted-input re-protection (decrypt then protect is two steps).
+4. **Optimizer content pipeline edges** — image JPEG recompression and
+   downsampling are implemented; still open: fragment merging,
+   thumbnail/alternate-image discard, per-object space accounting and
+   re-encrypting already-protected inputs.
+5. **Accessibility checker/autotagging** — Torcular exposes the structure
    tree and a basic a11y report; PdfCraft has the 32-rule checker,
    autotagging/alt-text editing and HTML report.
-7. **XFA application edge cases** — XFA-2e absolute-positioned repeated
+6. **XFA application edge cases** — XFA-2e absolute-positioned repeated
    instance pagination, XFA-2f remaining typeface metric parity, XFA image
    CMYK/YCCK JPEG/ICCBased conversion and TIFF planar/predicted-subsampled
    YCbCr/TransparencyMask/cap edges.
-8. **Other PdfCraft surfaces** — image/text document creation, general
+7. **Other PdfCraft surfaces** — image/text document creation, general
    DOCX/HTML/RTF export, print imposition, word-level compare, 3D PRC/U3D
-   and the egui/automation/MCP workbench (mostly non-goals or consumer/UI).
-9. **JS extras** — optional pure-Rust Boa provider (not vendored; host
+   and the egui/automation/MCP workbench (mostly non-goals or consumer/UI;
+   Torcular is driven through command/API surfaces for a tcl-based harness).
+8. **JS extras** — optional pure-Rust Boa provider (not vendored; host
    callback and optional QuickJS/browser runtime cover real hosts); host
    file/print/mail/save operations intentionally remain explicit effects.
-10. **Engine/performance follow-ups** — GPU GIR parity (SSIM target ≥ 0.995
-    not met), SVG exporter warnings for rotated/skewed images/masks/patterns/
-    shadings, PS VM/JIT residual coverage (opaque image operands, cache
-    sharing, exotic PubSec), display-list Type-4 shading wall-clock deadline,
-    optional optimizer-grade linearization grouping.
+9. **Engine/performance follow-ups** — GPU GIR parity (SSIM target ≥ 0.995
+   not met), SVG exporter warnings for rotated/skewed images/masks/patterns/
+   shadings, PS VM/JIT residual coverage (opaque image operands, cache
+   sharing, exotic PubSec), display-list Type-4 shading wall-clock deadline,
+   optional optimizer-grade linearization grouping.
 
 ## Remaining pdfblood gaps
 
@@ -100,7 +107,10 @@ rather than PDF engine semantics:
 
 1. PAdES B-T/B-LT (host-supplied timestamp/OCSP/CRL, `/DSS` + `/VRI`) so
    LTV verification and long-term signatures can be constructed offline.
-2. Public `flatten_annotations` engine/CLI/web API for Xournal++-style
+2. PKCS#12 signing identity/chain selection with a host JS callback on
+   wasm and file/flag inputs in the CLI (no GUI or MCP).
+3. Public `flatten_annotations` engine/CLI/web API for Xournal++-style
    burn-in exports.
-3. XFA-2e repeated-instance pagination and XFA image TIFF/CMYK edge fixtures.
-4. GPU GIR parity gate and display-list Type-4 shading deadline.
+4. Deep redaction edges (vector paths, partial images, faux-redaction audit).
+5. XFA-2e repeated-instance pagination and XFA image TIFF/CMYK edge fixtures.
+6. GPU GIR parity gate and display-list Type-4 shading deadline.

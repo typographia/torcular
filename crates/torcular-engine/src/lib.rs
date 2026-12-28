@@ -34,6 +34,10 @@ pub use torcular_write::preflight::{
     PreflightFinding, PreflightProfile, PreflightReport, Severity,
 };
 #[cfg(feature = "edit")]
+pub use torcular_write::protect::{ProtectOptions, ProtectPermissions, ProtectReport};
+#[cfg(feature = "edit")]
+pub use torcular_write::sanitize::{SanitizeOptions, SanitizeReport};
+#[cfg(feature = "edit")]
 pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport};
 
 #[cfg(feature = "edit")]
@@ -755,6 +759,31 @@ impl Document {
             .map_err(|error| EngineError::from(error).with_context("optimize"))
     }
 
+    /// Encrypts the document with the PDF 2.0 Standard handler (AES-256).
+    /// Returns the rewritten bytes and a report; encrypted input is rejected.
+    #[cfg(feature = "edit")]
+    pub fn protect(
+        &self,
+        options: &ProtectOptions,
+    ) -> Result<(Vec<u8>, ProtectReport), EngineError> {
+        torcular_write::protect::protect(self.file()?, options).map_err(|error| {
+            EngineError::new(ErrorKind::Edit)
+                .with_context("protect")
+                .with_detail(error.to_string())
+        })
+    }
+
+    /// Removes metadata and optional hidden data (embedded files, XFA,
+    /// JavaScript, annotations) and returns the rewritten bytes plus a report.
+    #[cfg(feature = "edit")]
+    pub fn sanitize(
+        &self,
+        options: &SanitizeOptions,
+    ) -> Result<(Vec<u8>, SanitizeReport), EngineError> {
+        torcular_write::sanitize::sanitize(self.file()?, options)
+            .map_err(|error| EngineError::from(error).with_context("sanitize"))
+    }
+
     /// Apply redaction; the report says what was removed.
     #[cfg(feature = "edit")]
     pub fn redact(&self, plan: &RedactionPlan) -> Result<(Vec<u8>, RedactionReport), EngineError> {
@@ -1281,6 +1310,51 @@ mod tests {
         assert!(optimized.len() <= input_len);
         assert_eq!(optimize_report.output_bytes, optimized.len());
         assert_eq!(Document::open(optimized).unwrap().page_count(), 2);
+    }
+
+    #[cfg(feature = "edit")]
+    #[test]
+    fn protect_round_trips_through_the_facade() {
+        let document = Document::open(two_page_pdf()).expect("opens");
+        let options = ProtectOptions {
+            user_password: "facade-secret".to_string(),
+            ..ProtectOptions::default()
+        };
+        let (protected, report) = document.protect(&options).expect("protect");
+        assert_eq!(report.version, 5);
+        assert_eq!(report.revision, 6);
+        assert!(Document::open(protected.clone()).is_err());
+        let unlocked = Document::open_with(
+            protected,
+            &OpenOptions {
+                password: Some("facade-secret".to_string()),
+                ..OpenOptions::default()
+            },
+        )
+        .expect("unlock");
+        assert_eq!(unlocked.page_count(), 2);
+        assert_eq!(
+            unlocked.metadata().unwrap().title.as_deref(),
+            Some("Original")
+        );
+    }
+
+    #[cfg(feature = "edit")]
+    #[test]
+    fn sanitize_removes_metadata_through_the_facade() {
+        let document = Document::open(two_page_pdf()).expect("opens");
+        assert_eq!(
+            document.metadata().unwrap().title.as_deref(),
+            Some("Original")
+        );
+        let (cleaned, report) = document
+            .sanitize(&SanitizeOptions::default())
+            .expect("sanitize");
+        assert!(report.removed_metadata >= 1);
+        assert_eq!(report.output_bytes, cleaned.len());
+        let reopened = Document::open(cleaned).expect("opens");
+        assert_eq!(reopened.page_count(), 2);
+        assert_eq!(reopened.metadata().unwrap().title, None);
     }
 
     #[cfg(feature = "edit")]

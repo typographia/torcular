@@ -40,7 +40,7 @@
 | 图层（PDF OCG） | ❌ 无 `fpdf_ocg.h` | `EPDFLayer_*` 是**base+delta 增量层**（`OpenLayer`/`BeginTransaction`/`SaveDelta`），**不是 OCG** | ❌ 仍缺（需外部补丁，见 jmckalex/pdfium-ocg） |
 | **Tagged PDF 结构树写** | ❌ 33 个 `FPDF_StructTree_*` 全是读 | 新增内容可 `FPDFPageObj_AddMark/Set*Param` 打 marked content，但结构树本体仍不能写 | ❌ 与 pdf_oxide「新建文档可产出合规标签树」差距明显 |
 | **未知算子保真** | `FPDFPage_GenerateContent` 按 pdfium 对象模型**整页重生成**内容流；pdfium 不认识的算子无法回写 | 同（仅 dirty 流才重生成，未改动的页保持原流） | 🟡 需按目标文件评估风险 |
-| 增量保存 | `FPDF_SaveAsCopy(..., FPDF_INCREMENTAL)`、`FPDF_REMOVE_SECURITY` | `EPDF_SaveAsCopyEx`（额外报告"是否真的变了"）、`EPDF_RemoveEncryption/SetEncryption` | ✅ / 🟡 加密写仅 fork |
+| 增量保存 | `FPDF_SaveAsCopy(..., FPDF_INCREMENTAL)`、`FPDF_REMOVE_SECURITY` | `EPDF_SaveAsCopyEx`（额外报告"是否真的变了"）、`EPDF_RemoveEncryption/SetEncryption` | ✅ / ✅ 加密写 `protect`（AES-256，`edit` feature） |
 | 断行 / 盒内自适应 / 碰撞检测 | ❌ | ❌（只有测量原语：`FPDFFont_GetGlyphWidth`、`FPDFTextObj_GetRenderedBitmap`） | ❌ **必须自研**（五家工具都如此） |
 | 段落合并 / 跨栏跨页 / 阅读顺序 | ❌ | ❌（读侧有字符级 box，足够喂给自研或 ONNX 版面模型） | ❌ 自研或外部模型 |
 

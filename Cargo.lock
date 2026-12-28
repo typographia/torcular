@@ -3198,6 +3198,8 @@ dependencies = [
  "bytemuck",
  "byteorder-lite",
  "num-traits",
+ "zune-core 0.5.4",
+ "zune-jpeg 0.5.15",
 ]
 
 [[package]]
@@ -7129,6 +7131,8 @@ dependencies = [
  "const-oid",
  "der",
  "flate2",
+ "getrandom 0.4.3",
+ "image 0.25.10",
  "jpeg-decoder",
  "p256",
  "p384",

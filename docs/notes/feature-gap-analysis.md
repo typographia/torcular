@@ -51,7 +51,7 @@ tree and the item-level text layer added on branch `text-items`.
 | Capability | pdfium | pdf.js | PdfCraft | Torcular | Gap |
 |---|---|---|---|---|---|
 | Parser: xref streams/objects, recovery | ✅ | ✅ | ✅ | ✅ spec-strict, bounded object numbers | — |
-| Encryption read (RC4, AES-128/256) | ✅ | ✅ | ✅ | ✅ | write-time crypto out of scope |
+| Encryption read (RC4, AES-128/256) + AES-256 write (`protect`) | ✅ | ✅ | ✅ | ✅ | write-time `edit` feature (no re-encrypt of encrypted input yet) |
 | Fonts: TrueType/CFF/Type1/Type3 outlines | ✅ | ✅ | ✅ | ✅ | — |
 | Hinting | ✅ FreeType | ✅ glyph compiler | ✅ fonts crate | ⚠️ TT hinter behind `TORCULAR_HINTING=1`, default off | C2 net negative vs pdfium; AA residual |
 | CJK fallback faces | ✅ fontconfig + aliases | ✅ bundled cmaps | ✅ fonts crate | ✅ aliases + system fonts | bundled package ships no CJK (licensing/product) |
