@@ -101,12 +101,13 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 
 ## Remaining pdfblood gaps
 
-- Markdown/`read` (bounded continuation workflow), full-page Markdown
-  layout output, scan/OCR triage (`inspect`/`--look`), pdfplumber
-  compatibility switches, batch directory/stdin/`--jobs`/JSONL/CSV outputs
-  and the per-page-failure exit-code contract.  Table extraction to
-  JSON/cells/CSV/Markdown is aligned (rule grids plus ruleless glyph-gap
-  fallback).  OCR/table/markdown/layout ordering is
+- Markdown/`read` (bounded continuation workflow) and `--look` triage;
+  `torcular text --markdown` emits a document Markdown stream with headings,
+  list items, code/caption/formula paragraphs and rule/fallback tables.
+  Scan/OCR triage (`inspect`/`--look`), pdfplumber compatibility switches,
+  batch directory/stdin/`--jobs`/JSONL outputs and the per-page-failure
+  exit-code contract remain open.  Table extraction to JSON/cells/CSV/Markdown
+  is aligned (rule grids plus ruleless glyph-gap fallback).  OCR/table/markdown/layout ordering is
   outside this wave (OCR is a non-goal; table/Markdown are extraction-product
   formats).  `--find` diacritics and `a|b` alternatives are aligned; regex
   queries are not added (keeps wasm size/performance unchanged).
