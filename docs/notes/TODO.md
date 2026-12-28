@@ -977,3 +977,5 @@
 - [x] 表格标准输入提取（2026-12-28）：CLI `torcular tables -` 从 stdin 读取 PDF 字节，经 `Document::open_with` 解析并复用既有表格网格/CSV/Markdown 输出路径；解析失败 exit 1；usage 更新 `<file|->`。验证：CLI `tests/tables.rs` 新增 `tables_reads_pdf_bytes_from_stdin`（stdin 输出 JSON 含 grid 与 code postal、损坏输入 exit 1），`cargo test -p torcular-cli --test tables` 6 tests 通过。
 
 - [x] 快速分诊命令 `inspect`/`--look`（2026-12-28）：CLI 新增 `torcular inspect <file> [--look] [--json]`，输出版本/大小/页数/标题/加密标记（原始字节 `/Encrypt` 检测）/是否打标/是否 XFA；`--look` 逐页统计文本字符数、非空行数、图像数量并给出 `scanLikely`（有图像且有效文本字符 <20）与 `scannedPages` 汇总，支持 JSON 与纯文本输出，缺文件参数 exit 2、文件/解析错误 exit 1。验证：CLI `tests/inspect.rs` 1 test（basicapi 逐页统计与纯文本输出、a11y fixture tagged=true、无文件 exit 2、不存在文件 exit 1）、perf-lint 0。
+
+- [x] 表格目录批处理与 JSONL 输出（2026-12-28）：`torcular tables <dir>` 按排序遍历目录内文件并逐个提取，新增 `--jsonl` 每张表输出一行编译紧凑 JSON `{file, page, table}`（含 `file` 字段，stdin 为 `<stdin>`），与 `--json/--csv/--markdown` 互斥（冲突 exit 2）；usage 更新。验证：CLI `tests/tables.rs` 新增 `tables_directory_jsonl_batches_files_and_rejects_conflicts`（双文件目录输出、`file` 集合、grid 内容、`--jsonl --csv` exit 2），`cargo test -p torcular-cli --test tables` 7 tests 通过。

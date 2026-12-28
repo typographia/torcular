@@ -113,7 +113,9 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
   open.  `torcular text`
   accepts a directory (sorted entries, `--jsonl --jobs N` parallel workers
   preserving file order) or `-` (PDF bytes on stdin, excluding `--markdown`);
-  `torcular tables -` reads PDF bytes from stdin for JSON/CSV/Markdown output
+  `torcular tables -` reads PDF bytes from stdin and `torcular tables <dir> --jsonl`
+  batches sorted directory files (one `{file,page,table}` JSON line per table)
+  for JSON/JSONL/CSV/Markdown output
   and `--jsonl` emits one compact JSON record per line with a `file` field
   (excluding `--json`).  Table extraction to JSON/cells/CSV/Markdown
   is aligned (rule grids plus ruleless glyph-gap fallback).  OCR/table/markdown/layout ordering is
