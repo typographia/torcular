@@ -1061,3 +1061,5 @@
 - [x] PS VM `repeat` 计数校验（2026-12-28）：PostScript 模式 `repeat` 计数要求有限整数，非整数/负值抛 RangeError（Type4 保持截断）；补充 `1.5 repeat` / `-1 repeat` 对拍。验证：gs_diff 16 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
 
 - [x] PS VM `aload`/`astore`（2026-12-28）：PostScript 模式新增 `aload`（数组展开后再压回数组）与 `astore`（从栈顶取 n 个元素按序写入 n 长数组并压回数组），非数组/不足栈元素抛 TypeMismatch/StackUnderflow；新增长度/读取/错误对拍。验证：gs_diff 16 passed / 1 ignored、ps_vm 65 tests、perf-lint 0。
+
+- [x] GPU 填充矩形像素对齐修复（2026-12-28）：`torcular-gpu` 移植 CPU/pdfium `snapped_fill_rect` 规则，对非描边、非 `rect_aa`、无 glyph 的轴对齐填充矩形按设备像素取整并直接提交设备空间矩形，解决亚像素细线/表格边框被 4x MSAA 丢失（Path ops 墨迹比 0.528→1.000）；全语料 SSIM：a11y_160f 0.8760→0.9913、alphatrans 0.9937→0.9965、cmykjpeg 0.9965→0.9959、模板页 12/17 达标，min 0.9473（blendmode）；新增 `gpu_snaps_unstroked_subpixel_fill_rectangles_like_cpu` 回归测试。验证：gpu render tests、ssim 全语料、perf-lint 0。

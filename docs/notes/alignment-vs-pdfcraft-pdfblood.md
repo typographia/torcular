@@ -102,7 +102,9 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    callback and optional QuickJS/browser runtime cover real hosts); host
    file/print/mail/save operations intentionally remain explicit effects.
 9. **Engine/performance follow-ups** — GPU GIR parity (SSIM target ≥ 0.995
-   not met), SVG exporter warnings for rotated/skewed images/masks/patterns/
+   met on 12/17 corpus pages after snapped filled-rectangle parity, min
+   0.9473 on blendmode; remaining gaps are blend/transparency rounding and
+   freeculture mixed content), SVG exporter warnings for rotated/skewed images/masks/patterns/
    shadings, PS VM/JIT residual coverage (opaque image operands, cache
    sharing, exotic PubSec; PostScript-mode div/mod/idiv by zero, sqrt/ln/log
    domain errors, atan(0,0), fractional integer operands, non-finite `exp`
