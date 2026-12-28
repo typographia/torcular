@@ -997,3 +997,5 @@
 - [x] 无障碍静态规则补齐 32 条（2026-12-28）：`a11y.rs` 新增 `a11y.alt-text-associated`（有 Alt 但元素子树无页面内容）、`a11y.alt-text-hides-annotation`（有 Alt 且子树包含注释对象引用）、`a11y.table-row-placement`（TR 父节点非 Table/THead/TBody/TFoot）、`a11y.table-cell-placement`（TD/TH 父节点非 TR），共 32 条规则；验证：content a11y 4 tests、CLI `a11y` 3 tests 通过。
 
 - [x] 逐页失败退出码（2026-12-28）：`torcular text`（`emit_text_pages` 单页/多页路径）与 `torcular tables` 记录选中页成功/失败数：失败页仍打印 warning 并继续，但当所有选中页均失败时打印 `all N selected page(s) failed` 并 exit 1；全部成功或部分成功维持 exit 0。验证：CLI `cargo check -p torcular-cli`、现有 `tests/tables.rs` 7 tests 与 `tests/tagging.rs` 等通过。
+
+- [x] SVG 旋转/斜切图像导出（2026-12-28）：`torcular-display-svg` 的 `Ctx::image` 不再跳过旋转或斜切图像（`b`/`c` 非零），而是把图像单位方形与页面矩阵组合为 SVG `transform="matrix(a b c d e f)"` 并输出 `<image x=0 y=0 width=1 height=1>`，保留 opacity/blend 属性；普通轴对齐图像沿用原绝对定位输出。验证：`cargo check -p torcular-display-svg` 与 CLI `--test svg` 通过。
