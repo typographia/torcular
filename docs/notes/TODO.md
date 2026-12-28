@@ -999,3 +999,5 @@
 - [x] 逐页失败退出码（2026-12-28）：`torcular text`（`emit_text_pages` 单页/多页路径）与 `torcular tables` 记录选中页成功/失败数：失败页仍打印 warning 并继续，但当所有选中页均失败时打印 `all N selected page(s) failed` 并 exit 1；全部成功或部分成功维持 exit 0。验证：CLI `cargo check -p torcular-cli`、现有 `tests/tables.rs` 7 tests 与 `tests/tagging.rs` 等通过。
 
 - [x] SVG 旋转/斜切图像导出（2026-12-28）：`torcular-display-svg` 的 `Ctx::image` 不再跳过旋转或斜切图像（`b`/`c` 非零），而是把图像单位方形与页面矩阵组合为 SVG `transform="matrix(a b c d e f)"` 并输出 `<image x=0 y=0 width=1 height=1>`，保留 opacity/blend 属性；普通轴对齐图像沿用原绝对定位输出。验证：`cargo check -p torcular-display-svg` 与 CLI `--test svg` 通过。
+
+- [x] XFA TIFF 预测标记子采样 YCbCr 兼容（2026-12-28）：`xfa_image_decode.rs` 对 `Subsampling != (1,1)` 的 YCbCr 不再因 Predictor!=1 报错，而是与 libtiff 行为一致地忽略 Predictor 标记继续按 MCU 原始字节解码；新增 fixture `tests/fixtures/xfa_image/ycbcr420_predictor.tif`（ycbcr420.tif 增加 Predictor=2 tag）与单测 `tiff_predictor_tag_on_subsampled_ycbcr_is_ignored_like_libtiff` 断言解码结果与基线一致。验证：`cargo test -p torcular-content --features image-tiff --lib xfa_image_decode::tests::tiff_predictor_tag` 通过。

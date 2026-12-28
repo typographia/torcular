@@ -84,8 +84,8 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    auto-tagging is available.
 6. **XFA application edge cases** — XFA-2e absolute-positioned repeated
    instance pagination, XFA-2f remaining typeface metric parity, XFA
-   ICCBased image conversion and TIFF planar/predicted-subsampled YCbCr/
-   TransparencyMask/cap edges (CMYK/YCCK JPEG is now handled).
+   ICCBased image conversion and TIFF planar/TransparencyMask/cap edges remain (predicted-subsampled YCbCr
+   now ignores the Predictor tag like libtiff; CMYK/YCCK JPEG handled).
 7. **Other PdfCraft surfaces** — image/text document creation, general
    DOCX/HTML/RTF export, print imposition, word-level compare, 3D PRC/U3D
    and the egui/automation/MCP workbench (mostly non-goals or consumer/UI;
