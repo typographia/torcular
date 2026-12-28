@@ -39,6 +39,8 @@ pub use torcular_write::protect::{ProtectOptions, ProtectPermissions, ProtectRep
 pub use torcular_write::sanitize::{SanitizeOptions, SanitizeReport};
 #[cfg(feature = "edit")]
 pub use torcular_write::redact::{RedactionPlan, RedactionRegion, RedactionReport};
+#[cfg(feature = "edit")]
+pub use torcular_write::sign::ValidationData;
 
 #[cfg(feature = "edit")]
 mod annotate;

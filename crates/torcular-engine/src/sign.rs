@@ -68,4 +68,17 @@ impl Document {
                 .with_detail(error.to_string())
         })
     }
+
+    /// Embeds host-supplied validation data in the catalog `/DSS` (plus a
+    /// `/VRI` entry for the last signature) as an incremental update.
+    pub fn embed_validation_data(
+        &self,
+        data: &torcular_write::sign::ValidationData,
+    ) -> Result<Vec<u8>, EngineError> {
+        torcular_write::sign::embed_validation_data(self.bytes()?, data).map_err(|error| {
+            EngineError::new(ErrorKind::Edit)
+                .with_context("embed_validation_data")
+                .with_detail(error.to_string())
+        })
+    }
 }
