@@ -454,6 +454,19 @@ impl Document {
         let parsed = self.parsed()?;
         Ok(torcular_content::a11y::accessibility_report(&parsed))
     }
+
+    /// Faux-redaction audit: opaque covers over extractable text and
+    /// unapplied `/Redact` annotations.  Fails closed on unreadable content.
+    pub fn audit_redactions(
+        &self,
+    ) -> Result<Vec<torcular_content::audit::RedactionFinding>, EngineError> {
+        let parsed = self.parsed()?;
+        torcular_content::audit::audit_redactions(&parsed).map_err(|error| {
+            EngineError::new(ErrorKind::Render)
+                .with_context("audit_redactions")
+                .with_detail(error.to_string())
+        })
+    }
     // ------------------------------------------------------------- page ops
 
     /// Remove 1-based pages.
