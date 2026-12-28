@@ -79,10 +79,11 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
 5. **Accessibility checker/autotagging** — Torcular exposes the structure
    tree, 7 static checks/score/issues (`a11y --strict`) and `/Alt` text
    editing on existing structure elements (engine/CLI/wasm); PdfCraft's full
-   full 32-rule checker and fine-grained semantic tagging (headings/lists/
-   tables/figures per content block) remain open; coarse page-level
-   auto-tagging is available and now also references page annotations
-   (`/StructParent` + `/OBJR`, Widget→Form, Link→Link).
+   full 32-rule checker and fine-grained semantic tagging (lists/tables per
+   content block) remain open; auto-tagging now marks text blocks as
+   `/H1`/`/H2`/`/H3`/`/P` by relative font size, keeps image-only pages
+   `/Figure`, and references page annotations (`/StructParent` + `/OBJR`,
+   Widget→Form, Link→Link).
 6. **XFA application edge cases** — XFA-2e absolute-positioned repeated
    instance pagination, XFA-2f additional Myriad/Minion face-name metric aliases, XFA inline JPEG/PNG/TIFF (tag 34675) embedded ICC profiles are attached as `ImageData.icc`
    (painter) and `/ColorSpace [/ICCBased ...]` (JPEG, PNG and TIFF raster writers); XFA
