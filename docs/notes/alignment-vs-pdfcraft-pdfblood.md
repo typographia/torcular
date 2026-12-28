@@ -109,8 +109,9 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
   list items, code/caption/formula paragraphs and rule/fallback tables.
   `torcular inspect [--look]` provides per-page text/image counts and a
   scanned-page heuristic (OCR itself remains a non-goal); pdfplumber
-  compatibility switches and the per-page-failure exit-code contract remain
-  open.  `torcular text`
+  compatibility switches remain open; extraction now exits 1 when all selected
+  pages fail (per-page failures still warn and continue when at least one page
+  succeeds).  `torcular text`
   accepts a directory (sorted entries, `--jsonl --jobs N` parallel workers
   preserving file order) or `-` (PDF bytes on stdin, excluding `--markdown`);
   `torcular tables -` reads PDF bytes from stdin and `torcular tables <dir> --jsonl`

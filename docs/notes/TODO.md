@@ -995,3 +995,5 @@
 - [x] 无障碍规则扩展至 28 条（2026-12-28）：`structure.rs` 解析 `/A /Summary` 到 `StructureElement.summary`/`A11yNode.summary`；`a11y.rs` 新增 `a11y.table-summary`（Table 缺少 `/Summary`，warning）、`a11y.formula-no-alt`（Formula 无 Alt/ActualText，warning）、`a11y.image-only`（所有页面无文本操作符且有图像操作符，warning）；验证：content a11y 4 tests（score=37 断言更新）、CLI `a11y` 3 tests、`cargo check -p torcular-web --features edit` 通过。
 
 - [x] 无障碍静态规则补齐 32 条（2026-12-28）：`a11y.rs` 新增 `a11y.alt-text-associated`（有 Alt 但元素子树无页面内容）、`a11y.alt-text-hides-annotation`（有 Alt 且子树包含注释对象引用）、`a11y.table-row-placement`（TR 父节点非 Table/THead/TBody/TFoot）、`a11y.table-cell-placement`（TD/TH 父节点非 TR），共 32 条规则；验证：content a11y 4 tests、CLI `a11y` 3 tests 通过。
+
+- [x] 逐页失败退出码（2026-12-28）：`torcular text`（`emit_text_pages` 单页/多页路径）与 `torcular tables` 记录选中页成功/失败数：失败页仍打印 warning 并继续，但当所有选中页均失败时打印 `all N selected page(s) failed` 并 exit 1；全部成功或部分成功维持 exit 0。验证：CLI `cargo check -p torcular-cli`、现有 `tests/tables.rs` 7 tests 与 `tests/tagging.rs` 等通过。
