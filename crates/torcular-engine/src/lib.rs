@@ -419,6 +419,116 @@ impl Document {
         self.save_graph(parsed, base)
     }
 
+    /// Inserts a blank page before the 0-based `before` position (`-1`
+    /// appends), returning the saved bytes and the new page's 1-based number.
+    #[cfg(feature = "edit")]
+    pub fn insert_blank_page(
+        &self,
+        before: i32,
+        width: f64,
+        height: f64,
+        mode: SaveMode,
+    ) -> Result<(Vec<u8>, u32), EngineError> {
+        let mut parsed = self.parsed()?;
+        let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
+        let page = torcular_write::pages::insert_blank_page(&mut parsed, before, width, height)?;
+        let bytes = self.save_graph(parsed, base)?;
+        Ok((bytes, page))
+    }
+
+    /// Appends pages from `source` and returns the saved bytes plus the new
+    /// 1-based page numbers in this document.
+    #[cfg(feature = "edit")]
+    pub fn import_pages(
+        &self,
+        source: &Document,
+        pages: PageSelection,
+        mode: SaveMode,
+    ) -> Result<(Vec<u8>, Vec<u32>), EngineError> {
+        let source_graph = source.parsed()?;
+        let mut parsed = self.parsed()?;
+        let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
+        let imported = torcular_write::pages::import_pages(&mut parsed, &source_graph, pages)?;
+        let bytes = self.save_graph(parsed, base)?;
+        Ok((bytes, imported))
+    }
+
+    /// Replaces `/PageLabels` with explicit per-page labels; an empty list
+    /// removes the tree.
+    #[cfg(feature = "edit")]
+    pub fn set_page_labels(
+        &self,
+        labels: &[String],
+        mode: SaveMode,
+    ) -> Result<Vec<u8>, EngineError> {
+        let mut parsed = self.parsed()?;
+        let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
+        torcular_write::pages::set_page_labels(&mut parsed, labels)?;
+        self.save_graph(parsed, base)
+    }
+
+    /// Sets a page's `/Tabs` order (`R`, `C`, `S`, or the long names).
+    #[cfg(feature = "edit")]
+    pub fn set_page_tab_order(
+        &self,
+        page: u32,
+        order: &str,
+        mode: SaveMode,
+    ) -> Result<Vec<u8>, EngineError> {
+        let mut parsed = self.parsed()?;
+        let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
+        torcular_write::pages::set_page_tab_order(&mut parsed, page, order)?;
+        self.save_graph(parsed, base)
+    }
+
+    /// Sets or removes a page `/AA` JavaScript action (`open`/`close`).
+    #[cfg(feature = "edit")]
+    pub fn set_page_action(
+        &self,
+        page: u32,
+        trigger: &str,
+        script: &str,
+        remove: bool,
+        mode: SaveMode,
+    ) -> Result<Vec<u8>, EngineError> {
+        let index = page.checked_sub(1).ok_or_else(|| {
+            EngineError::new(ErrorKind::Edit)
+                .with_context("page_action")
+                .with_detail("page must be 1-based")
+        })?;
+        let mut parsed = self.parsed()?;
+        let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
+        torcular_write::pages::set_page_action(&mut parsed, index, trigger, script, remove)?;
+        self.save_graph(parsed, base)
+    }
+
+    /// Sets or removes `/Trans`/`/Dur` over the zero-based inclusive range.
+    #[cfg(feature = "edit")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_page_transitions(
+        &self,
+        start: u32,
+        end: u32,
+        remove: bool,
+        duration: f64,
+        transition: &str,
+        trans_duration: f64,
+        mode: SaveMode,
+    ) -> Result<Vec<u8>, EngineError> {
+        let mut parsed = self.parsed()?;
+        let base = (mode == SaveMode::Incremental).then(|| parsed.clone());
+        torcular_write::pages::set_page_transitions(
+            &mut parsed,
+            start,
+            end,
+            remove,
+            duration,
+            transition,
+            trans_duration,
+        )?;
+        self.save_graph(parsed, base)
+    }
+
     /// Extract 1-based pages into a new document.
     #[cfg(feature = "edit")]
     pub fn extract_pages(&self, pages: &[u32]) -> Result<Vec<u8>, EngineError> {
@@ -757,7 +867,7 @@ fn unlock_pubsec_file_key(
 }
 
 #[cfg(feature = "edit")]
-use torcular_write::pages::PageSelection;
+pub use torcular_write::pages::PageSelection;
 
 #[cfg(feature = "edit")]
 #[test]
@@ -1067,6 +1177,93 @@ mod tests {
         assert_eq!(entries[0].page, Some(2));
         assert_eq!(entries[0].style, Some(2));
         assert_eq!(entries[0].color, Some([0.0, 0.0, 1.0]));
+    }
+
+    #[cfg(feature = "edit")]
+    #[test]
+    fn page_insert_import_and_properties_round_trip() {
+        let document = Document::open(two_page_pdf()).expect("opens");
+        let (saved, page) = document
+            .insert_blank_page(0, 300.0, 400.0, SaveMode::Full)
+            .expect("inserts blank page");
+        assert_eq!(page, 1);
+        assert_eq!(Document::open(saved).unwrap().page_count(), 3);
+
+        let other = Document::open(two_page_pdf()).expect("opens source");
+        let (saved, imported) = document
+            .import_pages(&other, PageSelection::Indices(vec![1, 2]), SaveMode::Incremental)
+            .expect("imports pages");
+        assert_eq!(imported, vec![3, 4]);
+        let reopened = Document::open(saved).expect("reopens");
+        assert_eq!(reopened.page_count(), 4);
+
+        let labeled = reopened
+            .set_page_labels(
+                &[
+                    "Cover".to_string(),
+                    "1".to_string(),
+                    "2".to_string(),
+                    "3".to_string(),
+                ],
+                SaveMode::Full,
+            )
+            .expect("labels");
+        let labels = Document::open(labeled)
+            .unwrap()
+            .page_labels()
+            .unwrap();
+        assert_eq!(labels[0].label, "Cover");
+        assert_eq!(labels[3].label, "3");
+        assert_eq!(labels.len(), 4);
+
+        let tabbed = document
+            .set_page_tab_order(2, "R", SaveMode::Full)
+            .expect("tab order");
+        let parsed = Document::open(tabbed).unwrap();
+        let page_two = parsed.parsed().unwrap().get_pages()[&2];
+        assert_eq!(
+            parsed
+                .parsed()
+                .unwrap()
+                .get_dictionary(page_two)
+                .unwrap()
+                .get(b"Tabs")
+                .unwrap()
+                .as_name()
+                .unwrap(),
+            b"R"
+        );
+
+        let acted = document
+            .set_page_action(1, "open", "app.alert(1)", false, SaveMode::Full)
+            .expect("page action");
+        let parsed = Document::open(acted).unwrap();
+        let graph = parsed.parsed().unwrap();
+        let page_one = graph.get_pages()[&1];
+        let page = graph.get_dictionary(page_one).unwrap().clone();
+        let aa = page.get_deref(b"AA", &graph).unwrap();
+        let open = aa.as_dict().unwrap().get_deref(b"O", &graph).unwrap();
+        assert_eq!(
+            open.as_dict().unwrap().get(b"S").unwrap().as_name().unwrap(),
+            b"JavaScript"
+        );
+
+        let transitioned = document
+            .set_page_transitions(0, 0, false, 5.0, "Dissolve", 1.0, SaveMode::Full)
+            .expect("transitions");
+        let parsed = Document::open(transitioned).unwrap();
+        let page_one = parsed.parsed().unwrap().get_pages()[&1];
+        let page = parsed.parsed().unwrap().get_dictionary(page_one).unwrap().clone();
+        assert!(page.get(b"Trans").is_ok());
+        assert!(page.get(b"Dur").is_ok());
+        let removed = parsed
+            .set_page_transitions(0, 0, true, -1.0, "Dissolve", 1.0, SaveMode::Full)
+            .expect("removes transitions");
+        let parsed = Document::open(removed).unwrap();
+        let page_one = parsed.parsed().unwrap().get_pages()[&1];
+        let page = parsed.parsed().unwrap().get_dictionary(page_one).unwrap().clone();
+        assert!(page.get(b"Trans").is_err());
+        assert!(page.get(b"Dur").is_err());
     }
 
     #[cfg(feature = "edit")]

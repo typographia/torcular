@@ -14,8 +14,8 @@ cargo test -p torcular-write --features edit --quiet --lib
 cargo test -p torcular-engine --features edit --quiet --lib
 cargo test -p torcular-web --features edit --quiet --lib
 cargo test -p torcular-cli --features edit --quiet \
-  --test preflight_optimize --test annotate --test pages --test signatures \
-  --test outline --test attachments
+  --test preflight_optimize --test annotate --test pages --test pages_edit \
+  --test signatures --test outline --test attachments
 
 echo "== edit: default build hides edit commands"
 cargo build -p torcular-cli --quiet
