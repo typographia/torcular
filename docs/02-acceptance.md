@@ -450,3 +450,20 @@ cannot reopen.  Page count and every page box must be unchanged.
 A release is blocked by any T1–T4 failure that is not a named, explained
 reference defect.  T3 is advisory for font-substitution cases; T1/T2 still
 apply.
+
+## Edit gate (A13 / T13)
+
+`tools/edit-gates.sh` is the consolidated optional-`edit` gate.  It runs the
+`torcular-write`, `torcular-engine`, `torcular-web` and targeted `torcular-cli`
+integration tests with `--features edit`, verifies that the default CLI build
+hides `annotate`/`pages`/`redact`/`preflight`/`optimize`/`signatures --sign`
+with the explicit feature error, and (when `tools/oracle/pdfium-dump` is
+present) renders a writer-generated annotation appearance document through
+both engines and requires MAE <= 0.001 (`tools/pixel-diff.py`).  The
+`preflight_optimize` integration suite inside the gate covers the preflight
+fixture oracle, optimize no-growth/compaction, optimize render byte-parity on
+`tricky.pdf`, and linearized-output hint/parse checks.
+
+Current run: all tests pass, default-build feature errors exit 2, generated
+annotation appearances vs pdfium mean absolute error 0.000014 (0.004/255) —
+PASS.
