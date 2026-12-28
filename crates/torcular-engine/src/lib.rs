@@ -20,6 +20,8 @@ pub use torcular_write::edit::SaveMode;
 #[cfg(feature = "edit")]
 pub use torcular_write::attachments::{Attachment as AttachmentEdit, AttachmentEditReport};
 #[cfg(feature = "edit")]
+pub use torcular_write::field_spec::FormEditReport;
+#[cfg(feature = "edit")]
 pub use torcular_write::metadata::InfoEdits;
 #[cfg(feature = "edit")]
 pub use torcular_write::optimize::{OptimizeOptions, OptimizeReport};
@@ -348,6 +350,24 @@ impl Document {
             .map_err(|error| {
                 EngineError::new(ErrorKind::Edit)
                     .with_context("fill_forms")
+                    .with_detail(error.to_string())
+            })
+    }
+
+    /// Applies a JSON form-field edit spec (`fields` mutations + `values`)
+    /// and returns the saved bytes plus counts.  `flatten` bakes the fields
+    /// into page content.
+    #[cfg(feature = "edit")]
+    pub fn edit_form_spec(
+        &self,
+        spec: &serde_json::Value,
+        flatten: bool,
+        incremental: bool,
+    ) -> Result<(Vec<u8>, FormEditReport), EngineError> {
+        torcular_write::field_spec::write_with_form_spec(self.file()?, spec, flatten, incremental)
+            .map_err(|error| {
+                EngineError::new(ErrorKind::Edit)
+                    .with_context("edit_form_spec")
                     .with_detail(error.to_string())
             })
     }
@@ -1096,6 +1116,50 @@ mod tests {
         bytes
     }
 
+    #[cfg(feature = "edit")]
+    fn form_pdf() -> Vec<u8> {
+        let mut document = LopdfDocument::new();
+        let pages_id = document.new_object_id();
+        let field = document.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Widget",
+            "FT" => "Tx",
+            "T" => Object::string_literal("note"),
+            "V" => Object::string_literal("old"),
+            "Rect" => vec![10.into(), 10.into(), 110.into(), 30.into()],
+            "P" => Object::Reference(pages_id),
+        });
+        let content = document.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let page = document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => Object::Reference(content),
+            "Annots" => vec![Object::Reference(field)],
+        });
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page)],
+                "Count" => 1,
+            }),
+        );
+        let acro = document.add_object(dictionary! {
+            "Fields" => vec![Object::Reference(field)],
+            "DA" => Object::string_literal("/Helv 12 Tf 0 g"),
+        });
+        let catalog = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => Object::Reference(pages_id),
+            "AcroForm" => Object::Reference(acro),
+        });
+        document.trailer.set("Root", Object::Reference(catalog));
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("writes");
+        bytes
+    }
+
     #[test]
     fn opens_and_reports_pages_and_metadata() {
         let document = Document::open(two_page_pdf()).expect("opens");
@@ -1177,6 +1241,36 @@ mod tests {
         assert_eq!(entries[0].page, Some(2));
         assert_eq!(entries[0].style, Some(2));
         assert_eq!(entries[0].color, Some([0.0, 0.0, 1.0]));
+    }
+
+    #[cfg(feature = "edit")]
+    #[test]
+    fn form_spec_edits_fields_and_values_through_the_facade() {
+        let document = Document::open(form_pdf()).expect("opens");
+        let spec = serde_json::json!({
+            "fields": [
+                {"name": "note", "flags": 0, "user_name": "Note"},
+                {"name": "fresh", "add_field": {"field_type": "text", "page": 0,
+                    "rect": [20, 40, 220, 70]}, "flags": 0}
+            ],
+            "values": {"note": "updated"}
+        });
+        let (saved, report) = document.edit_form_spec(&spec, false, true).expect("edit");
+        assert_eq!(report.fields, 2);
+        assert_eq!(report.added, 1);
+        assert_eq!(report.values, 1);
+        let reopened = Document::open(saved).expect("reopens");
+        let fields = reopened.form_fields().expect("fields");
+        let note = fields.iter().find(|field| field.name == "note").unwrap();
+        assert_eq!(note.value.as_deref(), Some("updated"));
+        assert_eq!(note.user_name.as_deref(), Some("Note"));
+        assert!(fields.iter().any(|field| field.name == "fresh"));
+
+        let remove = serde_json::json!([{"name": "note", "remove_field": true}]);
+        let (saved, report) = reopened.edit_form_spec(&remove, false, false).expect("remove");
+        assert_eq!(report.removed, 1);
+        let remaining = Document::open(saved).unwrap().form_fields().unwrap();
+        assert!(remaining.iter().all(|field| field.name != "note"));
     }
 
     #[cfg(feature = "edit")]

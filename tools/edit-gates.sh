@@ -15,7 +15,7 @@ cargo test -p torcular-engine --features edit --quiet --lib
 cargo test -p torcular-web --features edit --quiet --lib
 cargo test -p torcular-cli --features edit --quiet \
   --test preflight_optimize --test annotate --test pages --test pages_edit \
-  --test signatures --test outline --test attachments
+  --test signatures --test outline --test attachments --test forms_edit
 
 echo "== edit: default build hides edit commands"
 cargo build -p torcular-cli --quiet
@@ -44,6 +44,14 @@ status=$?
 set -e
 if [ "$status" -ne 2 ] || ! grep -q 'built without `edit` feature' <<<"$output"; then
   echo "edit-gates: default build exposed attachments --add (status $status): $output" >&2
+  exit 1
+fi
+set +e
+output="$("$BIN" forms /nonexistent-edit-gate.pdf --edit spec.json --out out.pdf 2>&1)"
+status=$?
+set -e
+if [ "$status" -ne 2 ] || ! grep -q 'built without `edit` feature' <<<"$output"; then
+  echo "edit-gates: default build exposed forms --edit (status $status): $output" >&2
   exit 1
 fi
 
