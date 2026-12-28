@@ -1037,3 +1037,5 @@
 - [x] wasm/SDK 签名验证暴露完整 LTV 状态（2026-12-28）：`verify_signatures*` 每个 `SignatureInfo` 新增 `timestampTime`、`ltvLevel`（B-B/B-T/B-LT/B-LTA/invalid）、`ltvReady`、`dssPresent`、`archiveChainValid`、`archiveCoversSignature`，与 CLI LTV 判定一致；SDK `torcular.d.ts` 同步。验证：`cargo check -p torcular-web --target wasm32-unknown-unknown`、`sdk-consistency` OK（194/163）。
 
 - [x] 自动打标语义标题/段落（2026-12-28）：`tagging.rs` 对页面内容流按 `BT…ET` 文本块重写为带 `/H1`/`/H2`/`/H3`/`/P` 标记内容（按相对正文主字号比例判定，正文主字号按 show 操作计数取众数），页面元素作为容器持有子结构元素并映射 `/ParentTree` 各 MCID；无文本页仍保持前缀/后缀包裹，原始流语义不变；新增 `auto_tag_marks_headings_and_paragraphs_as_semantic_elements` 测试验证 H1/P 角色、MCID 标记与 a11y。验证：write tagging 7 tests、CLI tagging 2 tests、perf-lint 0。
+
+- [x] 自动打标列表语义（2026-12-28）：`rewrite_text_blocks` 提取文本块内 `Tj`/`TJ`/`'`/`"` 字符串，识别项目符号与数字编号列表项，将连续列表项重写为 `/LBody` 标记内容并在结构树生成 `/L → /LI → /LBody` 嵌套（`/ParentTree` 各 MCID 指向 LBody），与标题/段落同级；新增 `auto_tag_groups_list_items_under_list_and_lbody` 测试。验证：write tagging 8 tests、CLI tagging 2 tests、perf-lint 0。
