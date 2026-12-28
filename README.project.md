@@ -184,10 +184,14 @@ cargo run -p torcular-cli -- translate sample.pdf out.pdf --map map.json --in-pl
 cargo run -p torcular-cli -- translate signed.pdf out.pdf --map map.json --in-place \
   --incremental
 
-# wasm / browser adapter (release: debug wasm can exceed wasm-bindgen limits)
-cargo build -p torcular-web --target wasm32-unknown-unknown --release
+# wasm / browser adapter (wasm-size: release LTO/strip + opt-level z for the
+# shipped bundle; debug wasm can exceed wasm-bindgen limits). Use --release for
+# speed benchmarks.
+cargo build -p torcular-web --target wasm32-unknown-unknown --profile wasm-size
 wasm-bindgen --target web --out-dir pkg \
-  target/wasm32-unknown-unknown/release/torcular_web.wasm
+  target/wasm32-unknown-unknown/wasm-size/torcular_web.wasm
+# Optional browser-runtime feature: --features js-browser executes AcroForm/XFA
+# JavaScript through the host realm's indirect eval instead of QuickJS/host callback.
 
 # Browser streaming ingest (examples/loader.js): JS reads the File or HTTP
 # ranges, the wasm PdfLoader assembles them, parsing happens in finish().

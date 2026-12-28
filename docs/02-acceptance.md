@@ -230,6 +230,7 @@ tools/with-memory-limit.sh cargo test -p torcular-js --features qjs
 tools/with-memory-limit.sh cargo test -p torcular-xfa
 tools/with-memory-limit.sh cargo build -p torcular-js --features qjs --target wasm32-unknown-unknown
 tools/with-memory-limit.sh cargo build -p torcular-web --features js-qjs --target wasm32-unknown-unknown
+tools/with-memory-limit.sh cargo build -p torcular-web --features js-browser --target wasm32-unknown-unknown
 tools/with-memory-limit.sh cargo run -p torcular-cli --features js-qjs -- \
     js ../refs/engines/pdfium/testing/resources/merged_field_actions.pdf
 ```
@@ -240,7 +241,11 @@ browser-hosted path is exercised in headless Chrome against
 `merged_field_actions.pdf`: the callback must receive the generated program,
 its completion value must come back through `run_field_action`, and clearing
 the provider must report "no JavaScript provider is configured".  The
-`js-qjs` build adds an `env.__rquickjs_host_now_us` import on
+`js-browser` wasm feature replaces the host callback (unless one is installed)
+with the browser page/worker JS runtime via indirect `eval` of the generated
+self-contained program; it needs CSP `unsafe-eval` and untrusted documents
+should still run in an isolated worker with resource limits.  The `js-qjs`
+build adds an `env.__rquickjs_host_now_us` import on
 `wasm32-unknown-unknown` that the embedder must supply.
 
 Every corpus gate runs under `tools/with-memory-limit.sh` (1.5 GiB RAM, no

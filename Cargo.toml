@@ -84,7 +84,7 @@ strip = true
 
 [profile.wasm-size]
 inherits = "release"
-opt-level = "s"
+opt-level = "z"
 
 [profile.dev.package.tiny-skia]
 overflow-checks = false

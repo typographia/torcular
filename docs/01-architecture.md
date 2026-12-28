@@ -175,6 +175,8 @@ be required by the wasm core build.
 
 - `torcular-js` exposes a small `JsEngine` trait.  The first implementation is
   QuickJS through `rquickjs` (`js-qjs`, native and a wasm-compiled QuickJS).
+  The wasm adapter can instead delegate to the host realm via `set_js_provider`
+  or the opt-in `js-browser` feature (indirect `eval` through `js_sys`).
   A pure-Rust engine such as Boa can fill the same trait for builds that cannot
   link C.  The sandbox has no filesystem, network, DOM or host object access;
   only an explicit `app`/`this` allowlist, memory limits and a time budget.

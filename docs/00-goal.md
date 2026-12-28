@@ -61,14 +61,14 @@ and a wasm build.
 | Editing (optional `edit` build feature) | PdfCraft-aligned editing library, off by default: edit transaction/snapshot and incremental save, page-tree organisation (import/merge/split/extract/delete/rotate/reorder), annotation model/authoring/AP regeneration, AcroForm fill/flatten/field editing, content mutation, redaction, metadata/XMP/attachments/XFDF write, signature creation, optimize and preflight/audit. No editor UI. |
 | Translation | overlay, in-place and reflow modes; fit and collision metrics |
 | Platform | native Linux/Windows and wasm32; macOS explicitly unsupported; no C toolchain in the core; no global state; web adapters for Canvas2D, WebGL2 and later WebGPU |
-| Optional semantics | sandboxed PDF JavaScript through QuickJS (`js-qjs`), XFA (`xfa`, static first and bounded dynamic FormCalc/scripts), and the editing library (`edit`); all off by default and outside the core. `edit` is independent of `js-qjs`/`xfa` and never enables them implicitly. |
+| Optional semantics | sandboxed PDF JavaScript through QuickJS (`js-qjs`) or the host/browser runtime (`js-browser` on wasm; `set_js_provider`), XFA (`xfa`, static first and bounded dynamic FormCalc/scripts), and the editing library (`edit`); all off by default and outside the core. `edit` is independent of `js-qjs`/`js-browser`/`xfa` and never enables them implicitly. |
 | Canonical output | deterministic raster output and, as a long-term goal, byte-identical PNG/display-list output from a canonical backend |
 
 ## Out of scope (deliberately, for now)
 
 | Area | Why |
 |---|---|
-| JavaScript in the default build | The default reader must not run arbitrary JS.  The optional `js-qjs` feature runs a sandboxed QuickJS with no network, filesystem or DOM access. |
+| JavaScript in the default build | The default reader must not run arbitrary JS.  The optional `js-qjs` feature runs a sandboxed QuickJS with no network, filesystem or DOM access; the opt-in `js-browser` wasm feature delegates to the embedder's JS realm and requires an isolated worker/CSP for untrusted files. |
 | XFA in the default build | XFA is a separate XML UI stack.  The optional `xfa` feature starts with read-only rendering of static XFA packets; dynamic XFA editing is not promised. |
 | 3D annotations, movies, sound | Not needed for page rendering. |
 | OCR | A separate pipeline.  The engine consumes the text layer; OCR produces one. |

@@ -12,11 +12,13 @@ cd "$(dirname "$0")/.."
 cargo check -p torcular-web --target wasm32-unknown-unknown
 
 if [ "${1:-}" = "--bundle" ]; then
-    cargo build -p torcular-web --target wasm32-unknown-unknown --release
+    # `wasm-size` inherits release (LTO, strip, panic=abort) with opt-level z.
+    # It produces the shipped browser bundle; --release stays for benchmarks.
+    cargo build -p torcular-web --target wasm32-unknown-unknown --profile wasm-size
     out=target/wasm-bindgen-check
     rm -rf "$out"
     wasm-bindgen --target web --keep-lld-exports --out-dir "$out" \
-        target/wasm32-unknown-unknown/release/torcular_web.wasm
+        target/wasm32-unknown-unknown/wasm-size/torcular_web.wasm
     test -s "$out/torcular_web.js"
     test -s "$out/torcular_web_bg.wasm"
     # wasm-bindgen leaves the module at cargo's release size; -Oz removes
@@ -37,9 +39,9 @@ if [ "${1:-}" = "--bundle" ]; then
             --enable-sign-ext \
             --enable-multivalue \
             --enable-reference-types \
-            "$level" "$out/torcular_web_bg.wasm" -o "$out/torcular_web_bg.wasm.opt"
+            "$level" --converge "$out/torcular_web_bg.wasm" -o "$out/torcular_web_bg.wasm.opt"
         mv "$out/torcular_web_bg.wasm.opt" "$out/torcular_web_bg.wasm"
-        echo "wasm-opt ($level): $(du -h "$out/torcular_web_bg.wasm" | cut -f1)"
+        echo "wasm-opt ($level --converge): $(du -h "$out/torcular_web_bg.wasm" | cut -f1)"
     fi
     bytes=$(stat -c '%s' "$out/torcular_web_bg.wasm")
     budget=${TORCULAR_WASM_MAX_BYTES:-17000000}
