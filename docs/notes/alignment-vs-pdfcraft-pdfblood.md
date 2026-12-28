@@ -82,9 +82,9 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    full 32-rule checker and fine-grained semantic tagging (tables per
    content block) remain open; auto-tagging now marks text blocks as
    `/H1`/`/H2`/`/H3`/`/P` by relative font size, groups bullet/numbered list
-   items under `/L → /LI → /LBody`, keeps image-only pages `/Figure`, and
-   references page annotations (`/StructParent` + `/OBJR`, Widget→Form,
-   Link→Link).
+   items under `/L → /LI → /LBody`, tags image `Do`/`BI` ops on text pages as
+   `/Figure` while keeping image-only pages coarse `/Figure`, and references
+   page annotations (`/StructParent` + `/OBJR`, Widget→Form, Link→Link).
 6. **XFA application edge cases** — XFA-2e absolute-positioned repeated
    instance pagination, XFA-2f additional Myriad/Minion face-name metric aliases, XFA inline JPEG/PNG/TIFF (tag 34675) embedded ICC profiles are attached as `ImageData.icc`
    (painter) and `/ColorSpace [/ICCBased ...]` (JPEG, PNG and TIFF raster writers); XFA
