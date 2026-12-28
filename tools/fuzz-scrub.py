@@ -72,8 +72,62 @@ def _blank_hex(data: bytes, start: int, end: int) -> bytes:
     return bytes(out)
 
 
+def _scrub_xmp_region(region: bytes) -> bytes:
+    out = bytearray(region)
+    index = 0
+    while index < len(out):
+        if out[index] != 0x3E:
+            index += 1
+            continue
+        close = out.find(b"<", index + 1)
+        if close == -1:
+            break
+        for position in range(index + 1, close):
+            byte = out[position]
+            if byte not in b" \t\r\n":
+                out[position] = ord("x")
+        index = close
+    # Blank quoted attribute values (for example xmp:CreatorTool="Alice").
+    import re
+    pattern = re.compile(rb'([A-Za-z_][A-Za-z0-9_.:-]*\s*=\s*["\'])([^"\']*)(["\'])')
+    def blank(match: re.Match[bytes]) -> bytes:
+        return match.group(1) + b"x" * len(match.group(2)) + match.group(3)
+    return pattern.sub(blank, bytes(out))
+
+
+def scrub_xmp(data: bytes) -> tuple[bytes, int]:
+    count = 0
+    for start_marker, end_marker in (
+        (b"<?xpacket begin", b"<?xpacket end"),
+        (b"<x:xmpmeta", b"</x:xmpmeta>"),
+    ):
+        position = 0
+        while True:
+            start = data.find(start_marker, position)
+            if start == -1:
+                break
+            end = data.find(end_marker, start)
+            if end == -1:
+                end = min(len(data), start + 1_048_576)
+            else:
+                end += len(end_marker)
+            # Stop before a binary stream that happens to share the marker.
+            region = data[start:end]
+            if b"endstream" in region:
+                position = start + len(start_marker)
+                continue
+            scrubbed = _scrub_xmp_region(region)
+            if scrubbed != region:
+                data = data[:start] + scrubbed + data[end:]
+                count += 1
+            position = end
+    return data, count
+
+
 def scrub(data: bytes) -> tuple[bytes, int]:
     count = 0
+    data, xmp_count = scrub_xmp(data)
+    count += xmp_count
     for key in KEYS:
         position = 0
         while True:

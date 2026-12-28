@@ -44,10 +44,10 @@ fail 全部机制命名登记）；fuzz 18×15min 全绿（548MB 语料）；was
   宿主需安装 timer 并累计 ≥100 小时运行记录（当前 4.5h），这是部署运行
   指标而非仓库代码缺口。
 - [x] 语料回流管道（2026-12-28）：`tools/fuzz-intake.sh` 先 replay 校验，
-  经 `tools/fuzz-scrub.py` 对 `/Info` 常见字段的字面量/十六进制字符串做
-  等长脱敏（保持 xref 偏移/流长度/结构路径），再次 replay 脱敏副本，最后
-  按 SHA-256 写入 `fuzz/corpus/<target>/` 与 `fuzz/regressions/<target>/`；
-  XMP/附件内容脱敏仍由宿主按需处理。
+  经 `tools/fuzz-scrub.py` 对 `/Info` 常见字段的字面量/十六进制字符串及
+  未压缩 XMP 文本/属性值做等长脱敏（保持 xref 偏移/流长度/结构路径），
+  再次 replay 脱敏副本，最后按 SHA-256 写入 `fuzz/corpus/<target>/` 与
+  `fuzz/regressions/<target>/`；压缩流内 XMP 与附件载荷脱敏仍由宿主按需处理。
 
 ## P2 — 正确性残差（登记在案，均非阻塞）
 
