@@ -991,3 +991,5 @@
 - [x] 无障碍规则扩展至 22 条（2026-12-28）：新增 `a11y.permission-flag`（加密文档权限未授予 accessibility extraction 标志，warning）与 `a11y.navigation-links`（Link 注释无 `/A` 与 `/Dest`，warning，按页）；验证：content a11y 4 tests（更新规则码与 score=47 断言）、CLI `a11y` 3 tests 通过。
 
 - [x] 无障碍规则扩展至 25 条（2026-12-28）：新增 `a11y.tagged-content`（结构树无任何 MCID 内容引用，warning）并按注释类型细分未打标警告为 `a11y.tagged-form-fields`（Widget，role Form）、`a11y.tagged-multimedia`（Movie/Sound/Screen/RichMedia）与 `a11y.annotation-untagged`（其余）；验证：content a11y 4 tests（更新规则码与 score=42 断言）、CLI `a11y` 3 tests 通过。
+
+- [x] 无障碍规则扩展至 28 条（2026-12-28）：`structure.rs` 解析 `/A /Summary` 到 `StructureElement.summary`/`A11yNode.summary`；`a11y.rs` 新增 `a11y.table-summary`（Table 缺少 `/Summary`，warning）、`a11y.formula-no-alt`（Formula 无 Alt/ActualText，warning）、`a11y.image-only`（所有页面无文本操作符且有图像操作符，warning）；验证：content a11y 4 tests（score=37 断言更新）、CLI `a11y` 3 tests、`cargo check -p torcular-web --features edit` 通过。
