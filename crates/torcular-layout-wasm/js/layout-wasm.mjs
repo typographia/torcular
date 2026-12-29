@@ -260,6 +260,9 @@ export async function createLayoutEngine(options = {}) {
       tl_webgl2_self_attention(paramsPtr) {
         return webgl2.selfAttention(paramsPtr);
       },
+      tl_webgl2_s2r_closure(adjPtr, n, outPtr) {
+        return webgl2.s2rClosure(adjPtr, n, outPtr);
+      },
       tl_webgl2_depthwise(
         inputPtr,
         channels,

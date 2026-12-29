@@ -1722,15 +1722,20 @@ fn s2r_fusion(relative: &[f32], successor: &[f32], weight: f32) -> Vec<f32> {
             adjacency[i * n + j] /= denom;
         }
     }
-    let mut closure = adjacency.clone();
-    let mut power = adjacency.clone();
-    for _ in 0..2 {
-        let next = matmul(&adjacency, n, n, &power, n);
-        power = next.iter().map(|v| v * 0.5).collect();
-        for i in 0..n * n {
-            closure[i] += power[i];
+    let closure = if let Some(computed) = s2r_closure_gpu(&adjacency, n) {
+        computed
+    } else {
+        let mut closure = adjacency.clone();
+        let mut power = adjacency.clone();
+        for _ in 0..2 {
+            let next = matmul(&adjacency, n, n, &power, n);
+            power = next.iter().map(|v| v * 0.5).collect();
+            for i in 0..n * n {
+                closure[i] += power[i];
+            }
         }
-    }
+        closure
+    };
     let mut out = vec![0.0f32; n * n];
     for i in 0..n {
         for j in 0..n {

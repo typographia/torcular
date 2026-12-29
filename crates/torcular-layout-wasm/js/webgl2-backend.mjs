@@ -1240,6 +1240,35 @@ void main() {
   o = texelFetch(uNorm, ivec2(fc.x, idx), 0);
 }`;
 
+const S2R_CLOSURE_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uA;
+uniform sampler2D uB;
+uniform int uK4;
+uniform int uMode;
+out vec4 o;
+void main() {
+  ivec2 fc = ivec2(gl_FragCoord.xy);
+  vec4 acc = vec4(0.0);
+  for (int kg = 0; kg < uK4; ++kg) {
+    vec4 a = texelFetch(uA, ivec2(kg, fc.y), 0);
+    vec4 b0 = texelFetch(uB, ivec2(fc.x, kg * 4), 0);
+    vec4 b1 = texelFetch(uB, ivec2(fc.x, kg * 4 + 1), 0);
+    vec4 b2 = texelFetch(uB, ivec2(fc.x, kg * 4 + 2), 0);
+    vec4 b3 = texelFetch(uB, ivec2(fc.x, kg * 4 + 3), 0);
+    acc += a.x * b0 + a.y * b1 + a.z * b2 + a.w * b3;
+  }
+  if (uMode == 1) {
+    vec4 arow = texelFetch(uA, ivec2(fc.x, fc.y), 0);
+    vec4 brow = texelFetch(uB, ivec2(fc.x, fc.y), 0);
+    o = arow + 0.5 * brow + 0.25 * acc;
+  } else {
+    o = acc;
+  }
+}`;
+
 function createContext() {
   try {
     let canvas = null;
@@ -1350,7 +1379,7 @@ export function createWebGL2Backend(options = {}) {
     pinSeq: 0,
     vao: null,
     glInfo: null,
-    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, msG: 0, msB: 0, msP: 0, msC: 0, msH: 0, msD2: 0, msD: 0, msV: 0, msS: 0, msM: 0, msT: 0, ok1: 0, ok3: 0, okL: 0, okG: 0, okB: 0, okP: 0, okC: 0, okH: 0, okD2: 0, okD: 0, okV: 0, okS: 0, okM: 0, okT: 0 },
+    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, msG: 0, msB: 0, msP: 0, msC: 0, msH: 0, msD2: 0, msD: 0, msV: 0, msS: 0, msM: 0, msT: 0, msR: 0, ok1: 0, ok3: 0, okL: 0, okG: 0, okB: 0, okP: 0, okC: 0, okH: 0, okD2: 0, okD: 0, okV: 0, okS: 0, okM: 0, okT: 0, okR: 0 },
     lastError: null,
     texPool: new Map(),
     inputPool: new Map(),
@@ -1430,6 +1459,7 @@ export function createWebGL2Backend(options = {}) {
       const lnNorm = link(gl, VERT_SRC, LN_NORM_SRC);
       const scoreMax = link(gl, VERT_SRC, SCORE_MAX_SRC);
       const gather = link(gl, VERT_SRC, GATHER_ROWS_SRC);
+      const s2rClosure = link(gl, VERT_SRC, S2R_CLOSURE_SRC);
       gl.useProgram(conv);
       gl.uniform1i(uniformLocation(gl, conv, 'uWeights'), 0);
       gl.uniform1i(uniformLocation(gl, conv, 'uInput'), 1);
@@ -1533,6 +1563,9 @@ export function createWebGL2Backend(options = {}) {
       gl.useProgram(gather);
       gl.uniform1i(uniformLocation(gl, gather, 'uNorm'), 0);
       gl.uniform1i(uniformLocation(gl, gather, 'uIdx'), 1);
+      gl.useProgram(s2rClosure);
+      gl.uniform1i(uniformLocation(gl, s2rClosure, 'uA'), 0);
+      gl.uniform1i(uniformLocation(gl, s2rClosure, 'uB'), 1);
       state.conv = conv;
       state.conv3 = conv3;
       state.convGen = convGen;
@@ -1559,6 +1592,7 @@ export function createWebGL2Backend(options = {}) {
       state.lnNorm = lnNorm;
       state.scoreMax = scoreMax;
       state.gather = gather;
+      state.s2rClosure = s2rClosure;
       state.vao = gl.createVertexArray();
       state.fb1 = gl.createFramebuffer();
       state.fb2 = gl.createFramebuffer();
@@ -4951,6 +4985,109 @@ export function createWebGL2Backend(options = {}) {
     }
   }
 
+  function runS2rClosure(adjPtr, n, outPtr) {
+    state.stats.calls += 1;
+    const t0 = performance.now();
+    if (!state.enabled && !init()) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (!state.memory) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (n <= 0 || n % 4 !== 0) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const wN = n / 4;
+    if (wN > state.maxTex || n > state.maxTex) {
+      state.stats.fallback += 1;
+      state.lastError = `texture-limit-s2r n=${n}`;
+      return 0;
+    }
+    const gl = state.gl;
+    const prevFp32 = state.fp32;
+    state.fp32 = true;
+    let texA = null;
+    let texA2 = null;
+    let texOut = null;
+    try {
+      const adj = new Float32Array(state.memory.buffer, adjPtr, n * n);
+      texA = acquireInput(wN, n, adj);
+      texA2 = acquireTarget(wN, n);
+      texOut = acquireTarget(wN, n);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(true, true, true, true);
+      gl.bindVertexArray(state.vao);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      gl.useProgram(state.s2rClosure);
+      gl.uniform1i(uniformLocation(gl, state.s2rClosure, 'uK4'), wN);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, texA);
+      gl.viewport(0, 0, wN, n);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        texA2,
+        0,
+      );
+      if (!state.fboChecked) {
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          throw new Error('framebuffer-incomplete-s2r');
+        }
+      }
+      gl.uniform1i(uniformLocation(gl, state.s2rClosure, 'uMode'), 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, texA);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        texOut,
+        0,
+      );
+      if (!state.fboChecked) {
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          throw new Error('framebuffer-incomplete-s2r-out');
+        }
+        state.fboChecked = true;
+      }
+      gl.uniform1i(uniformLocation(gl, state.s2rClosure, 'uMode'), 1);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, texA2);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      readMatrixOut(texOut, wN, n, n, outPtr);
+      state.fp32 = prevFp32;
+      releaseInput(wN, n, texA);
+      releaseTarget(wN, n, texA2);
+      releaseTarget(wN, n, texOut);
+      texA = null;
+      texA2 = null;
+      texOut = null;
+      state.stats.ok += 1;
+      state.stats.okR += 1;
+      state.stats.msR += performance.now() - t0;
+      return 1;
+    } catch (error) {
+      state.enabled = false;
+      state.stats.fallback += 1;
+      state.stats.errors += 1;
+      state.reason = String(error && error.message ? error.message : error);
+      state.fp32 = prevFp32;
+      if (texA) releaseInput(wN, n, texA);
+      if (texA2) releaseTarget(wN, n, texA2);
+      if (texOut) releaseTarget(wN, n, texOut);
+      return 0;
+    }
+  }
+
   function runCspBlock(paramsPtr) {
     state.stats.calls += 1;
     const t0 = performance.now();
@@ -7176,6 +7313,9 @@ export function createWebGL2Backend(options = {}) {
     },
     selfAttention(paramsPtr) {
       return runSelfAttention(paramsPtr);
+    },
+    s2rClosure(adjPtr, n, outPtr) {
+      return runS2rClosure(adjPtr, n, outPtr);
     },
     pinEncoderMatrix(inputPtr, tokens, cols) {
       return pinEncoderMatrix(inputPtr, tokens, cols);

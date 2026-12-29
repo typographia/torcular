@@ -57,6 +57,7 @@ extern "C" {
     fn tl_webgl2_pin_encoder(input: *const f32, tokens: usize, cols: usize) -> i32;
     fn tl_webgl2_unpin_encoder(handle: i32);
     fn tl_webgl2_sample_value(params: *const usize) -> i32;
+    fn tl_webgl2_s2r_closure(adjacency: *const f32, n: usize, output: *mut f32) -> i32;
     fn tl_webgl2_self_attention(params: *const usize) -> i32;
     fn tl_webgl2_depthwise(
         input: *const f32,
@@ -4041,6 +4042,32 @@ pub fn softmax_row(row: &mut [f32]) {
     let inv = 1.0 / sum;
     for v in row.iter_mut() {
         *v *= inv;
+    }
+}
+
+pub fn s2r_closure_gpu(adjacency: &[f32], n: usize) -> Option<Vec<f32>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if n == 0 || n % 4 != 0 || adjacency.len() != n * n {
+            return None;
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        let mut output = uninit_output(n * n);
+        let ok = unsafe {
+            tl_webgl2_s2r_closure(adjacency.as_ptr(), n, output.as_mut_ptr() as *mut f32)
+        };
+        return if ok == 1 {
+            Some(unsafe { assume_written(output) })
+        } else {
+            None
+        };
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (adjacency, n);
+        None
     }
 }
 
