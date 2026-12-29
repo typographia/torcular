@@ -796,6 +796,7 @@ impl LayoutModel {
         let tokens = self.aifi.forward(tokens, ah * aw, ac, ah, aw);
         maps[2].0 = flat_tokens_to_nchw(&tokens, ac, ah, aw);
 
+        let mut pre_projected: [Option<(Vec<f32>, usize, usize, usize)>; 3] = [None, None, None];
         let mut fpn: Vec<(Vec<f32>, usize, usize, usize)> = vec![maps[2].clone()];
         for idx in 0..2 {
             let backbone_idx = 1 - idx;
@@ -809,7 +810,22 @@ impl LayoutModel {
             if (*bh, *bw) != (up_h, up_w) {
                 panic!("unexpected layout feature shape {bh}x{bw} vs {up_h}x{up_w}");
             }
-            let block_out = self.fpn_blocks[idx].forward_parts(&up, lc, back_data, *bc, up_h, up_w);
+            let mut block_out: Option<Vec<f32>> = None;
+            if idx == 1 {
+                let proj = &self.decoder_input_proj[0];
+                if let Some((proj_out, raw_out)) = self.fpn_blocks[idx]
+                    .forward_parts_proj(&up, lc, back_data, *bc, up_h, up_w, proj, true)
+                {
+                    if let Some(raw) = raw_out {
+                        pre_projected[0] = Some((proj_out, proj.out_channels(), up_h, up_w));
+                        block_out = Some(raw);
+                    }
+                }
+            }
+            let block_out = match block_out {
+                Some(raw) => raw,
+                None => self.fpn_blocks[idx].forward_parts(&up, lc, back_data, *bc, up_h, up_w),
+            };
             let out_c = block_out.len() / (up_h * up_w);
             fpn.push((block_out, out_c, up_h, up_w));
         }
@@ -823,16 +839,38 @@ impl LayoutModel {
             if (dh, dw) != (*fh, *fw) {
                 panic!("unexpected pan feature shape {dh}x{dw} vs {fh}x{fw}");
             }
-            let block_out = self.pan_blocks[idx].forward_parts(&down, dc, fpn_data, *fc, dh, dw);
-            let out_c = block_out.len() / (dh * dw);
+            let proj_idx = idx + 1;
+            let proj = &self.decoder_input_proj[proj_idx];
+            let keep_raw = idx == 0;
+            let fused = self.pan_blocks[idx]
+                .forward_parts_proj(&down, dc, fpn_data, *fc, dh, dw, proj, keep_raw);
+            let block_out = if let Some((proj_out, raw_opt)) = fused {
+                if !keep_raw || raw_opt.is_some() {
+                    pre_projected[proj_idx] = Some((proj_out, proj.out_channels(), dh, dw));
+                    raw_opt.unwrap_or_default()
+                } else {
+                    self.pan_blocks[idx].forward_parts(&down, dc, fpn_data, *fc, dh, dw)
+                }
+            } else {
+                self.pan_blocks[idx].forward_parts(&down, dc, fpn_data, *fc, dh, dw)
+            };
+            let out_c = if block_out.is_empty() {
+                proj.out_channels()
+            } else {
+                block_out.len() / (dh * dw)
+            };
             pan.push((block_out, out_c, dh, dw));
         }
         let deform_input = pan[1].clone();
         let mut source_maps = Vec::new();
         for i in 0..3 {
-            let (data, c, fh, fw) = &pan[i];
-            let out = self.decoder_input_proj[i].forward(data, *c, *fh, *fw);
-            source_maps.push((out, self.decoder_input_proj[i].out_channels(), *fh, *fw));
+            if let Some(slot) = pre_projected[i].take() {
+                source_maps.push(slot);
+            } else {
+                let (data, c, fh, fw) = &pan[i];
+                let out = self.decoder_input_proj[i].forward(data, *c, *fh, *fw);
+                source_maps.push((out, self.decoder_input_proj[i].out_channels(), *fh, *fw));
+            }
         }
         let shapes: Vec<(usize, usize)> = source_maps
             .iter()
@@ -1253,6 +1291,38 @@ impl CspBlock {
         }
         let fused = concat_channels(&[a, b], &[ca, cb], h, w);
         self.forward(&fused, ca + cb, h, w)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forward_parts_proj(
+        &self,
+        a: &[f32],
+        ca: usize,
+        b: &[f32],
+        cb: usize,
+        h: usize,
+        w: usize,
+        proj: &Conv2d,
+        keep_raw: bool,
+    ) -> Option<(Vec<f32>, Option<Vec<f32>>)> {
+        if self.bottlenecks.len() == 3 && (h * w) % 4 == 0 {
+            let pairs = [
+                (&self.bottlenecks[0].conv1, &self.bottlenecks[0].conv2),
+                (&self.bottlenecks[1].conv1, &self.bottlenecks[1].conv2),
+                (&self.bottlenecks[2].conv1, &self.bottlenecks[2].conv2),
+            ];
+            return csp_block_proj_gpu(
+                &self.conv1,
+                &self.conv2,
+                &pairs,
+                &[(a, ca), (b, cb)],
+                h,
+                w,
+                proj,
+                keep_raw,
+            );
+        }
+        None
     }
 
     fn forward(&self, input: &[f32], in_channels: usize, h: usize, w: usize) -> Vec<f32> {

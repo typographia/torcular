@@ -1907,6 +1907,43 @@ pub fn csp_block_gpu(
     h: usize,
     w: usize,
 ) -> Option<Vec<f32>> {
+    csp_block_gpu_inner(conv1, conv2, bottlenecks, inputs, h, w, None, false).map(|(out, _)| out)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn csp_block_proj_gpu(
+    conv1: &Conv2d,
+    conv2: &Conv2d,
+    bottlenecks: &[(&Conv2d, &Conv2d)],
+    inputs: &[(&[f32], usize)],
+    h: usize,
+    w: usize,
+    projection: &Conv2d,
+    keep_raw: bool,
+) -> Option<(Vec<f32>, Option<Vec<f32>>)> {
+    csp_block_gpu_inner(
+        conv1,
+        conv2,
+        bottlenecks,
+        inputs,
+        h,
+        w,
+        Some(projection),
+        keep_raw,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn csp_block_gpu_inner(
+    conv1: &Conv2d,
+    conv2: &Conv2d,
+    bottlenecks: &[(&Conv2d, &Conv2d)],
+    inputs: &[(&[f32], usize)],
+    h: usize,
+    w: usize,
+    projection: Option<&Conv2d>,
+    keep_raw: bool,
+) -> Option<(Vec<f32>, Option<Vec<f32>>)> {
     #[cfg(target_arch = "wasm32")]
     {
         if bottlenecks.len() != 3 || inputs.is_empty() || inputs.len() > 2 {
@@ -1939,6 +1976,28 @@ pub fn csp_block_gpu(
         if out_c == 0 || conv2.out_channels() != out_c {
             return None;
         }
+        let proj_out_c = if let Some(p) = projection {
+            if p.groups != 1
+                || p.kh != 1
+                || p.kw != 1
+                || p.stride_h != 1
+                || p.stride_w != 1
+                || p.pad_h != 0
+                || p.pad_w != 0
+                || p.dil_h != 1
+                || p.dil_w != 1
+                || p.in_per_group != out_c
+            {
+                return None;
+            }
+            let pc = p.out_channels();
+            if pc == 0 || pc % 4 != 0 {
+                return None;
+            }
+            pc
+        } else {
+            out_c
+        };
         for (b1, b2) in bottlenecks {
             if b1.groups != 1
                 || b1.kh != 3
@@ -1983,7 +2042,7 @@ pub fn csp_block_gpu(
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut params = [0usize; 32];
+        let mut params = [0usize; 37];
         params[0] = inputs[0].0.as_ptr() as usize;
         params[1] = in_c;
         params[2] = h;
@@ -2004,18 +2063,42 @@ pub fn csp_block_gpu(
             params[off + 4] = b2.weight.scales_slice().as_ptr() as usize;
             params[off + 5] = b2.bias.as_ptr() as usize;
         }
-        let mut output = uninit_output(out_c * spatial);
+        let mut output = uninit_output(proj_out_c * spatial);
+        let mut raw_output = if projection.is_some() && keep_raw {
+            Some(uninit_output(out_c * spatial))
+        } else {
+            None
+        };
         params[29] = output.as_mut_ptr() as usize;
         if inputs.len() == 2 {
             params[30] = inputs[1].0.as_ptr() as usize;
             params[31] = inputs[0].1;
         }
+        if let Some(raw) = raw_output.as_mut() {
+            params[32] = raw.as_mut_ptr() as usize;
+        }
+        if let Some(p) = projection {
+            params[33] = p.weight.raw_data().as_ptr() as usize;
+            params[34] = p.weight.scales_slice().as_ptr() as usize;
+            params[35] = p.bias.as_ptr() as usize;
+            params[36] = proj_out_c;
+        }
         let ok = unsafe { tl_webgl2_csp_block(params.as_ptr()) };
         if ok == 1 {
-            return Some(unsafe { assume_written(output) });
+            let raw = raw_output.take().map(|buf| unsafe { assume_written(buf) });
+            return Some((unsafe { assume_written(output) }, raw));
         }
     }
-    let _ = (conv1, conv2, bottlenecks, inputs, h, w);
+    let _ = (
+        conv1,
+        conv2,
+        bottlenecks,
+        inputs,
+        h,
+        w,
+        projection,
+        keep_raw,
+    );
     None
 }
 
