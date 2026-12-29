@@ -119,8 +119,11 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    `getinterval`/`putinterval`/`search`/`anchorsearch`/`string`/`cvn`/
    `concatstrings`, strict `get`/`put` index bounds, string/name/bool/null
    comparisons + `null`, validated `dict`/`array`/`string`/`copy`/`index`/
-   `roll` operands, validated `repeat` counts, `aload`/`astore`, and
-   `cvi`/`cvr` string parsing with full-range `cvi` are implemented),
+   `roll` operands, validated `repeat` counts (the JIT now emits the same
+   PostScript runtime rangecheck while Type 4 clamps), `aload`/`astore`, and
+   `cvi`/`cvr` string parsing with full-range `cvi` are implemented; bounded
+   JIT runtime modulo image-field variants now cover divisors through 128 in
+   PostScript and 255 in Type 4),
    optional optimizer-grade linearization grouping;
    display-list Type-4 shading wall-clock deadline and instruction budget are
    now bounded (shading skipped on timeout).

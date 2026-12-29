@@ -3225,7 +3225,7 @@ fn dynamic_for_and_post_loop_images_match_vm() {
         ),
         (
             "dup { << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } repeat << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image",
-            &[-2.0, 0.0, 1.0, 3.0],
+            &[0.0, 1.0, 3.0],
         ),
         (
             "0 1 2 index { pop << /Width 1 /Height 1 /BitsPerComponent 8 /DataSource (x) >> image } for << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (xy) >> image",
@@ -3271,6 +3271,12 @@ fn dynamic_for_and_post_loop_images_match_vm() {
             }
         }
     }
+    let (status, _) =
+        eval_status_for_mode("{ {2 mul} repeat }", 2, 1, &[5.0, -2.0], VmMode::PostScript);
+    assert_eq!(status, EVAL_ERROR_RANGE);
+    let (status, _) =
+        eval_status_for_mode("{ {2 mul} repeat }", 2, 1, &[5.0, 2.5], VmMode::PostScript);
+    assert_eq!(status, EVAL_ERROR_RANGE);
     let capacity = JIT_HOST_COMMAND_CAPACITY as f32;
     for (source, exact_input, overflow_input) in [
         (
@@ -5402,6 +5408,8 @@ fn bounded_runtime_boolean_bitwise_and_modulo_image_fields_match_vm() {
         "/idx exch def << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) /ImageMatrix [idx 0 gt 1 add 0 0 1 3 4] >> image",
         "/idx exch def << /Width idx cvi 2 mod abs 1 add /Height 1 /BitsPerComponent 8 /DataSource (abcd) >> image",
         "/idx exch def << /Width idx cvi -2 mod abs 1 add /Height 1 /BitsPerComponent 8 /DataSource (abcd) >> image",
+        "/idx exch def << /Width idx cvi 100 mod abs 1 add /Height 1 /BitsPerComponent 8 /DataSource (abcd) >> image",
+        "/idx exch def << /Width idx cvi 128 mod abs 1 add /Height 1 /BitsPerComponent 8 /DataSource (abcd) >> image",
         "/idx exch def << /Width idx truncate 2 mod abs 1 add /Height 1 /BitsPerComponent 8 /DataSource (abcd) >> image",
         "/idx exch def << /Width 2 /Height 1 /BitsPerComponent idx 0 and 1 add /DataSource <00> >> image",
         "/idx exch def << /Width 2 /Height 1 /BitsPerComponent 8 /DataSource (ab) /ImageMatrix [idx cvi 4 mod 0 0 1 3 4] >> image",
