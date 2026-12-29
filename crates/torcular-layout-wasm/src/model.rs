@@ -420,6 +420,63 @@ impl LayoutModel {
                 width = nw;
             }
             for block in &stage.blocks {
+                if !block.residual
+                    && block.layers.len() == 6
+                    && block.layers.iter().all(|layer| layer.conv2.is_none())
+                    && slow_transfer_profile()
+                {
+                    let layers = [
+                        &block.layers[0].conv1,
+                        &block.layers[1].conv1,
+                        &block.layers[2].conv1,
+                        &block.layers[3].conv1,
+                        &block.layers[4].conv1,
+                        &block.layers[5].conv1,
+                    ];
+                    if let Some(out) = backbone_block_gpu(
+                        &layers,
+                        &block.agg0,
+                        &block.agg1,
+                        &x,
+                        channels,
+                        height,
+                        width,
+                    ) {
+                        x = out;
+                        channels = block.agg1.out_channels();
+                        continue;
+                    }
+                }
+                if slow_transfer_profile() {
+                    if let [l0, l1, l2, l3, l4, l5] = &block.layers[..] {
+                        if let (Some(d0), Some(d1), Some(d2), Some(d3), Some(d4), Some(d5)) = (
+                            &l0.conv2, &l1.conv2, &l2.conv2, &l3.conv2, &l4.conv2, &l5.conv2,
+                        ) {
+                            let layers = [
+                                (&l0.conv1, d0),
+                                (&l1.conv1, d1),
+                                (&l2.conv1, d2),
+                                (&l3.conv1, d3),
+                                (&l4.conv1, d4),
+                                (&l5.conv1, d5),
+                            ];
+                            if let Some(out) = backbone_dw_block_gpu(
+                                &layers,
+                                &block.agg0,
+                                &block.agg1,
+                                &x,
+                                channels,
+                                height,
+                                width,
+                                block.residual,
+                            ) {
+                                x = out;
+                                channels = block.agg1.out_channels();
+                                continue;
+                            }
+                        }
+                    }
+                }
                 let mut segments = vec![x];
                 for layer in &block.layers {
                     let out = {
@@ -753,6 +810,12 @@ impl LayoutModel {
     ) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
         let mut hidden = target;
         let mut reference: Vec<f32> = init_reference_points.iter().map(|&v| sigmoid(v)).collect();
+        let seq_len = encoder_states.len() / D_MODEL;
+        let value_handle = if encoder_states.len() == seq_len * D_MODEL && seq_len > 0 {
+            pin_encoder_matrix(encoder_states, seq_len, D_MODEL)
+        } else {
+            0
+        };
         for (idx, layer) in self.decoder_layers.iter().enumerate() {
             let qp_in = reference.clone();
             let qp1 = self.query_pos_head[0].forward(&qp_in, NUM_QUERIES);
@@ -776,6 +839,7 @@ impl LayoutModel {
                 encoder_states,
                 shapes,
                 starts,
+                value_handle,
             );
             hidden = add_vecs(&hidden, &cross_out);
             layer.norm2.forward_inplace(&mut hidden, NUM_QUERIES);
@@ -796,6 +860,7 @@ impl LayoutModel {
                 reference[i] = sigmoid(delta[i] + inv[i]);
             }
         }
+        unpin_encoder_matrix(value_handle);
         let logits = self.class_embed.forward(&hidden, NUM_QUERIES);
         let successor_logits = self.successor.forward(&hidden);
         let relative_raw = self.relative.forward(&hidden);
@@ -813,12 +878,11 @@ impl CrossAttn {
         encoder_states: &[f32],
         shapes: &[(usize, usize)],
         starts: &[usize],
+        value_handle: i32,
     ) -> Vec<f32> {
         let hidden_attn = add_vecs(hidden, query_pos);
         let offsets = self.sampling_offsets.forward(&hidden_attn, NUM_QUERIES);
         let weights_raw = self.attention_weights.forward(&hidden_attn, NUM_QUERIES);
-        let seq_len: usize = shapes.iter().map(|(h, w)| h * w).sum();
-        let values = self.value_proj.forward_quantized(encoder_states, seq_len);
         let mut weights = weights_raw;
         for q in 0..NUM_QUERIES {
             for h in 0..8 {
@@ -826,33 +890,50 @@ impl CrossAttn {
                 softmax_row(&mut weights[start..start + 12]);
             }
         }
-        let mut context = vec![0.0f32; NUM_QUERIES * D_MODEL];
-        let mut acc = [0.0f32; 32];
-        for q in 0..NUM_QUERIES {
-            let cx = rects[q * 4];
-            let cy = rects[q * 4 + 1];
-            let rw = rects[q * 4 + 2];
-            let rh = rects[q * 4 + 3];
-            for h in 0..8 {
-                acc.fill(0.0);
-                for level in 0..3 {
-                    let (mh, mw) = shapes[level];
-                    let start = starts[level];
-                    for p in 0..4 {
-                        let idx = q * 8 + h;
-                        let w_idx = idx * 12 + level * 4 + p;
-                        let w = weights[w_idx];
-                        let o_idx = idx * 24 + (level * 4 + p) * 2;
-                        let x_norm = cx + offsets[o_idx] * rw / 8.0;
-                        let y_norm = cy + offsets[o_idx + 1] * rh / 8.0;
-                        sample_add(&values, start, mh, mw, x_norm, y_norm, h, w, &mut acc);
+        let context = if let Some(ctx) = sample_value_proj_gpu(
+            value_handle,
+            &offsets,
+            &weights,
+            rects,
+            &self.value_proj,
+            shapes,
+            starts,
+            NUM_QUERIES,
+            D_MODEL,
+        ) {
+            ctx
+        } else {
+            let seq_len: usize = shapes.iter().map(|(h, w)| h * w).sum();
+            let values = self.value_proj.forward_quantized(encoder_states, seq_len);
+            let mut context = vec![0.0f32; NUM_QUERIES * D_MODEL];
+            let mut acc = [0.0f32; 32];
+            for q in 0..NUM_QUERIES {
+                let cx = rects[q * 4];
+                let cy = rects[q * 4 + 1];
+                let rw = rects[q * 4 + 2];
+                let rh = rects[q * 4 + 3];
+                for h in 0..8 {
+                    acc.fill(0.0);
+                    for level in 0..3 {
+                        let (mh, mw) = shapes[level];
+                        let start = starts[level];
+                        for p in 0..4 {
+                            let idx = q * 8 + h;
+                            let w_idx = idx * 12 + level * 4 + p;
+                            let w = weights[w_idx];
+                            let o_idx = idx * 24 + (level * 4 + p) * 2;
+                            let x_norm = cx + offsets[o_idx] * rw / 8.0;
+                            let y_norm = cy + offsets[o_idx + 1] * rh / 8.0;
+                            sample_add(&values, start, mh, mw, x_norm, y_norm, h, w, &mut acc);
+                        }
+                    }
+                    for d in 0..32 {
+                        context[q * D_MODEL + h * 32 + d] = acc[d];
                     }
                 }
-                for d in 0..32 {
-                    context[q * D_MODEL + h * 32 + d] = acc[d];
-                }
             }
-        }
+            context
+        };
         self.output_proj.forward(&context, NUM_QUERIES)
     }
 }

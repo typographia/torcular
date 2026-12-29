@@ -245,6 +245,18 @@ export async function createLayoutEngine(options = {}) {
       tl_webgl2_available() {
         return webgl2.enabled ? 1 : 0;
       },
+      tl_webgl2_slow_transfer() {
+        return webgl2.slowTransfer ? 1 : 0;
+      },
+      tl_webgl2_pin_encoder(inputPtr, tokens, cols) {
+        return webgl2.pinEncoderMatrix(inputPtr, tokens, cols);
+      },
+      tl_webgl2_unpin_encoder(handle) {
+        webgl2.unpinEncoderMatrix(handle);
+      },
+      tl_webgl2_sample_value(paramsPtr) {
+        return webgl2.sampleValue(paramsPtr);
+      },
       tl_webgl2_conv1x1(
         inputPtr,
         inC,
@@ -343,6 +355,12 @@ export async function createLayoutEngine(options = {}) {
           outPtr,
           act,
         );
+      },
+      tl_webgl2_backbone_dw_block(paramsPtr) {
+        return webgl2.backboneDwBlock(paramsPtr);
+      },
+      tl_webgl2_backbone_block(paramsPtr) {
+        return webgl2.backboneBlock(paramsPtr);
       },
       tl_webgl2_csp_block(paramsPtr) {
         return webgl2.cspBlock(paramsPtr);
