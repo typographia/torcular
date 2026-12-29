@@ -561,6 +561,7 @@ export async function createLayoutEngine(options = {}) {
         inputPtr,
         tokens,
         cols,
+        maskPtr,
         encW,
         encS,
         encB,
@@ -573,11 +574,13 @@ export async function createLayoutEngine(options = {}) {
         scB,
         scRows,
         scoresOutPtr,
+        statesHandleOutPtr,
       ) {
         return webgl2.encoderHead(
           inputPtr,
           tokens,
           cols,
+          maskPtr,
           encW,
           encS,
           encB,
@@ -590,6 +593,7 @@ export async function createLayoutEngine(options = {}) {
           scB,
           scRows,
           scoresOutPtr,
+          statesHandleOutPtr,
         );
       },
       tl_webgl2_gather_rows(handle, indicesPtr, count, outPtr) {

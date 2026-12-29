@@ -1098,12 +1098,16 @@ precision highp sampler2D;
 uniform isampler2D uWeights;
 uniform sampler2D uInput;
 uniform sampler2D uScaleBias;
+uniform sampler2D uMask;
 uniform int uCG;
+uniform int uTokens;
+uniform int uUseMask;
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
 layout(location = 2) out vec4 o2;
 layout(location = 3) out vec4 o3;
 vec4 fetchToken(int cg, int p) {
+  if (p >= uTokens) return vec4(0.0);
   return texelFetch(uInput, ivec2(cg, p), 0);
 }
 void main() {
@@ -1111,15 +1115,16 @@ void main() {
   int ng = fc.x;
   int m0 = fc.y * 4;
   int n0 = ng * 4;
+  vec4 m = uUseMask == 1 ? texelFetch(uMask, ivec2(ng, 0), 0) : vec4(1.0);
   vec4 a0 = vec4(0.0);
   vec4 a1 = vec4(0.0);
   vec4 a2 = vec4(0.0);
   vec4 a3 = vec4(0.0);
   for (int cg = 0; cg < uCG; ++cg) {
-    vec4 x0 = fetchToken(cg, n0);
-    vec4 x1 = fetchToken(cg, n0 + 1);
-    vec4 x2 = fetchToken(cg, n0 + 2);
-    vec4 x3 = fetchToken(cg, n0 + 3);
+    vec4 x0 = fetchToken(cg, n0) * m.x;
+    vec4 x1 = fetchToken(cg, n0 + 1) * m.y;
+    vec4 x2 = fetchToken(cg, n0 + 2) * m.z;
+    vec4 x3 = fetchToken(cg, n0 + 3) * m.w;
     vec4 c0 = vec4(x0.x, x1.x, x2.x, x3.x);
     vec4 c1 = vec4(x0.y, x1.y, x2.y, x3.y);
     vec4 c2 = vec4(x0.z, x1.z, x2.z, x3.z);
@@ -1514,6 +1519,7 @@ export function createWebGL2Backend(options = {}) {
       gl.uniform1i(uniformLocation(gl, gemmTm, 'uWeights'), 0);
       gl.uniform1i(uniformLocation(gl, gemmTm, 'uInput'), 1);
       gl.uniform1i(uniformLocation(gl, gemmTm, 'uScaleBias'), 2);
+      gl.uniform1i(uniformLocation(gl, gemmTm, 'uMask'), 3);
       gl.useProgram(lnStats);
       gl.uniform1i(uniformLocation(gl, lnStats, 'uIn'), 0);
       gl.useProgram(lnNorm);
@@ -6490,6 +6496,7 @@ export function createWebGL2Backend(options = {}) {
     inputPtr,
     tokens,
     cols,
+    maskPtr,
     encW,
     encS,
     encB,
@@ -6502,6 +6509,7 @@ export function createWebGL2Backend(options = {}) {
     scB,
     scRows,
     scoresOutPtr,
+    statesHandleOutPtr,
   ) {
     state.stats.calls += 1;
     const t0 = performance.now();
@@ -6520,18 +6528,15 @@ export function createWebGL2Backend(options = {}) {
       encRows <= 0 ||
       encRows % 4 !== 0 ||
       scRows <= 0 ||
-      !state.exports ||
-      !state.exports.tl_pack_atlas_tokens
+      !maskPtr ||
+      !statesHandleOutPtr
     ) {
       state.stats.fallback += 1;
       return 0;
     }
     const gl = state.gl;
-    const pixW = 2048;
     const inCG = cols / 4;
     const hCG = encRows / 4;
-    const pixRows = Math.ceil(tokens / pixW);
-    const atlasH = pixRows * inCG;
     const tokenGroups = Math.ceil(tokens / 4);
     const scoreCG = Math.ceil(scRows / 4);
     if (
@@ -6540,7 +6545,6 @@ export function createWebGL2Backend(options = {}) {
       hCG > state.maxTex ||
       tokens > state.maxTex ||
       tokenGroups > state.maxTex ||
-      atlasH > state.maxTex ||
       scoreCG > state.maxTex
     ) {
       state.stats.fallback += 1;
@@ -6550,6 +6554,7 @@ export function createWebGL2Backend(options = {}) {
     const prevFp32 = state.fp32;
     state.fp32 = true;
     let inputTex = null;
+    let maskTex = null;
     let att1 = null;
     let h1Tex = null;
     let statsTex = null;
@@ -6557,18 +6562,12 @@ export function createWebGL2Backend(options = {}) {
     let att2 = null;
     let scoreTex = null;
     let pinned = false;
+    let statesPinned = false;
     try {
-      const atlasPtr = state.exports.tl_pack_atlas_tokens(
-        inputPtr,
-        tokens,
-        cols,
-        pixW,
-        pixRows,
-        inCG,
-      );
-      if (!atlasPtr) throw new Error('enc-head-pack-failed');
-      const atlas = new Float32Array(state.memory.buffer, atlasPtr, pixW * atlasH * 4);
-      inputTex = acquireInput(pixW, atlasH, atlas);
+      const maskView = new Float32Array(state.memory.buffer, maskPtr, tokenGroups * 4);
+      maskTex = makeTexture(gl, gl.RGBA32F, tokenGroups, 1, gl.RGBA, gl.FLOAT, maskView);
+      const inputView = new Float32Array(state.memory.buffer, inputPtr, tokens * cols);
+      inputTex = makeTexture(gl, gl.RGBA32F, inCG, tokens, gl.RGBA, gl.FLOAT, inputView);
       const srcEnc = getWeights(
         `${encW}:${encS}:${encB}:${cols}:${encRows}`,
         encW,
@@ -6659,15 +6658,18 @@ export function createWebGL2Backend(options = {}) {
       gl.bindVertexArray(state.vao);
 
       bindFb1Att(att1);
-      gl.useProgram(state.gemm);
-      gl.uniform1i(uniformLocation(gl, state.gemm, 'uCG'), inCG);
-      gl.uniform1i(uniformLocation(gl, state.gemm, 'uPixRows'), pixRows);
+      gl.useProgram(state.gemmTm);
+      gl.uniform1i(uniformLocation(gl, state.gemmTm, 'uCG'), inCG);
+      gl.uniform1i(uniformLocation(gl, state.gemmTm, 'uTokens'), tokens);
+      gl.uniform1i(uniformLocation(gl, state.gemmTm, 'uUseMask'), 1);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, srcEnc.wTex);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, inputTex);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, srcEnc.sbTex);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, maskTex);
       gl.viewport(0, 0, tokenGroups, hCG);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -6703,12 +6705,16 @@ export function createWebGL2Backend(options = {}) {
       bindFb1Att(att2);
       gl.useProgram(state.gemmTm);
       gl.uniform1i(uniformLocation(gl, state.gemmTm, 'uCG'), hCG);
+      gl.uniform1i(uniformLocation(gl, state.gemmTm, 'uTokens'), tokens);
+      gl.uniform1i(uniformLocation(gl, state.gemmTm, 'uUseMask'), 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, srcScore.wTex);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, normTex);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, srcScore.sbTex);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, inputTex);
       gl.viewport(0, 0, tokenGroups, scoreCG);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -6729,6 +6735,11 @@ export function createWebGL2Backend(options = {}) {
       const outView = new Float32Array(state.memory.buffer, scoresOutPtr, tokens);
       outView.set(tmp.subarray(0, tokens));
 
+      const statesHandle = state.pinSeq + 1;
+      state.pinSeq = statesHandle;
+      state.pinned.set(statesHandle, { tex: inputTex, tokens, cols });
+      statesPinned = true;
+      new Int32Array(state.memory.buffer, statesHandleOutPtr, 1)[0] = statesHandle;
       const handle = state.pinSeq + 1;
       state.pinSeq = handle;
       state.pinned.set(handle, {
@@ -6753,7 +6764,8 @@ export function createWebGL2Backend(options = {}) {
       state.fp32 = prevFp32;
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      releaseInput(pixW, atlasH, inputTex);
+      if (maskTex) gl.deleteTexture(maskTex);
+      if (inputTex && !statesPinned) gl.deleteTexture(inputTex);
       if (att1) {
         for (const tex of att1) releaseTarget(tokenGroups, hCG, tex);
       }
@@ -7193,6 +7205,7 @@ export function createWebGL2Backend(options = {}) {
       inputPtr,
       tokens,
       cols,
+      maskPtr,
       encW,
       encS,
       encB,
@@ -7205,11 +7218,13 @@ export function createWebGL2Backend(options = {}) {
       scB,
       scRows,
       scoresOutPtr,
+      statesHandleOutPtr,
     ) {
       return encoderHead(
         inputPtr,
         tokens,
         cols,
+        maskPtr,
         encW,
         encS,
         encB,
@@ -7222,6 +7237,7 @@ export function createWebGL2Backend(options = {}) {
         scB,
         scRows,
         scoresOutPtr,
+        statesHandleOutPtr,
       );
     },
     gatherRows(handle, indicesPtr, count, outPtr) {

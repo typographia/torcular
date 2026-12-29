@@ -155,6 +155,7 @@ extern "C" {
         input: *const f32,
         tokens: usize,
         cols: usize,
+        mask: *const f32,
         enc_w: *const u8,
         enc_s: *const f32,
         enc_b: *const f32,
@@ -167,6 +168,7 @@ extern "C" {
         sc_b: *const f32,
         sc_rows: usize,
         scores: *mut f32,
+        states_handle: *mut i32,
     ) -> i32;
     fn tl_webgl2_gather_rows(
         handle: i32,
@@ -392,20 +394,23 @@ pub fn unpin_encoder_matrix(handle: i32) {
 
 pub fn encoder_head_gpu(
     input: &[f32],
+    mask: &[f32],
     tokens: usize,
     cols: usize,
     enc_output: &Linear,
     norm: &LayerNorm,
     score_head: &Linear,
-) -> Option<(Vec<f32>, i32)> {
+) -> Option<(Vec<f32>, i32, i32)> {
     #[cfg(target_arch = "wasm32")]
     {
         let enc_rows = enc_output.out_features();
         let sc_rows = score_head.out_features();
+        let token_groups = tokens.saturating_add(3) / 4;
         if tokens == 0
             || cols == 0
             || cols % 4 != 0
             || input.len() != tokens.saturating_mul(cols)
+            || mask.len() != token_groups.saturating_mul(4)
             || enc_output.weight.cols != cols
             || enc_rows == 0
             || enc_rows % 4 != 0
@@ -420,11 +425,13 @@ pub fn encoder_head_gpu(
             return None;
         }
         let mut scores = uninit_output(tokens);
+        let mut states_handle = 0i32;
         let handle = unsafe {
             tl_webgl2_encoder_head(
                 input.as_ptr(),
                 tokens,
                 cols,
+                mask.as_ptr(),
                 enc_output.weight.raw_data().as_ptr(),
                 enc_output.weight.scales_slice().as_ptr(),
                 enc_output.bias.as_ptr(),
@@ -437,13 +444,14 @@ pub fn encoder_head_gpu(
                 score_head.bias.as_ptr(),
                 sc_rows,
                 scores.as_mut_ptr() as *mut f32,
+                &mut states_handle,
             )
         };
-        if handle > 0 {
-            return Some((unsafe { assume_written(scores) }, handle));
+        if handle > 0 && states_handle > 0 {
+            return Some((unsafe { assume_written(scores) }, handle, states_handle));
         }
     }
-    let _ = (input, tokens, cols, enc_output, norm, score_head);
+    let _ = (input, mask, tokens, cols, enc_output, norm, score_head);
     None
 }
 

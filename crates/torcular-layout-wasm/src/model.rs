@@ -787,17 +787,17 @@ impl LayoutModel {
         }
         debug_assert_eq!(encoder_states.len(), seq_len * D_MODEL);
         let (anchors, valid) = generate_anchors(&shapes);
-        let mut memory = encoder_states.clone();
-        for (token, ok) in valid.iter().enumerate() {
-            if !ok {
-                let base = token * D_MODEL;
-                for v in &mut memory[base..base + D_MODEL] {
-                    *v = 0.0;
-                }
+        let token_groups = (seq_len + 3) / 4;
+        let mut valid_mask = vec![0.0f32; token_groups * 4];
+        for (token, &ok) in valid.iter().enumerate() {
+            if ok {
+                valid_mask[token] = 1.0;
             }
         }
-        let (topk, target) = if let Some((scores, handle)) = encoder_head_gpu(
-            &memory,
+        let mut states_handle = 0i32;
+        let (topk, target) = if let Some((scores, norm_handle, handle)) = encoder_head_gpu(
+            &encoder_states,
+            &valid_mask,
             seq_len,
             D_MODEL,
             &self.enc_output,
@@ -805,11 +805,22 @@ impl LayoutModel {
             &self.enc_score_head,
         ) {
             let topk = topk_indices(&scores, NUM_QUERIES);
-            let gathered = gather_rows_gpu(handle, &topk, D_MODEL);
-            unpin_encoder_matrix(handle);
+            let gathered = gather_rows_gpu(norm_handle, &topk, D_MODEL);
+            unpin_encoder_matrix(norm_handle);
             if let Some(target) = gathered {
+                states_handle = handle;
                 (topk, target)
             } else {
+                unpin_encoder_matrix(handle);
+                let mut memory = encoder_states.clone();
+                for (token, ok) in valid.iter().enumerate() {
+                    if !ok {
+                        let base = token * D_MODEL;
+                        for v in &mut memory[base..base + D_MODEL] {
+                            *v = 0.0;
+                        }
+                    }
+                }
                 let mut om = self.enc_output.forward(&memory, seq_len);
                 self.enc_output_norm.forward_inplace(&mut om, seq_len);
                 let mut target = Vec::with_capacity(NUM_QUERIES * D_MODEL);
@@ -819,6 +830,15 @@ impl LayoutModel {
                 (topk, target)
             }
         } else {
+            let mut memory = encoder_states.clone();
+            for (token, ok) in valid.iter().enumerate() {
+                if !ok {
+                    let base = token * D_MODEL;
+                    for v in &mut memory[base..base + D_MODEL] {
+                        *v = 0.0;
+                    }
+                }
+            }
             let mut om = self.enc_output.forward(&memory, seq_len);
             self.enc_output_norm.forward_inplace(&mut om, seq_len);
             let enc_scores = self.enc_score_head.forward(&om, seq_len);
@@ -862,8 +882,14 @@ impl LayoutModel {
                 reference_points[k * 10 + d] = delta[k * 10 + d] + anchors[index * 10 + d];
             }
         }
-        let (logits, pred_boxes, relative_order_logits, successor_order_logits) =
-            self.decoder(target, &encoder_states, &reference_points, &shapes, &starts);
+        let (logits, pred_boxes, relative_order_logits, successor_order_logits) = self.decoder(
+            target,
+            &encoder_states,
+            &reference_points,
+            &shapes,
+            &starts,
+            states_handle,
+        );
         let warp = self.deform_head.forward(
             &deform_input.0,
             deform_input.1,
@@ -1078,11 +1104,14 @@ impl LayoutModel {
         init_reference_points: &[f32],
         shapes: &[(usize, usize)],
         starts: &[usize],
+        pinned_handle: i32,
     ) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
         let mut hidden = target;
         let mut reference: Vec<f32> = init_reference_points.iter().map(|&v| sigmoid(v)).collect();
         let seq_len = encoder_states.len() / D_MODEL;
-        let value_handle = if encoder_states.len() == seq_len * D_MODEL && seq_len > 0 {
+        let value_handle = if pinned_handle > 0 {
+            pinned_handle
+        } else if encoder_states.len() == seq_len * D_MODEL && seq_len > 0 {
             pin_encoder_matrix(encoder_states, seq_len, D_MODEL)
         } else {
             0
