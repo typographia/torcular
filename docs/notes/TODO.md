@@ -72,6 +72,7 @@
 - [x] 完成 OCR 外部 provider 接口、GLM-OCR 部署记录与版面/表格/文档结构抽取能力。
 - [x] 按用户决策退出 ORT-Web / 发行版原生 ORT 通道目标，并保留外部 OCR provider 的宿主直连边界。
 - [x] 完成 PP-DocLayoutV4 纯 wasm 推理 crate `torcular-layout-wasm`：仅 int8 `.tlm`（q4 已废弃）与导出器、SIMD128/relaxed-SIMD/scalar 后端、F(4,3)/F(2,3) Winograd 与分块 1x1/stride-2 GEMM、relaxed-SIMD `i8x16·u7x16` 点积（1x1/stride-2/value_proj，4×2 寄存器分块，逐位置激活量化，deform head 保持 FP32）、向量化注意力/Linear/量化、单 JSON/协议帧请求与 JS 客户端/`detectPage`；warp roll 已对齐；800×800 约 6.7–7.4s、320×320 约 1.6s（relaxed-SIMD），simd128 回退约 10.9s，native AVX2 约 7.0s；800 精度较 f32 最大分数差 ~0.007。
+- [x] 新增 WebGL2 后端（默认自动启用，`webgl2:false` 可关闭）：1x1 与 3x3 stride1/2 卷积 f32 着色器（int8 权重着色器内反量化、4×4 寄存器分块、MRT pack/readPixels 直写 wasm 内存、纹理/FBO 池与权重缓存）；无 WebGL2/RGBA32F 时自动回退 CPU/wasm。实测 Linux 硬件 GL：Chrome 800×800 3.1–3.4s（CPU 6.9s），Firefox 800×800 4.2–4.9s（CPU 7.5s），320×320 1.1–1.7s；800 与 CPU 标签/顺序相同，最大分数差 0.007、框差 1.1px。
 
 ### 浏览器、wasm、查看器与 GPU
 - [x] 完成 `torcular-web` 常驻句柄、wasm 绑定、SDK 类型、tile 渲染、缓存/damage API 与 release bundle 门禁。

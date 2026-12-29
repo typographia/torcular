@@ -427,6 +427,7 @@ pub extern "C" fn tl_layout_load_model(ptr: u32, len: u32) -> i32 {
     match LayoutModel::load(bytes) {
         Ok(model) => match STATE.lock() {
             Ok(mut slot) => {
+                crate::quant::webgl2_reset();
                 *slot = Some(Runtime {
                     model,
                     model_sha256: sha256,
@@ -447,6 +448,7 @@ pub extern "C" fn tl_layout_load_model(ptr: u32, len: u32) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn tl_layout_clear_model() {
+    crate::quant::webgl2_reset();
     if let Ok(mut slot) = STATE.lock() {
         *slot = None;
     }

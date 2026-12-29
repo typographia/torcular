@@ -1,6 +1,44 @@
 use crate::simd::Vec8;
 use std::collections::HashMap;
 
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "env")]
+extern "C" {
+    fn tl_webgl2_available() -> i32;
+    fn tl_webgl2_conv1x1(
+        input: *const f32,
+        in_c: usize,
+        spatial: usize,
+        weights: *const u8,
+        scales: *const f32,
+        bias: *const f32,
+        out_c: usize,
+        output: *mut f32,
+    ) -> i32;
+    fn tl_webgl2_conv3x3(
+        input: *const f32,
+        in_c: usize,
+        in_h: usize,
+        in_w: usize,
+        weights: *const u8,
+        scales: *const f32,
+        bias: *const f32,
+        out_c: usize,
+        stride: usize,
+        out_h: usize,
+        out_w: usize,
+        output: *mut f32,
+    ) -> i32;
+    fn tl_webgl2_reset();
+}
+
+pub fn webgl2_reset() {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        tl_webgl2_reset();
+    }
+}
+
 pub const DTYPE_INT8: u8 = 1;
 pub const DTYPE_Q4_DEPRECATED: u8 = 2;
 
@@ -811,6 +849,10 @@ impl Conv2d {
     pub fn forward(&self, input: &[f32], channels: usize, h: usize, w: usize) -> Vec<f32> {
         debug_assert_eq!(input.len(), channels * h * w);
         debug_assert_eq!(channels, self.in_channels());
+        #[cfg(target_arch = "wasm32")]
+        if let Some(out) = self.forward_webgl2(input, h, w) {
+            return out;
+        }
         if self.groups == 1
             && self.stride_h == 1
             && self.stride_w == 1
@@ -1174,6 +1216,79 @@ impl Conv2d {
         }
         output
     }
+    #[cfg(target_arch = "wasm32")]
+    fn forward_webgl2(&self, input: &[f32], h: usize, w: usize) -> Option<Vec<f32>> {
+        if !self.allow_int8 || self.groups != 1 || self.dil_h != 1 || self.dil_w != 1 {
+            return None;
+        }
+        let in_c = self.in_per_group;
+        let out_c = self.out_channels();
+        if in_c == 0 || out_c == 0 || in_c % 4 != 0 || out_c % 4 != 0 {
+            return None;
+        }
+        let (oh, ow) = self.out_size(h, w);
+        let spatial = oh * ow;
+        if spatial == 0 {
+            return None;
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        if self.kh == 1
+            && self.kw == 1
+            && self.stride_h == 1
+            && self.stride_w == 1
+            && self.pad_h == 0
+            && self.pad_w == 0
+        {
+            if in_c * out_c * spatial < 16_000_000 {
+                return None;
+            }
+            let mut output = vec![0.0f32; out_c * spatial];
+            let ok = unsafe {
+                tl_webgl2_conv1x1(
+                    input.as_ptr(),
+                    in_c,
+                    spatial,
+                    self.weight.raw_data().as_ptr(),
+                    self.weight.scales_slice().as_ptr(),
+                    self.bias.as_ptr(),
+                    out_c,
+                    output.as_mut_ptr(),
+                )
+            };
+            return if ok == 1 { Some(output) } else { None };
+        }
+        if self.kh == 3
+            && self.kw == 3
+            && self.pad_h == 1
+            && self.pad_w == 1
+            && self.stride_h == self.stride_w
+            && (self.stride_h == 1 || self.stride_h == 2)
+            && in_c * out_c * 9 * spatial >= 16_000_000
+        {
+            let mut output = vec![0.0f32; out_c * spatial];
+            let ok = unsafe {
+                tl_webgl2_conv3x3(
+                    input.as_ptr(),
+                    in_c,
+                    h,
+                    w,
+                    self.weight.raw_data().as_ptr(),
+                    self.weight.scales_slice().as_ptr(),
+                    self.bias.as_ptr(),
+                    out_c,
+                    self.stride_h,
+                    oh,
+                    ow,
+                    output.as_mut_ptr(),
+                )
+            };
+            return if ok == 1 { Some(output) } else { None };
+        }
+        None
+    }
+
     fn forward_1x1(&self, input: &[f32], _in_c: usize, h: usize, w: usize) -> Vec<f32> {
         self.gemm_flat(input, h * w)
     }

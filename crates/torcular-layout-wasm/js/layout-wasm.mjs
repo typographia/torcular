@@ -1,9 +1,12 @@
+import { createWebGL2Backend } from './webgl2-backend.mjs';
 // Standalone pure-wasm PP-DocLayoutV4 client.  No external JS inference
 // runtime is required: hosts load one model blob and exchange one JSON request
 // and one JSON response per call, matching the rvllm request shape.
 //
 // Browser: run this module inside a Worker and pass a message bus that calls
 //   const client = await createLayoutEngine({ wasmSimdUrl, wasmUrl, modelUrl });
+// WebGL2 is used automatically when available (pass `webgl2: false` to force
+// the CPU/WASM path); see `client.webgl2` / `client.accelerator`.
 //   const result = await client.analyze({ rgba, width, height, page, dpi });
 // Node: pass bytes directly (readFileSync) or pass paths/URLs.
 
@@ -218,6 +221,7 @@ class WasmLayoutClient {
   free() {
     if (this.freed) return;
     this.exports.tl_layout_clear_model();
+    if (this.webgl2Backend) this.webgl2Backend.dispose();
     this.freed = true;
   }
 }
@@ -235,21 +239,83 @@ export async function createLayoutEngine(options = {}) {
     modelUrl = null,
     backend = 'auto',
   } = options;
+  const webgl2 = createWebGL2Backend(options);
+  const imports = {
+    env: {
+      tl_webgl2_available() {
+        return webgl2.enabled ? 1 : 0;
+      },
+      tl_webgl2_conv1x1(
+        inputPtr,
+        inC,
+        spatial,
+        weightsPtr,
+        scalesPtr,
+        biasPtr,
+        outC,
+        outPtr,
+      ) {
+        return webgl2.conv(
+          inputPtr,
+          inC,
+          spatial,
+          weightsPtr,
+          scalesPtr,
+          biasPtr,
+          outC,
+          outPtr,
+        );
+      },
+      tl_webgl2_conv3x3(
+        inputPtr,
+        inC,
+        inH,
+        inW,
+        weightsPtr,
+        scalesPtr,
+        biasPtr,
+        outC,
+        stride,
+        outH,
+        outW,
+        outPtr,
+      ) {
+        return webgl2.conv3x3(
+          inputPtr,
+          inC,
+          inH,
+          inW,
+          weightsPtr,
+          scalesPtr,
+          biasPtr,
+          outC,
+          stride,
+          outH,
+          outW,
+          outPtr,
+        );
+      },
+      tl_webgl2_reset() {
+        webgl2.reset();
+      },
+    },
+  };
   let instance = null;
   if (wasmInstance) {
     instance = wasmInstance;
   } else if (wasmModule) {
-    instance = await instantiate(wasmModule, {});
+    instance = await instantiate(wasmModule, imports);
   } else if (wasmBytes) {
-    instance = await instantiate(wasmBytes, {});
+    instance = await instantiate(wasmBytes, imports);
   } else if (wasmUrl) {
-    instance = await instantiate(wasmUrl, {});
+    instance = await instantiate(wasmUrl, imports);
   } else {
     throw new Error('createLayoutEngine needs wasmBytes, wasmUrl, or wasmModule');
   }
   const exports = instance.exports;
   const memory = exports.memory;
   if (!memory) throw new Error('layout wasm does not export memory');
+  webgl2.setMemory(memory);
   const required = [
     'tl_layout_alloc',
     'tl_layout_free',
@@ -291,9 +357,12 @@ export async function createLayoutEngine(options = {}) {
     throw new Error(message);
   }
   const placeholder = new WasmLayoutClient(instance, exports, memory, {}, backendName);
+  placeholder.webgl2Backend = webgl2;
   const capabilities = await placeholder.capabilitiesRequest();
   placeholder.capabilities = capabilities;
   placeholder.backend = backend && backend !== 'auto' ? backend : backendName;
+  placeholder.webgl2 = webgl2.enabled;
+  placeholder.accelerator = placeholder.webgl2 ? 'webgl2' : 'cpu';
   return placeholder;
 }
 
