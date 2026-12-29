@@ -30,6 +30,7 @@ extern "C" {
         out_w: usize,
         output: *mut f32,
         activation: usize,
+        input_handle: i32,
     ) -> i32;
     fn tl_webgl2_convgen(
         input: *const f32,
@@ -1907,7 +1908,8 @@ pub fn csp_block_gpu(
     h: usize,
     w: usize,
 ) -> Option<Vec<f32>> {
-    csp_block_gpu_inner(conv1, conv2, bottlenecks, inputs, h, w, None, false).map(|(out, _)| out)
+    csp_block_gpu_inner(conv1, conv2, bottlenecks, inputs, h, w, None, false, false)
+        .map(|(out, _, _)| out)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1930,7 +1932,39 @@ pub fn csp_block_proj_gpu(
         w,
         Some(projection),
         keep_raw,
+        false,
     )
+    .map(|(out, raw, _)| (out, raw))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn csp_block_proj_hold_gpu(
+    conv1: &Conv2d,
+    conv2: &Conv2d,
+    bottlenecks: &[(&Conv2d, &Conv2d)],
+    inputs: &[(&[f32], usize)],
+    h: usize,
+    w: usize,
+    projection: &Conv2d,
+) -> Option<(Vec<f32>, i32)> {
+    csp_block_gpu_inner(
+        conv1,
+        conv2,
+        bottlenecks,
+        inputs,
+        h,
+        w,
+        Some(projection),
+        false,
+        true,
+    )
+    .and_then(|(out, _, handle)| {
+        if handle > 0 {
+            Some((out, handle))
+        } else {
+            None
+        }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1943,7 +1977,8 @@ fn csp_block_gpu_inner(
     w: usize,
     projection: Option<&Conv2d>,
     keep_raw: bool,
-) -> Option<(Vec<f32>, Option<Vec<f32>>)> {
+    hold_raw: bool,
+) -> Option<(Vec<f32>, Option<Vec<f32>>, i32)> {
     #[cfg(target_arch = "wasm32")]
     {
         if bottlenecks.len() != 3 || inputs.is_empty() || inputs.len() > 2 {
@@ -1974,6 +2009,9 @@ fn csp_block_gpu_inner(
         }
         let out_c = conv1.out_channels();
         if out_c == 0 || conv2.out_channels() != out_c {
+            return None;
+        }
+        if hold_raw && projection.is_none() {
             return None;
         }
         let proj_out_c = if let Some(p) = projection {
@@ -2042,7 +2080,7 @@ fn csp_block_gpu_inner(
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut params = [0usize; 37];
+        let mut params = [0usize; 39];
         params[0] = inputs[0].0.as_ptr() as usize;
         params[1] = in_c;
         params[2] = h;
@@ -2064,11 +2102,12 @@ fn csp_block_gpu_inner(
             params[off + 5] = b2.bias.as_ptr() as usize;
         }
         let mut output = uninit_output(proj_out_c * spatial);
-        let mut raw_output = if projection.is_some() && keep_raw {
+        let mut raw_output = if projection.is_some() && keep_raw && !hold_raw {
             Some(uninit_output(out_c * spatial))
         } else {
             None
         };
+        let mut raw_handle = 0i32;
         params[29] = output.as_mut_ptr() as usize;
         if inputs.len() == 2 {
             params[30] = inputs[1].0.as_ptr() as usize;
@@ -2082,11 +2121,15 @@ fn csp_block_gpu_inner(
             params[34] = p.weight.scales_slice().as_ptr() as usize;
             params[35] = p.bias.as_ptr() as usize;
             params[36] = proj_out_c;
+            if hold_raw {
+                params[37] = 1;
+                params[38] = (&mut raw_handle as *mut i32) as usize;
+            }
         }
         let ok = unsafe { tl_webgl2_csp_block(params.as_ptr()) };
         if ok == 1 {
             let raw = raw_output.take().map(|buf| unsafe { assume_written(buf) });
-            return Some((unsafe { assume_written(output) }, raw));
+            return Some((unsafe { assume_written(output) }, raw, raw_handle));
         }
     }
     let _ = (
@@ -2098,6 +2141,7 @@ fn csp_block_gpu_inner(
         w,
         projection,
         keep_raw,
+        hold_raw,
     );
     None
 }
@@ -3022,6 +3066,71 @@ impl Conv2d {
         output
     }
 
+    pub fn forward_handle_webgl2(
+        &self,
+        h: usize,
+        w: usize,
+        activation: usize,
+        input_handle: i32,
+    ) -> Option<Vec<f32>> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let out_c = self.out_channels();
+            let in_c = self.in_per_group;
+            if self.groups != 1
+                || in_c == 0
+                || out_c == 0
+                || self.kh != 3
+                || self.kw != 3
+                || self.pad_h != 1
+                || self.pad_w != 1
+                || self.stride_h != self.stride_w
+                || (self.stride_h != 1 && self.stride_h != 2)
+                || self.dil_h != 1
+                || self.dil_w != 1
+                || in_c % 4 != 0
+                || out_c % 4 != 0
+                || input_handle <= 0
+            {
+                return None;
+            }
+            let (oh, ow) = self.out_size(h, w);
+            let spatial = oh * ow;
+            if spatial == 0 || unsafe { tl_webgl2_available() } == 0 {
+                return None;
+            }
+            let mut output = uninit_output(out_c * spatial);
+            let ok = unsafe {
+                tl_webgl2_conv3x3(
+                    std::ptr::null(),
+                    in_c,
+                    h,
+                    w,
+                    self.weight.raw_data().as_ptr(),
+                    self.weight.scales_slice().as_ptr(),
+                    self.bias.as_ptr(),
+                    out_c,
+                    self.stride_h,
+                    oh,
+                    ow,
+                    output.as_mut_ptr() as *mut f32,
+                    activation,
+                    input_handle,
+                )
+            };
+            return if ok == 1 {
+                Some(unsafe { assume_written(output) })
+            } else {
+                None
+            };
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (h, w, activation, input_handle);
+            None
+        }
+    }
+
     #[cfg(target_arch = "wasm32")]
     fn forward_webgl2(
         &self,
@@ -3158,6 +3267,7 @@ impl Conv2d {
                     ow,
                     output.as_mut_ptr() as *mut f32,
                     activation,
+                    0,
                 )
             };
             return if ok == 1 {

@@ -5132,7 +5132,7 @@ export function createWebGL2Backend(options = {}) {
       state.stats.fallback += 1;
       return 0;
     }
-    const P = new Uint32Array(state.memory.buffer, paramsPtr, 37);
+    const P = new Uint32Array(state.memory.buffer, paramsPtr, 39);
     const inputPtr = P[0];
     const inC = P[1];
     const inH = P[2];
@@ -5143,6 +5143,8 @@ export function createWebGL2Backend(options = {}) {
     const projS = P[34];
     const projB = P[35];
     const projOutC = P[36];
+    const rawHold = P[37] !== 0;
+    const rawHandleOutPtr = P[38];
     const spatial = inH * inW;
     if (
       inC <= 0 ||
@@ -5520,7 +5522,20 @@ export function createWebGL2Backend(options = {}) {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         finalTex = projMat;
         finalC = projOutC;
-        if (rawOutPtr) {
+        if (rawHold && rawHandleOutPtr) {
+          const handle = state.pinSeq + 1;
+          state.pinSeq = handle;
+          state.pinned.set(handle, {
+            tex: matOut,
+            tokens: spatial,
+            cols: outC,
+            matrixW: wN,
+            matrixC: outC,
+            pool: [wN, outC],
+          });
+          new Int32Array(state.memory.buffer, rawHandleOutPtr, 1)[0] = handle;
+          matOut = null;
+        } else if (rawOutPtr) {
           readMatrixOut(matOut, wN, outC, spatial, rawOutPtr);
         }
       }
@@ -5936,6 +5951,7 @@ export function createWebGL2Backend(options = {}) {
     outW,
     outPtr,
     act,
+    inputHandle,
   ) {
     state.stats.calls += 1;
     const t0 = performance.now();
@@ -5977,44 +5993,84 @@ export function createWebGL2Backend(options = {}) {
       return 0;
     }
     const key = `k3:${weightsPtr}:${scalesPtr}:${biasPtr}:${inC}:${outC}`;
+    let inputPin = null;
+    if (inputHandle) {
+      const pin = state.pinned.get(inputHandle);
+      if (
+        !pin ||
+        pin.matrixW !== Math.ceil(inPix / 4) ||
+        pin.matrixC !== inC
+      ) {
+        state.stats.fallback += 1;
+        return 0;
+      }
+      inputPin = pin;
+    }
     let inputTex = null;
+    let inputFromPin = false;
     let att = null;
     let outTex = null;
     let fb1 = null;
     let fb2 = null;
     try {
       const source = getWeights3(key, weightsPtr, scalesPtr, biasPtr, inC, outC);
-      const atlasLen = pixW * atlasH * 4;
-      let atlas;
-      const atlasPtr =
-        state.exports && state.exports.tl_pack_atlas_nchw
-          ? state.exports.tl_pack_atlas_nchw(inputPtr, inC, inPix, pixW, pixRows, inCG)
-          : 0;
-      if (atlasPtr) {
-        atlas = new Float32Array(state.memory.buffer, atlasPtr, atlasLen);
-      } else {
-        const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * inPix);
-        atlas = state.atlasPool.get(atlasLen);
-        if (!atlas) {
-          atlas = new Float32Array(atlasLen);
-          state.atlasPool.set(atlasLen, atlas);
+      if (inputPin) {
+        inputTex = acquireTarget(pixW, atlasH);
+        inputFromPin = true;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_2D,
+          inputTex,
+          0,
+        );
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+        if (
+          !state.fboChecked &&
+          gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE
+        ) {
+          throw new Error('framebuffer-incomplete-3-pin');
         }
-        for (let cg = 0; cg < inCG; cg += 1) {
-          const c0 = cg * 4 * inPix;
-          const c1 = c0 + inPix;
-          const c2 = c1 + inPix;
-          const c3 = c2 + inPix;
-          const base = cg * pixRows * pixW * 4;
-          for (let p = 0; p < inPix; p += 1) {
-            const o = base + p * 4;
-            atlas[o] = inputView[c0 + p];
-            atlas[o + 1] = inputView[c1 + p];
-            atlas[o + 2] = inputView[c2 + p];
-            atlas[o + 3] = inputView[c3 + p];
+        gl.useProgram(state.matrixToAtlas);
+        gl.uniform1i(uniformLocation(gl, state.matrixToAtlas, 'uPixRows'), pixRows);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, inputPin.tex);
+        gl.viewport(0, 0, pixW, atlasH);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      } else {
+        const atlasLen = pixW * atlasH * 4;
+        let atlas;
+        const atlasPtr =
+          state.exports && state.exports.tl_pack_atlas_nchw
+            ? state.exports.tl_pack_atlas_nchw(inputPtr, inC, inPix, pixW, pixRows, inCG)
+            : 0;
+        if (atlasPtr) {
+          atlas = new Float32Array(state.memory.buffer, atlasPtr, atlasLen);
+        } else {
+          const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * inPix);
+          atlas = state.atlasPool.get(atlasLen);
+          if (!atlas) {
+            atlas = new Float32Array(atlasLen);
+            state.atlasPool.set(atlasLen, atlas);
+          }
+          for (let cg = 0; cg < inCG; cg += 1) {
+            const c0 = cg * 4 * inPix;
+            const c1 = c0 + inPix;
+            const c2 = c1 + inPix;
+            const c3 = c2 + inPix;
+            const base = cg * pixRows * pixW * 4;
+            for (let p = 0; p < inPix; p += 1) {
+              const o = base + p * 4;
+              atlas[o] = inputView[c0 + p];
+              atlas[o + 1] = inputView[c1 + p];
+              atlas[o + 2] = inputView[c2 + p];
+              atlas[o + 3] = inputView[c3 + p];
+            }
           }
         }
+        inputTex = acquireInput(pixW, atlasH, atlas);
       }
-      inputTex = acquireInput(pixW, atlasH, atlas);
       att = [
         acquireTarget(wN, outC / 4),
         acquireTarget(wN, outC / 4),
@@ -6130,7 +6186,11 @@ export function createWebGL2Backend(options = {}) {
     } finally {
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      releaseInput(pixW, atlasH, inputTex);
+      if (inputFromPin) {
+        releaseTarget(pixW, atlasH, inputTex);
+      } else {
+        releaseInput(pixW, atlasH, inputTex);
+      }
       if (att) {
         for (const tex of att) releaseTarget(wN, outC / 4, tex);
       }
@@ -7254,6 +7314,7 @@ export function createWebGL2Backend(options = {}) {
       outW,
       outPtr,
       act,
+      inputHandle,
     ) {
       return runConv3(
         inputPtr,
@@ -7269,6 +7330,7 @@ export function createWebGL2Backend(options = {}) {
         outW,
         outPtr,
         act || 0,
+        inputHandle || 0,
       );
     },
     convgen(

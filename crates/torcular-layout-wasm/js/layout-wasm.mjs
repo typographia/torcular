@@ -345,6 +345,7 @@ export async function createLayoutEngine(options = {}) {
         outW,
         outPtr,
         act,
+        inputHandle,
       ) {
         return webgl2.conv3x3(
           inputPtr,
@@ -360,6 +361,7 @@ export async function createLayoutEngine(options = {}) {
           outW,
           outPtr,
           act,
+          inputHandle || 0,
         );
       },
       tl_webgl2_convgen(
