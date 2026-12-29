@@ -3694,23 +3694,117 @@ export function createWebGL2Backend(options = {}) {
       state.stats.fallback += 1;
       return 0;
     }
-    const P = new Uint32Array(state.memory.buffer, paramsPtr, 51);
+    const gl = state.gl;
+    const P = new Uint32Array(state.memory.buffer, paramsPtr, 55);
     const outPtr = P[50];
+    const projW = P[51];
+    const projS = P[52];
+    const projB = P[53];
+    const projOutC = P[54];
     const res = backboneDwPass(P, null);
     if (!res) {
       state.stats.fallback += 1;
       state.stats.errors += 1;
       return 0;
     }
+    let attProj = null;
+    let projMat = null;
     try {
-      readMatrixOut(res.outMat, res.wN, res.outC, res.spatial, outPtr);
+      let featureTex = res.outMat;
+      let featureC = res.outC;
+      if (projW) {
+        if (projOutC % 4 !== 0) throw new Error('proj-bad-args');
+        const projCG = projOutC / 4;
+        const srcProj = getWeights(
+          `${projW}:${projS}:${projB}:${res.outC}:${projOutC}`,
+          projW,
+          projS,
+          projB,
+          res.outC,
+          projOutC,
+        );
+        attProj = [
+          acquireTarget(res.wN, projCG),
+          acquireTarget(res.wN, projCG),
+          acquireTarget(res.wN, projCG),
+          acquireTarget(res.wN, projCG),
+        ];
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb1);
+        for (let i = 0; i < 4; i += 1) {
+          gl.framebufferTexture2D(
+            gl.FRAMEBUFFER,
+            gl.COLOR_ATTACHMENT0 + i,
+            gl.TEXTURE_2D,
+            attProj[i],
+            0,
+          );
+        }
+        gl.drawBuffers([
+          gl.COLOR_ATTACHMENT0,
+          gl.COLOR_ATTACHMENT1,
+          gl.COLOR_ATTACHMENT2,
+          gl.COLOR_ATTACHMENT3,
+        ]);
+        if (!state.fboChecked) {
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+            throw new Error('framebuffer-incomplete-dwb-proj-a');
+          }
+        }
+        gl.useProgram(state.conv);
+        gl.uniform1i(uniformLocation(gl, state.conv, 'uK'), res.outC);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, srcProj.wTex);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, res.outMat);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, srcProj.sbTex);
+        gl.viewport(0, 0, res.wN, projCG);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        projMat = acquireTarget(res.wN, projOutC);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_2D,
+          projMat,
+          0,
+        );
+        gl.readBuffer(gl.COLOR_ATTACHMENT0);
+        if (!state.fboChecked) {
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+            throw new Error('framebuffer-incomplete-dwb-proj-b');
+          }
+          state.fboChecked = true;
+        }
+        gl.useProgram(state.pack);
+        gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), 0);
+        for (let i = 0; i < 4; i += 1) {
+          gl.activeTexture(gl.TEXTURE0 + i);
+          gl.bindTexture(gl.TEXTURE_2D, attProj[i]);
+        }
+        gl.viewport(0, 0, res.wN, projOutC);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        featureTex = projMat;
+        featureC = projOutC;
+      }
+      readMatrixOut(featureTex, res.wN, featureC, res.spatial, outPtr);
     } catch (error) {
       state.enabled = false;
       state.stats.fallback += 1;
       state.stats.errors += 1;
       state.reason = String(error && error.message ? error.message : error);
+      if (projMat) releaseTarget(res.wN, projOutC, projMat);
+      if (attProj) {
+        for (const tex of attProj) releaseTarget(res.wN, projOutC / 4, tex);
+      }
       releaseTarget(res.wN, res.outC, res.outMat);
       return 0;
+    }
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (projMat) releaseTarget(res.wN, projOutC, projMat);
+    if (attProj) {
+      for (const tex of attProj) releaseTarget(res.wN, projOutC / 4, tex);
     }
     releaseTarget(res.wN, res.outC, res.outMat);
     state.stats.ok += 1;
@@ -3741,12 +3835,16 @@ export function createWebGL2Backend(options = {}) {
     const extra = new Uint32Array(
       state.memory.buffer,
       paramsPtr + (2 + count * 51) * 4,
-      4,
+      8,
     );
     const dwW = extra[0];
     const dwS = extra[1];
     const dwB = extra[2];
     const fullOutPtr = extra[3];
+    const projW = extra[4];
+    const projS = extra[5];
+    const projB = extra[6];
+    const projOutC = extra[7];
     let curTex = null;
     let curW = 0;
     let curC = 0;
@@ -3760,6 +3858,8 @@ export function createWebGL2Backend(options = {}) {
     let attDwCG = 0;
     let dwOutTex = null;
     let dwOutW = 0;
+    let attProj = null;
+    let projMat = null;
     try {
       for (let b = 0; b < count; b += 1) {
         const off = paramsPtr + (2 + b * 51) * 4;
@@ -3781,9 +3881,85 @@ export function createWebGL2Backend(options = {}) {
         curC = res.outC;
         curSpatial = res.spatial;
       }
+      if (projW) {
+        if (!fullOutPtr || !dwW || projOutC % 4 !== 0) throw new Error('proj-bad-args');
+        const projCG = projOutC / 4;
+        const srcProj = getWeights(
+          `${projW}:${projS}:${projB}:${curC}:${projOutC}`,
+          projW,
+          projS,
+          projB,
+          curC,
+          projOutC,
+        );
+        attProj = [
+          acquireTarget(curW, projCG),
+          acquireTarget(curW, projCG),
+          acquireTarget(curW, projCG),
+          acquireTarget(curW, projCG),
+        ];
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb1);
+        for (let i = 0; i < 4; i += 1) {
+          gl.framebufferTexture2D(
+            gl.FRAMEBUFFER,
+            gl.COLOR_ATTACHMENT0 + i,
+            gl.TEXTURE_2D,
+            attProj[i],
+            0,
+          );
+        }
+        gl.drawBuffers([
+          gl.COLOR_ATTACHMENT0,
+          gl.COLOR_ATTACHMENT1,
+          gl.COLOR_ATTACHMENT2,
+          gl.COLOR_ATTACHMENT3,
+        ]);
+        if (!state.fboChecked) {
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+            throw new Error('framebuffer-incomplete-dwchain-proj-a');
+          }
+        }
+        gl.useProgram(state.conv);
+        gl.uniform1i(uniformLocation(gl, state.conv, 'uK'), curC);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, srcProj.wTex);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, curTex);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, srcProj.sbTex);
+        gl.viewport(0, 0, curW, projCG);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        projMat = acquireTarget(curW, projOutC);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_2D,
+          projMat,
+          0,
+        );
+        gl.readBuffer(gl.COLOR_ATTACHMENT0);
+        if (!state.fboChecked) {
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+            throw new Error('framebuffer-incomplete-dwchain-proj-b');
+          }
+        }
+        gl.useProgram(state.pack);
+        gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), 0);
+        for (let i = 0; i < 4; i += 1) {
+          gl.activeTexture(gl.TEXTURE0 + i);
+          gl.bindTexture(gl.TEXTURE_2D, attProj[i]);
+        }
+        gl.viewport(0, 0, curW, projOutC);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
       if (dwW) {
         if (fullOutPtr) {
-          readMatrixOut(curTex, curW, curC, curSpatial, fullOutPtr);
+          if (projMat) {
+            readMatrixOut(projMat, curW, projOutC, curSpatial, fullOutPtr);
+          } else {
+            readMatrixOut(curTex, curW, curC, curSpatial, fullOutPtr);
+          }
         }
         const pixW = 2048;
         const pixRows = Math.ceil(curSpatial / pixW);
@@ -3909,6 +4085,12 @@ export function createWebGL2Backend(options = {}) {
         attDw = null;
         releaseTarget(dwOutW, curC, dwOutTex);
         dwOutTex = null;
+        if (projMat) releaseTarget(curW, projOutC, projMat);
+        projMat = null;
+        if (attProj) {
+          for (const tex of attProj) releaseTarget(curW, projOutC / 4, tex);
+          attProj = null;
+        }
       } else {
         readMatrixOut(curTex, curW, curC, curSpatial, outPtr);
       }
@@ -3925,6 +4107,10 @@ export function createWebGL2Backend(options = {}) {
         for (const tex of attDw) releaseTarget(attDwW, attDwCG, tex);
       }
       if (dwOutTex) releaseTarget(dwOutW, curC, dwOutTex);
+      if (projMat) releaseTarget(curW, projOutC, projMat);
+      if (attProj) {
+        for (const tex of attProj) releaseTarget(curW, projOutC / 4, tex);
+      }
       state.enabled = false;
       state.stats.fallback += 1;
       state.stats.errors += 1;

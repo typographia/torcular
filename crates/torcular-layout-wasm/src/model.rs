@@ -488,9 +488,21 @@ impl LayoutModel {
                     .get(s + 1)
                     .and_then(|st| st.downsample.as_ref());
                 if let Some(ds) = next_downsample {
-                    if let Some((down, full)) =
-                        backbone_dw_chain_gpu(&refs, &x, channels, height, width, Some(ds), s >= 1)
-                    {
+                    let proj = if s >= 1 {
+                        Some(&self.encoder_input_proj[s - 1])
+                    } else {
+                        None
+                    };
+                    if let Some((down, full)) = backbone_dw_chain_gpu(
+                        &refs,
+                        &x,
+                        channels,
+                        height,
+                        width,
+                        Some(ds),
+                        s >= 1,
+                        proj,
+                    ) {
                         let fc = refs.last().unwrap().agg1.out_channels();
                         let fh = height;
                         let fw = width;
@@ -501,13 +513,14 @@ impl LayoutModel {
                         width = nw;
                         skip_downsample_stage = Some(s + 1);
                         if s >= 1 {
+                            let full_c = proj.map(|p| p.out_channels()).unwrap_or(fc);
                             stage_feature_override =
-                                Some((full.unwrap_or_default(), fc, fh, fw, false));
+                                Some((full.unwrap_or_default(), full_c, fh, fw, proj.is_some()));
                         }
                         dw_chained = true;
                     }
                 } else if let Some((out, _)) =
-                    backbone_dw_chain_gpu(&refs, &x, channels, height, width, None, false)
+                    backbone_dw_chain_gpu(&refs, &x, channels, height, width, None, false, None)
                 {
                     x = out;
                     channels = refs.last().unwrap().agg1.out_channels();
@@ -515,7 +528,7 @@ impl LayoutModel {
                 }
             }
             if !dw_chained {
-                for block in &stage.blocks {
+                for (bi, block) in stage.blocks.iter().enumerate() {
                     if !block.residual
                         && block.layers.len() == 6
                         && block.layers.iter().all(|layer| layer.conv2.is_none())
@@ -609,6 +622,14 @@ impl LayoutModel {
                                     (&l4.conv1, d4),
                                     (&l5.conv1, d5),
                                 ];
+                                let proj = if s >= 1
+                                    && bi + 1 == stage.blocks.len()
+                                    && s + 1 == self.backbone_stages.len()
+                                {
+                                    Some(&self.encoder_input_proj[s - 1])
+                                } else {
+                                    None
+                                };
                                 if let Some(out) = backbone_dw_block_gpu(
                                     &layers,
                                     &block.agg0,
@@ -618,9 +639,15 @@ impl LayoutModel {
                                     height,
                                     width,
                                     block.residual,
+                                    proj,
                                 ) {
-                                    x = out;
-                                    channels = block.agg1.out_channels();
+                                    if let Some(p) = proj {
+                                        stage_feature_override =
+                                            Some((out, p.out_channels(), height, width, true));
+                                    } else {
+                                        x = out;
+                                        channels = block.agg1.out_channels();
+                                    }
                                     continue;
                                 }
                             }

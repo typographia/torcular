@@ -1352,6 +1352,7 @@ pub fn backbone_dw_block_gpu(
     h: usize,
     w: usize,
     residual: bool,
+    projection: Option<&Conv2d>,
 ) -> Option<Vec<f32>> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -1420,18 +1421,41 @@ pub fn backbone_dw_block_gpu(
         if out_c == 0 || out_c % 4 != 0 || (residual && in_c != out_c) {
             return None;
         }
+        let proj_out_c = if let Some(p) = projection {
+            if p.groups != 1
+                || p.kh != 1
+                || p.kw != 1
+                || p.stride_h != 1
+                || p.stride_w != 1
+                || p.pad_h != 0
+                || p.pad_w != 0
+                || p.dil_h != 1
+                || p.dil_w != 1
+                || p.in_per_group != out_c
+            {
+                return None;
+            }
+            let pc = p.out_channels();
+            if pc == 0 || pc % 4 != 0 {
+                return None;
+            }
+            pc
+        } else {
+            out_c
+        };
         let per_pixel = in_c
             .saturating_mul(layer_out)
             .saturating_add(layer_out.saturating_mul(25).saturating_mul(5))
             .saturating_add(concat_c.saturating_mul(mid_c))
-            .saturating_add(mid_c.saturating_mul(out_c));
+            .saturating_add(mid_c.saturating_mul(out_c))
+            .saturating_add(out_c.saturating_mul(proj_out_c));
         if per_pixel.saturating_mul(spatial) < 8_000_000 {
             return None;
         }
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut params = [0usize; 51];
+        let mut params = [0usize; 55];
         params[0] = input.as_ptr() as usize;
         params[1] = in_c;
         params[2] = layer_out;
@@ -1455,14 +1479,20 @@ pub fn backbone_dw_block_gpu(
         params[47] = agg1.weight.scales_slice().as_ptr() as usize;
         params[48] = agg1.bias.as_ptr() as usize;
         params[49] = out_c;
-        let mut output = uninit_output(out_c * spatial);
+        if let Some(p) = projection {
+            params[51] = p.weight.raw_data().as_ptr() as usize;
+            params[52] = p.weight.scales_slice().as_ptr() as usize;
+            params[53] = p.bias.as_ptr() as usize;
+            params[54] = proj_out_c;
+        }
+        let mut output = uninit_output(proj_out_c * spatial);
         params[50] = output.as_mut_ptr() as usize;
         let ok = unsafe { tl_webgl2_backbone_dw_block(params.as_ptr()) };
         if ok == 1 {
             return Some(unsafe { assume_written(output) });
         }
     }
-    let _ = (layers, agg0, agg1, input, in_c, h, w, residual);
+    let _ = (layers, agg0, agg1, input, in_c, h, w, residual, projection);
     None
 }
 
@@ -1554,6 +1584,7 @@ pub fn backbone_dw_chain_gpu(
     w: usize,
     downsample: Option<&Conv2d>,
     want_full: bool,
+    projection: Option<&Conv2d>,
 ) -> Option<(Vec<f32>, Option<Vec<f32>>)> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -1617,15 +1648,40 @@ pub fn backbone_dw_chain_gpu(
             return None;
         }
         let final_c = expected;
+        let proj_out_c = if let Some(p) = projection {
+            if !want_full || downsample.is_none() {
+                return None;
+            }
+            if p.groups != 1
+                || p.kh != 1
+                || p.kw != 1
+                || p.stride_h != 1
+                || p.stride_w != 1
+                || p.pad_h != 0
+                || p.pad_w != 0
+                || p.dil_h != 1
+                || p.dil_w != 1
+                || p.in_per_group != final_c
+            {
+                return None;
+            }
+            let pc = p.out_channels();
+            if pc == 0 || pc % 4 != 0 {
+                return None;
+            }
+            pc
+        } else {
+            final_c
+        };
         let mut output = uninit_output(final_c * out_h * out_w);
         let mut full_output = if want_full && downsample.is_some() {
-            Some(uninit_output(final_c * spatial))
+            Some(uninit_output(proj_out_c * spatial))
         } else {
             None
         };
         let n = blocks.len();
         let extra_base = 2 + n * 51;
-        let mut flat = vec![0usize; extra_base + 4];
+        let mut flat = vec![0usize; extra_base + 8];
         flat[0] = n;
         flat[1] = output.as_mut_ptr() as usize;
         let mut expected = in_c;
@@ -1663,6 +1719,12 @@ pub fn backbone_dw_chain_gpu(
             flat[extra_base + 1] = ds.weight.scales_slice().as_ptr() as usize;
             flat[extra_base + 2] = ds.bias.as_ptr() as usize;
         }
+        if let Some(p) = projection {
+            flat[extra_base + 4] = p.weight.raw_data().as_ptr() as usize;
+            flat[extra_base + 5] = p.weight.scales_slice().as_ptr() as usize;
+            flat[extra_base + 6] = p.bias.as_ptr() as usize;
+            flat[extra_base + 7] = proj_out_c;
+        }
         if let Some(full) = full_output.as_mut() {
             flat[extra_base + 3] = full.as_mut_ptr() as usize;
         }
@@ -1672,7 +1734,7 @@ pub fn backbone_dw_chain_gpu(
             return Some((unsafe { assume_written(output) }, full));
         }
     }
-    let _ = (blocks, input, in_c, h, w, downsample, want_full);
+    let _ = (blocks, input, in_c, h, w, downsample, want_full, projection);
     None
 }
 
