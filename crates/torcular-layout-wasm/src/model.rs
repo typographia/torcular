@@ -444,8 +444,9 @@ impl LayoutModel {
             conv_relu(&self.stem4, &s3, c3, h3, w3)
         };
         let mut x = s4;
-        let mut feature_maps: Vec<(Vec<f32>, usize, usize, usize)> = Vec::new();
+        let mut feature_maps: Vec<(Vec<f32>, usize, usize, usize, bool)> = Vec::new();
         let mut skip_downsample_stage: Option<usize> = None;
+        let mut stage_feature_override: Option<(Vec<f32>, usize, usize, usize, bool)> = None;
         for (s, stage) in self.backbone_stages.iter().enumerate() {
             if let Some(downsample) = &stage.downsample {
                 if skip_downsample_stage == Some(s) {
@@ -482,7 +483,32 @@ impl LayoutModel {
                         residual: block.residual,
                     });
                 }
-                if let Some(out) = backbone_dw_chain_gpu(&refs, &x, channels, height, width) {
+                let next_downsample = self
+                    .backbone_stages
+                    .get(s + 1)
+                    .and_then(|st| st.downsample.as_ref());
+                if let Some(ds) = next_downsample {
+                    if let Some((down, full)) =
+                        backbone_dw_chain_gpu(&refs, &x, channels, height, width, Some(ds), s >= 1)
+                    {
+                        let fc = refs.last().unwrap().agg1.out_channels();
+                        let fh = height;
+                        let fw = width;
+                        let (nh, nw) = ds.out_size(height, width);
+                        x = down;
+                        channels = fc;
+                        height = nh;
+                        width = nw;
+                        skip_downsample_stage = Some(s + 1);
+                        if s >= 1 {
+                            stage_feature_override =
+                                Some((full.unwrap_or_default(), fc, fh, fw, false));
+                        }
+                        dw_chained = true;
+                    }
+                } else if let Some((out, _)) =
+                    backbone_dw_chain_gpu(&refs, &x, channels, height, width, None, false)
+                {
                     x = out;
                     channels = refs.last().unwrap().agg1.out_channels();
                     dw_chained = true;
@@ -502,13 +528,59 @@ impl LayoutModel {
                             &block.layers[4].conv1,
                             &block.layers[5].conv1,
                         ];
-                        let next_downsample = if s == 0 && stage.blocks.len() == 1 {
+                        let next_downsample = if stage.blocks.len() == 1 {
                             self.backbone_stages
-                                .get(1)
+                                .get(s + 1)
                                 .and_then(|st| st.downsample.as_ref())
                         } else {
                             None
                         };
+                        if let Some(ds) = next_downsample {
+                            if s >= 1 {
+                                let proj = &self.encoder_input_proj[s - 1];
+                                if let Some((down, full)) = backbone_block_gpu_dual(
+                                    &layers,
+                                    &block.agg0,
+                                    &block.agg1,
+                                    &x,
+                                    channels,
+                                    height,
+                                    width,
+                                    ds,
+                                    Some(proj),
+                                ) {
+                                    let fc = block.agg1.out_channels();
+                                    let fh = height;
+                                    let fw = width;
+                                    let (nh, nw) = ds.out_size(height, width);
+                                    x = down;
+                                    channels = fc;
+                                    height = nh;
+                                    width = nw;
+                                    skip_downsample_stage = Some(s + 1);
+                                    stage_feature_override =
+                                        Some((full, proj.out_channels(), fh, fw, true));
+                                    continue;
+                                }
+                            } else if let Some(out) = backbone_block_gpu(
+                                &layers,
+                                &block.agg0,
+                                &block.agg1,
+                                &x,
+                                channels,
+                                height,
+                                width,
+                                Some(ds),
+                            ) {
+                                x = out;
+                                channels = block.agg1.out_channels();
+                                let (nh, nw) = ds.out_size(height, width);
+                                height = nh;
+                                width = nw;
+                                skip_downsample_stage = Some(s + 1);
+                                continue;
+                            }
+                        }
                         if let Some(out) = backbone_block_gpu(
                             &layers,
                             &block.agg0,
@@ -517,16 +589,10 @@ impl LayoutModel {
                             channels,
                             height,
                             width,
-                            next_downsample,
+                            None,
                         ) {
                             x = out;
                             channels = block.agg1.out_channels();
-                            if let Some(ds) = next_downsample {
-                                let (nh, nw) = ds.out_size(height, width);
-                                height = nh;
-                                width = nw;
-                                skip_downsample_stage = Some(s + 1);
-                            }
                             continue;
                         }
                     }
@@ -615,21 +681,25 @@ impl LayoutModel {
                 }
             }
             if s >= 1 {
-                feature_maps.push((x.clone(), channels, height, width));
+                if let Some((full, fc, fh, fw, projected)) = stage_feature_override.take() {
+                    feature_maps.push((full, fc, fh, fw, projected));
+                } else {
+                    feature_maps.push((x.clone(), channels, height, width, false));
+                }
             }
         }
         debug_assert_eq!(feature_maps.len(), 3);
 
         let mut maps: Vec<(Vec<f32>, usize, usize, usize)> = Vec::new();
-        for (i, (feature, fh, fw)) in feature_maps
-            .iter()
-            .enumerate()
-            .map(|(i, (f, _, fh, fw))| (i, (f, *fh, *fw)))
-        {
-            let in_c = self.encoder_input_proj[i].in_channels();
-            let out = self.encoder_input_proj[i].forward(feature, in_c, fh, fw);
-            let c = self.encoder_input_proj[i].out_channels();
-            maps.push((out, c, fh, fw));
+        for (i, (feature, fc, fh, fw, projected)) in feature_maps.iter().enumerate() {
+            if *projected {
+                maps.push((feature.clone(), *fc, *fh, *fw));
+            } else {
+                let in_c = self.encoder_input_proj[i].in_channels();
+                let out = self.encoder_input_proj[i].forward(feature, in_c, *fh, *fw);
+                let c = self.encoder_input_proj[i].out_channels();
+                maps.push((out, c, *fh, *fw));
+            }
         }
         let (aifi_map, ac, ah, aw) = maps[2].clone();
         let tokens = flat_nchw_to_tokens(&aifi_map, ac, ah, aw);
