@@ -557,6 +557,44 @@ export async function createLayoutEngine(options = {}) {
           outPtr,
         );
       },
+      tl_webgl2_encoder_head(
+        inputPtr,
+        tokens,
+        cols,
+        encW,
+        encS,
+        encB,
+        encRows,
+        lnW,
+        lnB,
+        eps,
+        scW,
+        scS,
+        scB,
+        scRows,
+        scoresOutPtr,
+      ) {
+        return webgl2.encoderHead(
+          inputPtr,
+          tokens,
+          cols,
+          encW,
+          encS,
+          encB,
+          encRows,
+          lnW,
+          lnB,
+          eps,
+          scW,
+          scS,
+          scB,
+          scRows,
+          scoresOutPtr,
+        );
+      },
+      tl_webgl2_gather_rows(handle, indicesPtr, count, outPtr) {
+        return webgl2.gatherRows(handle, indicesPtr, count, outPtr);
+      },
       tl_webgl2_reset() {
         webgl2.reset();
       },

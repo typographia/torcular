@@ -796,26 +796,50 @@ impl LayoutModel {
                 }
             }
         }
-        let mut output_memory = self.enc_output.forward(&memory, seq_len);
-        self.enc_output_norm
-            .forward_inplace(&mut output_memory, seq_len);
-        let enc_scores = self.enc_score_head.forward(&output_memory, seq_len);
-        let mut token_scores = vec![f32::NEG_INFINITY; seq_len];
-        for t in 0..seq_len {
-            let mut best = f32::NEG_INFINITY;
-            for c in 0..NUM_CLASSES {
-                let v = enc_scores[t * NUM_CLASSES + c];
-                if v > best {
-                    best = v;
+        let (topk, target) = if let Some((scores, handle)) = encoder_head_gpu(
+            &memory,
+            seq_len,
+            D_MODEL,
+            &self.enc_output,
+            &self.enc_output_norm,
+            &self.enc_score_head,
+        ) {
+            let topk = topk_indices(&scores, NUM_QUERIES);
+            let gathered = gather_rows_gpu(handle, &topk, D_MODEL);
+            unpin_encoder_matrix(handle);
+            if let Some(target) = gathered {
+                (topk, target)
+            } else {
+                let mut om = self.enc_output.forward(&memory, seq_len);
+                self.enc_output_norm.forward_inplace(&mut om, seq_len);
+                let mut target = Vec::with_capacity(NUM_QUERIES * D_MODEL);
+                for &index in &topk {
+                    target.extend_from_slice(&om[index * D_MODEL..(index + 1) * D_MODEL]);
                 }
+                (topk, target)
             }
-            token_scores[t] = best;
-        }
-        let topk = topk_indices(&token_scores, NUM_QUERIES);
-        let mut target = Vec::with_capacity(NUM_QUERIES * D_MODEL);
-        for &index in &topk {
-            target.extend_from_slice(&output_memory[index * D_MODEL..(index + 1) * D_MODEL]);
-        }
+        } else {
+            let mut om = self.enc_output.forward(&memory, seq_len);
+            self.enc_output_norm.forward_inplace(&mut om, seq_len);
+            let enc_scores = self.enc_score_head.forward(&om, seq_len);
+            let mut token_scores = vec![f32::NEG_INFINITY; seq_len];
+            for t in 0..seq_len {
+                let mut best = f32::NEG_INFINITY;
+                for c in 0..NUM_CLASSES {
+                    let v = enc_scores[t * NUM_CLASSES + c];
+                    if v > best {
+                        best = v;
+                    }
+                }
+                token_scores[t] = best;
+            }
+            let topk = topk_indices(&token_scores, NUM_QUERIES);
+            let mut target = Vec::with_capacity(NUM_QUERIES * D_MODEL);
+            for &index in &topk {
+                target.extend_from_slice(&om[index * D_MODEL..(index + 1) * D_MODEL]);
+            }
+            (topk, target)
+        };
         let bbox_input = target.clone();
         let h1 = mlp_pair_gpu(
             &self.enc_bbox_head[0],

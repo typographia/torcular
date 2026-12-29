@@ -151,6 +151,29 @@ extern "C" {
         cols: usize,
         output: *mut f32,
     ) -> i32;
+    fn tl_webgl2_encoder_head(
+        input: *const f32,
+        tokens: usize,
+        cols: usize,
+        enc_w: *const u8,
+        enc_s: *const f32,
+        enc_b: *const f32,
+        enc_rows: usize,
+        ln_w: *const f32,
+        ln_b: *const f32,
+        eps: f32,
+        sc_w: *const u8,
+        sc_s: *const f32,
+        sc_b: *const f32,
+        sc_rows: usize,
+        scores: *mut f32,
+    ) -> i32;
+    fn tl_webgl2_gather_rows(
+        handle: i32,
+        indices: *const u32,
+        count: usize,
+        output: *mut f32,
+    ) -> i32;
     fn tl_webgl2_reset();
 }
 
@@ -365,6 +388,86 @@ pub fn unpin_encoder_matrix(handle: i32) {
     {
         let _ = handle;
     }
+}
+
+pub fn encoder_head_gpu(
+    input: &[f32],
+    tokens: usize,
+    cols: usize,
+    enc_output: &Linear,
+    norm: &LayerNorm,
+    score_head: &Linear,
+) -> Option<(Vec<f32>, i32)> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let enc_rows = enc_output.out_features();
+        let sc_rows = score_head.out_features();
+        if tokens == 0
+            || cols == 0
+            || cols % 4 != 0
+            || input.len() != tokens.saturating_mul(cols)
+            || enc_output.weight.cols != cols
+            || enc_rows == 0
+            || enc_rows % 4 != 0
+            || norm.weight.len() != enc_rows
+            || norm.bias.len() != enc_rows
+            || score_head.weight.cols != enc_rows
+            || sc_rows == 0
+        {
+            return None;
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        let mut scores = uninit_output(tokens);
+        let handle = unsafe {
+            tl_webgl2_encoder_head(
+                input.as_ptr(),
+                tokens,
+                cols,
+                enc_output.weight.raw_data().as_ptr(),
+                enc_output.weight.scales_slice().as_ptr(),
+                enc_output.bias.as_ptr(),
+                enc_rows,
+                norm.weight.as_ptr(),
+                norm.bias.as_ptr(),
+                norm.eps,
+                score_head.weight.raw_data().as_ptr(),
+                score_head.weight.scales_slice().as_ptr(),
+                score_head.bias.as_ptr(),
+                sc_rows,
+                scores.as_mut_ptr() as *mut f32,
+            )
+        };
+        if handle > 0 {
+            return Some((unsafe { assume_written(scores) }, handle));
+        }
+    }
+    let _ = (input, tokens, cols, enc_output, norm, score_head);
+    None
+}
+
+pub fn gather_rows_gpu(handle: i32, indices: &[usize], cols: usize) -> Option<Vec<f32>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let count = indices.len();
+        if handle <= 0 || count == 0 || cols == 0 || cols % 4 != 0 {
+            return None;
+        }
+        let mut idx = Vec::with_capacity(count);
+        for &i in indices {
+            idx.push(u32::try_from(i).ok()?);
+        }
+        let mut out = uninit_output(count.saturating_mul(cols));
+        let ok = unsafe {
+            tl_webgl2_gather_rows(handle, idx.as_ptr(), count, out.as_mut_ptr() as *mut f32)
+        };
+        if ok == 1 {
+            return Some(unsafe { assume_written(out) });
+        }
+    }
+    let _ = (handle, indices, cols);
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
