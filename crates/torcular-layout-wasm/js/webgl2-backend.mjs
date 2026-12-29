@@ -1761,6 +1761,39 @@ export function createWebGL2Backend(options = {}) {
     return entry;
   }
 
+  function getPaddedWeights(key, weightsPtr, scalesPtr, biasPtr, inC, outC) {
+    let entry = state.weightCache.get(key);
+    if (entry) return entry;
+    const gl = state.gl;
+    const memory = state.memory;
+    const padInC = Math.ceil(inC / 4) * 4;
+    const src = new Int8Array(memory.buffer, weightsPtr, inC * outC);
+    const padded = new Int8Array(outC * padInC);
+    for (let r = 0; r < outC; r += 1) {
+      padded.set(src.subarray(r * inC, (r + 1) * inC), r * padInC);
+    }
+    const wTex = makeTexture(
+      gl,
+      gl.RGBA8I,
+      padInC / 4,
+      outC,
+      gl.RGBA_INTEGER,
+      gl.BYTE,
+      padded,
+    );
+    const scales = new Float32Array(memory.buffer, scalesPtr, outC);
+    const bias = new Float32Array(memory.buffer, biasPtr, outC);
+    const sb = new Float32Array(outC * 2);
+    for (let i = 0; i < outC; i += 1) {
+      sb[i * 2] = scales[i];
+      sb[i * 2 + 1] = bias[i];
+    }
+    const sbTex = makeTexture(gl, gl.RG32F, outC, 1, gl.RG, gl.FLOAT, sb);
+    entry = { wTex, sbTex };
+    state.weightCache.set(key, entry);
+    return entry;
+  }
+
   function getWeights3(key, weightsPtr, scalesPtr, biasPtr, inC, outC) {
     let entry = state.weightCache.get(key);
     if (entry) return entry;
@@ -6137,14 +6170,15 @@ export function createWebGL2Backend(options = {}) {
       inC <= 0 ||
       hidden <= 0 ||
       outC <= 0 ||
-      inC % 4 !== 0 ||
       hidden % 4 !== 0 ||
       outC % 4 !== 0
     ) {
       state.stats.fallback += 1;
       return 0;
     }
-    const inCG = inC / 4;
+    const inCG = Math.ceil(inC / 4);
+    const padInC = inCG * 4;
+    const paddedIn = padInC !== inC;
     const hidCG = hidden / 4;
     const outCG = outC / 4;
     if (
@@ -6165,14 +6199,23 @@ export function createWebGL2Backend(options = {}) {
     const prevFp32 = state.fp32;
     state.fp32 = true;
     try {
-      const src1 = getWeights(
-        `${fc1w}:${fc1s}:${fc1b}:${inC}:${hidden}`,
-        fc1w,
-        fc1s,
-        fc1b,
-        inC,
-        hidden,
-      );
+      const src1 = paddedIn
+        ? getPaddedWeights(
+            `mpad:${fc1w}:${fc1s}:${fc1b}:${inC}:${hidden}`,
+            fc1w,
+            fc1s,
+            fc1b,
+            inC,
+            hidden,
+          )
+        : getWeights(
+            `${fc1w}:${fc1s}:${fc1b}:${inC}:${hidden}`,
+            fc1w,
+            fc1s,
+            fc1b,
+            inC,
+            hidden,
+          );
       const src2 = getWeights(
         `${fc2w}:${fc2s}:${fc2b}:${hidden}:${outC}`,
         fc2w,
@@ -6181,7 +6224,14 @@ export function createWebGL2Backend(options = {}) {
         hidden,
         outC,
       );
-      const inputView = new Float32Array(state.memory.buffer, inputPtr, tokens * inC);
+      let inputView = new Float32Array(state.memory.buffer, inputPtr, tokens * inC);
+      if (paddedIn) {
+        const paddedView = new Float32Array(tokens * padInC);
+        for (let t = 0; t < tokens; t += 1) {
+          paddedView.set(inputView.subarray(t * inC, (t + 1) * inC), t * padInC);
+        }
+        inputView = paddedView;
+      }
       inputTex = acquireInput(inCG, tokens, inputView);
       midTex = acquireTarget(hidCG, tokens);
       outTex = acquireTarget(outCG, tokens);

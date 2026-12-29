@@ -92,36 +92,62 @@ fn resize_to_planar(
         out.set_len(3 * plane);
     }
     let scale = 1.0f32 / 255.0;
-    let x_taps: Vec<(usize, usize, f64)> = (0..target_w)
-        .map(|x| {
-            let source_x = (x as f64 + 0.5) * src_w as f64 / target_w as f64 - 0.5;
-            let x0 = source_x.floor().max(0.0) as usize;
-            let x1 = (x0 + 1).min(src_w - 1);
-            let wx = (source_x - x0 as f64).clamp(0.0, 1.0);
-            (x0, x1, wx)
-        })
-        .collect();
+    let mut x_off0: Vec<u32> = Vec::with_capacity(target_w);
+    let mut x_off1: Vec<u32> = Vec::with_capacity(target_w);
+    let mut x_wx: Vec<f32> = Vec::with_capacity(target_w);
+    for x in 0..target_w {
+        let source_x = (x as f64 + 0.5) * src_w as f64 / target_w as f64 - 0.5;
+        let x0 = source_x.floor().max(0.0) as usize;
+        let x1 = (x0 + 1).min(src_w - 1);
+        let wx = (source_x - x0 as f64).clamp(0.0, 1.0);
+        x_off0.push((x0 * 4) as u32);
+        x_off1.push((x1 * 4) as u32);
+        x_wx.push(wx as f32);
+    }
     let row_stride = width * 4;
-    for y in 0..target_h {
-        let source_y = (y as f64 + 0.5) * src_h as f64 / target_h as f64 - 0.5;
-        let y0 = source_y.floor().max(0.0) as usize;
-        let y1 = (y0 + 1).min(src_h - 1);
-        let wy = (source_y - y0 as f64).clamp(0.0, 1.0);
-        let row0 = (crop_y + y0) * row_stride + crop_x * 4;
-        let row1 = (crop_y + y1) * row_stride + crop_x * 4;
-        let out_row = y * target_w;
-        for (x, &(x0, x1, wx)) in x_taps.iter().enumerate() {
-            let i0 = row0 + x0 * 4;
-            let i1 = row0 + x1 * 4;
-            let j0 = row1 + x0 * 4;
-            let j1 = row1 + x1 * 4;
-            let o = out_row + x;
-            for channel in 0..3 {
-                let p = 2 - channel;
-                let top = f64::from(rgba[i0 + p]) * (1.0 - wx) + f64::from(rgba[i1 + p]) * wx;
-                let bottom = f64::from(rgba[j0 + p]) * (1.0 - wx) + f64::from(rgba[j1 + p]) * wx;
-                let value = (top * (1.0 - wy) + bottom * wy + 0.5) as u8;
-                out[channel * plane + o] = f32::from(value) * scale;
+    let base_ptr = rgba.as_ptr();
+    let out_ptr = out.as_mut_ptr();
+    let off0_ptr = x_off0.as_ptr();
+    let off1_ptr = x_off1.as_ptr();
+    let wx_ptr = x_wx.as_ptr();
+    let crop_col_bytes = crop_x * 4;
+    unsafe {
+        for y in 0..target_h {
+            let source_y = (y as f64 + 0.5) * src_h as f64 / target_h as f64 - 0.5;
+            let y0 = source_y.floor().max(0.0) as usize;
+            let y1 = (y0 + 1).min(src_h - 1);
+            let wy = (source_y - y0 as f64).clamp(0.0, 1.0) as f32;
+            let row0 = base_ptr.add((crop_y + y0) * row_stride + crop_col_bytes);
+            let row1 = base_ptr.add((crop_y + y1) * row_stride + crop_col_bytes);
+            let out_row = out_ptr.add(y * target_w);
+            let out_g = out_row.add(plane);
+            let out_r = out_row.add(2 * plane);
+            let mut x = 0usize;
+            while x < target_w {
+                let o0 = *off0_ptr.add(x) as usize;
+                let o1 = *off1_ptr.add(x) as usize;
+                let wx = *wx_ptr.add(x);
+                let ra = std::ptr::read_unaligned(row0.add(o0) as *const u32);
+                let rb = std::ptr::read_unaligned(row0.add(o1) as *const u32);
+                let la = std::ptr::read_unaligned(row1.add(o0) as *const u32);
+                let lb = std::ptr::read_unaligned(row1.add(o1) as *const u32);
+                let t_b = ((ra >> 16) & 255) as f32
+                    + ((((rb >> 16) & 255) as f32) - (((ra >> 16) & 255) as f32)) * wx;
+                let b_b = ((la >> 16) & 255) as f32
+                    + ((((lb >> 16) & 255) as f32) - (((la >> 16) & 255) as f32)) * wx;
+                let t_g = ((ra >> 8) & 255) as f32
+                    + ((((rb >> 8) & 255) as f32) - (((ra >> 8) & 255) as f32)) * wx;
+                let b_g = ((la >> 8) & 255) as f32
+                    + ((((lb >> 8) & 255) as f32) - (((la >> 8) & 255) as f32)) * wx;
+                let t_r = (ra & 255) as f32 + (((rb & 255) as f32) - ((ra & 255) as f32)) * wx;
+                let b_r = (la & 255) as f32 + (((lb & 255) as f32) - ((la & 255) as f32)) * wx;
+                let vb = t_b + (b_b - t_b) * wy;
+                let vg = t_g + (b_g - t_g) * wy;
+                let vr = t_r + (b_r - t_r) * wy;
+                *out_row.add(x) = ((vb + 0.5) as u8) as f32 * scale;
+                *out_g.add(x) = ((vg + 0.5) as u8) as f32 * scale;
+                *out_r.add(x) = ((vr + 0.5) as u8) as f32 * scale;
+                x += 1;
             }
         }
     }

@@ -266,7 +266,6 @@ pub fn mlp_gpu(
         || hidden == 0
         || out_c == 0
         || tokens == 0
-        || in_c % 4 != 0
         || hidden % 4 != 0
         || out_c % 4 != 0
         || fc2.weight.cols != hidden

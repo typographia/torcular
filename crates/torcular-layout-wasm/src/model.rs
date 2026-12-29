@@ -888,15 +888,36 @@ impl LayoutModel {
             let h = *fh;
             let w = *fw;
             debug_assert_eq!(*c, D_MODEL);
-            for y in 0..h {
-                for x in 0..w {
-                    let dst = (token_start + y * w + x) * D_MODEL;
-                    for ch in 0..D_MODEL {
-                        encoder_states[dst + ch] = data[(ch * h + y) * w + x];
+            let plane = h * w;
+            let src = data.as_ptr();
+            unsafe {
+                let dst = encoder_states.as_mut_ptr().add(token_start * D_MODEL);
+                let mut t0 = 0usize;
+                while t0 < plane {
+                    let tlen = (plane - t0).min(16);
+                    let mut ch0 = 0usize;
+                    while ch0 < D_MODEL {
+                        let mut tt = 0usize;
+                        while tt < tlen {
+                            let t = t0 + tt;
+                            let s0 = src.add(ch0 * plane + t);
+                            let d0 = dst.add(t * D_MODEL + ch0);
+                            *d0 = *s0;
+                            *d0.add(1) = *s0.add(plane);
+                            *d0.add(2) = *s0.add(2 * plane);
+                            *d0.add(3) = *s0.add(3 * plane);
+                            *d0.add(4) = *s0.add(4 * plane);
+                            *d0.add(5) = *s0.add(5 * plane);
+                            *d0.add(6) = *s0.add(6 * plane);
+                            *d0.add(7) = *s0.add(7 * plane);
+                            tt += 1;
+                        }
+                        ch0 += 8;
                     }
+                    t0 += tlen;
                 }
             }
-            token_start += h * w;
+            token_start += plane;
         }
         debug_assert_eq!(token_start, seq_len);
         let valid = generate_valid(&shapes);
@@ -1460,10 +1481,21 @@ impl LayoutModel {
             0
         };
         for (idx, layer) in self.decoder_layers.iter().enumerate() {
-            let qp_in = reference.clone();
-            let qp1 = self.query_pos_head[0].forward(&qp_in, NUM_QUERIES);
-            let qp1 = relu_vec(qp1);
-            let query_pos = self.query_pos_head[1].forward(&qp1, NUM_QUERIES);
+            #[cfg(target_arch = "wasm32")]
+            let fused_qp = mlp_gpu(
+                &self.query_pos_head[0],
+                &self.query_pos_head[1],
+                &reference,
+                NUM_QUERIES,
+                1,
+            );
+            #[cfg(not(target_arch = "wasm32"))]
+            let fused_qp: Option<Vec<f32>> = None;
+            let query_pos = fused_qp.unwrap_or_else(|| {
+                let qp1 = self.query_pos_head[0].forward(&reference, NUM_QUERIES);
+                let qp1 = relu_vec(qp1);
+                self.query_pos_head[1].forward(&qp1, NUM_QUERIES)
+            });
 
             let qk_input = add_vecs(&hidden, &query_pos);
             let self_out = match self_attention_gpu(
