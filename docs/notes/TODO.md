@@ -71,7 +71,7 @@
 - [x] 完成 PP-DocLayoutV3/native layout-head、DocLayNet 覆盖门禁与 `LayoutAnalysis` 契约。
 - [x] 完成 OCR 外部 provider 接口、GLM-OCR 部署记录与版面/表格/文档结构抽取能力。
 - [x] 按用户决策退出 ORT-Web / 发行版原生 ORT 通道目标，并保留外部 OCR provider 的宿主直连边界。
-- [x] 完成 PP-DocLayoutV4 纯 wasm 推理 crate `torcular-layout-wasm`：仅 int8 `.tlm`（q4 已废弃）与导出器、SIMD128/relaxed-SIMD/scalar 后端、F(4,3)/F(2,3) Winograd 与分块 1x1/stride-2 GEMM、relaxed-SIMD `i8x16·u7x16` 点积（1x1/stride-2/value_proj，逐位置激活量化）、向量化注意力/Linear/量化、单 JSON/协议帧请求与 JS 客户端/`detectPage`；warp roll 已对齐；800×800 约 7.0–7.6s、320×320 约 1.65s（relaxed-SIMD），simd128 回退约 10.5s，native AVX2 约 7.0s；800 精度较 f32 最大分数差 ~0.007。
+- [x] 完成 PP-DocLayoutV4 纯 wasm 推理 crate `torcular-layout-wasm`：仅 int8 `.tlm`（q4 已废弃）与导出器、SIMD128/relaxed-SIMD/scalar 后端、F(4,3)/F(2,3) Winograd 与分块 1x1/stride-2 GEMM、relaxed-SIMD `i8x16·u7x16` 点积（1x1/stride-2/value_proj，4×2 寄存器分块，逐位置激活量化，deform head 保持 FP32）、向量化注意力/Linear/量化、单 JSON/协议帧请求与 JS 客户端/`detectPage`；warp roll 已对齐；800×800 约 6.7–7.4s、320×320 约 1.6s（relaxed-SIMD），simd128 回退约 10.9s，native AVX2 约 7.0s；800 精度较 f32 最大分数差 ~0.007。
 
 ### 浏览器、wasm、查看器与 GPU
 - [x] 完成 `torcular-web` 常驻句柄、wasm 绑定、SDK 类型、tile 渲染、缓存/damage API 与 release bundle 门禁。

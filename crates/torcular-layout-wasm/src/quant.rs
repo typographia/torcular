@@ -224,6 +224,7 @@ impl ModelFile {
         Ok(Conv2d {
             weight,
             bias,
+            allow_int8: true,
             groups,
             in_per_group,
             out_per_group,
@@ -406,9 +407,11 @@ fn quantize_nchw_to_nhwc(input: &[f32], cols: usize, spatial: usize) -> (Vec<u8>
     let offset = Vec8::splat(64.0);
     let zero = Vec8::splat(0.0);
     let mut qbuf = [0.0f32; 8];
+    let mut block = [[0u8; 16]; 8];
     let mut kb = 0usize;
     while kb < cols {
         let c_end = (kb + c_block).min(cols);
+        let width = c_end - kb;
         let mut sb = 0usize;
         while sb + s_block <= spatial {
             let inv = Vec8::load(&inv_scales, sb);
@@ -416,9 +419,14 @@ fn quantize_nchw_to_nhwc(input: &[f32], cols: usize, spatial: usize) -> (Vec<u8>
                 let vv = Vec8::load(input, c * spatial + sb);
                 let q = zero.mul_add(vv, inv).round().max(low).min(high).add(offset);
                 q.store(&mut qbuf, 0);
+                let ci = c - kb;
                 for lane in 0..8 {
-                    xq[(sb + lane) * cols + c] = qbuf[lane] as u8;
+                    block[lane][ci] = qbuf[lane] as u8;
                 }
+            }
+            for lane in 0..8 {
+                let dst = (sb + lane) * cols + kb;
+                xq[dst..dst + width].copy_from_slice(&block[lane][..width]);
             }
             sb += s_block;
         }
@@ -456,6 +464,15 @@ fn int8_dot_gemm_into(
     out_col_stride: usize,
 ) {
     use core::arch::wasm32::*;
+    macro_rules! hsum {
+        ($v:expr) => {{
+            let v = $v;
+            i32x4_extract_lane::<0>(v)
+                + i32x4_extract_lane::<1>(v)
+                + i32x4_extract_lane::<2>(v)
+                + i32x4_extract_lane::<3>(v)
+        }};
+    }
     let m_block = 64usize.min(rows.max(1));
     let n_block = 128usize;
     let zero = i32x4_splat(0);
@@ -466,160 +483,110 @@ fn int8_dot_gemm_into(
         while n0 < n_count {
             let n_end = (n0 + n_block).min(n_count);
             let mut ms = 0usize;
-            while ms + 8 <= m_len {
+            while ms + 4 <= m_len {
                 let oc = m0 + ms;
                 let wbase = unsafe { wdata.as_ptr().add(oc * cols) };
                 let w0 = wbase;
                 let w1 = unsafe { wbase.add(cols) };
                 let w2 = unsafe { wbase.add(cols * 2) };
                 let w3 = unsafe { wbase.add(cols * 3) };
-                let w4 = unsafe { wbase.add(cols * 4) };
-                let w5 = unsafe { wbase.add(cols * 5) };
-                let w6 = unsafe { wbase.add(cols * 6) };
-                let w7 = unsafe { wbase.add(cols * 7) };
                 let ws0 = wscales[oc];
                 let ws1 = wscales[oc + 1];
                 let ws2 = wscales[oc + 2];
                 let ws3 = wscales[oc + 3];
-                let ws4 = wscales[oc + 4];
-                let ws5 = wscales[oc + 5];
-                let ws6 = wscales[oc + 6];
-                let ws7 = wscales[oc + 7];
                 let rs0 = row_sums[oc];
                 let rs1 = row_sums[oc + 1];
                 let rs2 = row_sums[oc + 2];
                 let rs3 = row_sums[oc + 3];
-                let rs4 = row_sums[oc + 4];
-                let rs5 = row_sums[oc + 5];
-                let rs6 = row_sums[oc + 6];
-                let rs7 = row_sums[oc + 7];
                 let b0 = bias[oc];
                 let b1 = bias[oc + 1];
                 let b2 = bias[oc + 2];
                 let b3 = bias[oc + 3];
-                let b4 = bias[oc + 4];
-                let b5 = bias[oc + 5];
-                let b6 = bias[oc + 6];
-                let b7 = bias[oc + 7];
-                for s in n0..n_end {
-                    let xptr = unsafe { xq.as_ptr().add(s * cols) };
+                let mut s = n0;
+                while s + 2 <= n_end {
+                    let xp0 = unsafe { xq.as_ptr().add(s * cols) };
+                    let xp1 = unsafe { xq.as_ptr().add((s + 1) * cols) };
+                    let mut a00 = zero;
+                    let mut a01 = zero;
+                    let mut a02 = zero;
+                    let mut a03 = zero;
+                    let mut a10 = zero;
+                    let mut a11 = zero;
+                    let mut a12 = zero;
+                    let mut a13 = zero;
+                    let mut kk = 0usize;
+                    while kk < cols {
+                        unsafe {
+                            let xv0 = v128_load(xp0.add(kk) as *const v128);
+                            let xv1 = v128_load(xp1.add(kk) as *const v128);
+                            let wv = v128_load(w0.add(kk) as *const v128);
+                            a00 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv0, a00);
+                            a10 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv1, a10);
+                            let wv = v128_load(w1.add(kk) as *const v128);
+                            a01 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv0, a01);
+                            a11 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv1, a11);
+                            let wv = v128_load(w2.add(kk) as *const v128);
+                            a02 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv0, a02);
+                            a12 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv1, a12);
+                            let wv = v128_load(w3.add(kk) as *const v128);
+                            a03 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv0, a03);
+                            a13 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv1, a13);
+                        }
+                        kk += 16;
+                    }
+                    let xs0 = xscales[s];
+                    let xs1 = xscales[s + 1];
+                    let v00 = (hsum!(a00) - 64 * rs0) as f32 * ws0 * xs0 + b0;
+                    let v01 = (hsum!(a01) - 64 * rs1) as f32 * ws1 * xs0 + b1;
+                    let v02 = (hsum!(a02) - 64 * rs2) as f32 * ws2 * xs0 + b2;
+                    let v03 = (hsum!(a03) - 64 * rs3) as f32 * ws3 * xs0 + b3;
+                    let v10 = (hsum!(a10) - 64 * rs0) as f32 * ws0 * xs1 + b0;
+                    let v11 = (hsum!(a11) - 64 * rs1) as f32 * ws1 * xs1 + b1;
+                    let v12 = (hsum!(a12) - 64 * rs2) as f32 * ws2 * xs1 + b2;
+                    let v13 = (hsum!(a13) - 64 * rs3) as f32 * ws3 * xs1 + b3;
+                    let base = oc * out_row_stride + s * out_col_stride;
+                    output[base] = v00;
+                    output[base + out_col_stride] = v10;
+                    output[base + out_row_stride] = v01;
+                    output[base + out_row_stride + out_col_stride] = v11;
+                    output[base + out_row_stride * 2] = v02;
+                    output[base + out_row_stride * 2 + out_col_stride] = v12;
+                    output[base + out_row_stride * 3] = v03;
+                    output[base + out_row_stride * 3 + out_col_stride] = v13;
+                    s += 2;
+                }
+                while s < n_end {
+                    let xp = unsafe { xq.as_ptr().add(s * cols) };
                     let mut a0 = zero;
                     let mut a1 = zero;
                     let mut a2 = zero;
                     let mut a3 = zero;
-                    let mut a4 = zero;
-                    let mut a5 = zero;
-                    let mut a6 = zero;
-                    let mut a7 = zero;
                     let mut kk = 0usize;
                     while kk < cols {
-                        let xv = unsafe { v128_load(xptr.add(kk) as *const v128) };
                         unsafe {
-                            a0 = i32x4_relaxed_dot_i8x16_i7x16_add(
-                                v128_load(w0.add(kk) as *const v128),
-                                xv,
-                                a0,
-                            );
-                            a1 = i32x4_relaxed_dot_i8x16_i7x16_add(
-                                v128_load(w1.add(kk) as *const v128),
-                                xv,
-                                a1,
-                            );
-                            a2 = i32x4_relaxed_dot_i8x16_i7x16_add(
-                                v128_load(w2.add(kk) as *const v128),
-                                xv,
-                                a2,
-                            );
-                            a3 = i32x4_relaxed_dot_i8x16_i7x16_add(
-                                v128_load(w3.add(kk) as *const v128),
-                                xv,
-                                a3,
-                            );
-                            a4 = i32x4_relaxed_dot_i8x16_i7x16_add(
-                                v128_load(w4.add(kk) as *const v128),
-                                xv,
-                                a4,
-                            );
-                            a5 = i32x4_relaxed_dot_i8x16_i7x16_add(
-                                v128_load(w5.add(kk) as *const v128),
-                                xv,
-                                a5,
-                            );
-                            a6 = i32x4_relaxed_dot_i8x16_i7x16_add(
-                                v128_load(w6.add(kk) as *const v128),
-                                xv,
-                                a6,
-                            );
-                            a7 = i32x4_relaxed_dot_i8x16_i7x16_add(
-                                v128_load(w7.add(kk) as *const v128),
-                                xv,
-                                a7,
-                            );
+                            let xv = v128_load(xp.add(kk) as *const v128);
+                            let wv = v128_load(w0.add(kk) as *const v128);
+                            a0 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv, a0);
+                            let wv = v128_load(w1.add(kk) as *const v128);
+                            a1 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv, a1);
+                            let wv = v128_load(w2.add(kk) as *const v128);
+                            a2 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv, a2);
+                            let wv = v128_load(w3.add(kk) as *const v128);
+                            a3 = i32x4_relaxed_dot_i8x16_i7x16_add(wv, xv, a3);
                         }
                         kk += 16;
                     }
                     let xs = xscales[s];
-                    unsafe {
-                        let s0 = i32x4_extract_lane::<0>(a0)
-                            + i32x4_extract_lane::<1>(a0)
-                            + i32x4_extract_lane::<2>(a0)
-                            + i32x4_extract_lane::<3>(a0)
-                            - 64 * rs0;
-                        let s1 = i32x4_extract_lane::<0>(a1)
-                            + i32x4_extract_lane::<1>(a1)
-                            + i32x4_extract_lane::<2>(a1)
-                            + i32x4_extract_lane::<3>(a1)
-                            - 64 * rs1;
-                        let s2 = i32x4_extract_lane::<0>(a2)
-                            + i32x4_extract_lane::<1>(a2)
-                            + i32x4_extract_lane::<2>(a2)
-                            + i32x4_extract_lane::<3>(a2)
-                            - 64 * rs2;
-                        let s3 = i32x4_extract_lane::<0>(a3)
-                            + i32x4_extract_lane::<1>(a3)
-                            + i32x4_extract_lane::<2>(a3)
-                            + i32x4_extract_lane::<3>(a3)
-                            - 64 * rs3;
-                        let s4 = i32x4_extract_lane::<0>(a4)
-                            + i32x4_extract_lane::<1>(a4)
-                            + i32x4_extract_lane::<2>(a4)
-                            + i32x4_extract_lane::<3>(a4)
-                            - 64 * rs4;
-                        let s5 = i32x4_extract_lane::<0>(a5)
-                            + i32x4_extract_lane::<1>(a5)
-                            + i32x4_extract_lane::<2>(a5)
-                            + i32x4_extract_lane::<3>(a5)
-                            - 64 * rs5;
-                        let s6 = i32x4_extract_lane::<0>(a6)
-                            + i32x4_extract_lane::<1>(a6)
-                            + i32x4_extract_lane::<2>(a6)
-                            + i32x4_extract_lane::<3>(a6)
-                            - 64 * rs6;
-                        let s7 = i32x4_extract_lane::<0>(a7)
-                            + i32x4_extract_lane::<1>(a7)
-                            + i32x4_extract_lane::<2>(a7)
-                            + i32x4_extract_lane::<3>(a7)
-                            - 64 * rs7;
-                        let v0 = s0 as f32 * ws0 * xs + b0;
-                        let v1 = s1 as f32 * ws1 * xs + b1;
-                        let v2 = s2 as f32 * ws2 * xs + b2;
-                        let v3 = s3 as f32 * ws3 * xs + b3;
-                        let v4 = s4 as f32 * ws4 * xs + b4;
-                        let v5 = s5 as f32 * ws5 * xs + b5;
-                        let v6 = s6 as f32 * ws6 * xs + b6;
-                        let v7 = s7 as f32 * ws7 * xs + b7;
-                        let base = oc * out_row_stride + s * out_col_stride;
-                        output[base] = v0;
-                        output[base + out_row_stride] = v1;
-                        output[base + out_row_stride * 2] = v2;
-                        output[base + out_row_stride * 3] = v3;
-                        output[base + out_row_stride * 4] = v4;
-                        output[base + out_row_stride * 5] = v5;
-                        output[base + out_row_stride * 6] = v6;
-                        output[base + out_row_stride * 7] = v7;
-                    }
+                    let base = oc * out_row_stride + s * out_col_stride;
+                    output[base] = (hsum!(a0) - 64 * rs0) as f32 * ws0 * xs + b0;
+                    output[base + out_row_stride] = (hsum!(a1) - 64 * rs1) as f32 * ws1 * xs + b1;
+                    output[base + out_row_stride * 2] =
+                        (hsum!(a2) - 64 * rs2) as f32 * ws2 * xs + b2;
+                    output[base + out_row_stride * 3] =
+                        (hsum!(a3) - 64 * rs3) as f32 * ws3 * xs + b3;
+                    s += 1;
                 }
-                ms += 8;
+                ms += 4;
             }
             while ms < m_len {
                 let oc = m0 + ms;
@@ -640,14 +607,7 @@ fn int8_dot_gemm_into(
                         );
                         kk += 16;
                     }
-                    let sum = unsafe {
-                        i32x4_extract_lane::<0>(a)
-                            + i32x4_extract_lane::<1>(a)
-                            + i32x4_extract_lane::<2>(a)
-                            + i32x4_extract_lane::<3>(a)
-                            - 64 * rs
-                    };
-                    let v = sum as f32 * ws * xscales[s] + bias_v;
+                    let v = (hsum!(a) - 64 * rs) as f32 * ws * xscales[s] + bias_v;
                     output[oc * out_row_stride + s * out_col_stride] = v;
                 }
                 ms += 1;
@@ -819,6 +779,7 @@ impl Linear {
 pub struct Conv2d {
     pub weight: QMatrix,
     pub bias: Vec<f32>,
+    pub allow_int8: bool,
     pub groups: usize,
     pub in_per_group: usize,
     pub out_per_group: usize,
@@ -1221,7 +1182,7 @@ impl Conv2d {
     fn gemm_flat_int8(&self, input: &[f32], spatial: usize) -> Option<Vec<f32>> {
         let in_c = self.weight.cols;
         let out_c = self.out_channels();
-        if in_c % 16 != 0 || in_c == 0 || spatial == 0 {
+        if !self.allow_int8 || in_c % 16 != 0 || in_c == 0 || spatial == 0 {
             return None;
         }
         let (xq, xscales) = quantize_nchw_to_nhwc(input, in_c, spatial);

@@ -279,12 +279,20 @@ impl LayoutModel {
                 1,
             )?);
         }
+        let mut deform_conv0 = f.conv("deform_head.conv0", (3, 3), 1, 1, 1, 1)?;
+        let mut deform_conv2 = f.conv("deform_head.conv2", (3, 3), 1, 2, 2, 1)?;
+        let mut deform_conv4 = f.conv("deform_head.conv4", (3, 3), 1, 4, 4, 1)?;
+        let mut deform_conv6 = f.conv("deform_head.conv6", (1, 1), 1, 0, 1, 1)?;
+        deform_conv0.allow_int8 = false;
+        deform_conv2.allow_int8 = false;
+        deform_conv4.allow_int8 = false;
+        deform_conv6.allow_int8 = false;
         let deform_head = DeformHead {
             bin_centers: f.f32_vec("deform_head.bin_centers")?,
-            conv0: f.conv("deform_head.conv0", (3, 3), 1, 1, 1, 1)?,
-            conv2: f.conv("deform_head.conv2", (3, 3), 1, 2, 2, 1)?,
-            conv4: f.conv("deform_head.conv4", (3, 3), 1, 4, 4, 1)?,
-            conv6: f.conv("deform_head.conv6", (1, 1), 1, 0, 1, 1)?,
+            conv0: deform_conv0,
+            conv2: deform_conv2,
+            conv4: deform_conv4,
+            conv6: deform_conv6,
         };
         let enc_output = f.linear("enc_output.linear")?;
         let enc_output_norm = LayerNorm::from_file(&f, "enc_output.norm", 1e-5)?;
