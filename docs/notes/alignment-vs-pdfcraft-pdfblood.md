@@ -123,7 +123,9 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    PostScript runtime rangecheck while Type 4 clamps), `aload`/`astore`, and
    `cvi`/`cvr` string parsing with full-range `cvi` are implemented; bounded
    JIT runtime modulo image-field variants now cover divisors through 128 in
-   PostScript and 255 in Type 4),
+   PostScript and 255 in Type 4, and JIT runtime PostScript arithmetic
+   domain/type checks plus copy/index/roll operand validation now emit the
+   same error statuses while Type 4 keeps its clamps),
    optional optimizer-grade linearization grouping;
    display-list Type-4 shading wall-clock deadline and instruction budget are
    now bounded (shading skipped on timeout).

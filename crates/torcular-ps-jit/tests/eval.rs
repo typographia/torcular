@@ -3274,9 +3274,36 @@ fn dynamic_for_and_post_loop_images_match_vm() {
     let (status, _) =
         eval_status_for_mode("{ {2 mul} repeat }", 2, 1, &[5.0, -2.0], VmMode::PostScript);
     assert_eq!(status, EVAL_ERROR_RANGE);
-    let (status, _) =
-        eval_status_for_mode("{ {2 mul} repeat }", 2, 1, &[5.0, 2.5], VmMode::PostScript);
-    assert_eq!(status, EVAL_ERROR_RANGE);
+    for (source, inputs, data, expected) in [
+        ("{div}", 2, vec![1.0f32, 0.0], EVAL_ERROR_RANGE),
+        ("{idiv}", 2, vec![1.0, 0.0], EVAL_ERROR_RANGE),
+        ("{mod}", 2, vec![1.0, 0.0], EVAL_ERROR_RANGE),
+        ("{idiv}", 2, vec![1.5, 1.0], EVAL_ERROR_TYPE),
+        ("{mod}", 2, vec![1.0, 1.5], EVAL_ERROR_TYPE),
+        ("{sqrt}", 1, vec![-1.0], EVAL_ERROR_RANGE),
+        ("{ln}", 1, vec![0.0], EVAL_ERROR_RANGE),
+        ("{log}", 1, vec![-1.0], EVAL_ERROR_RANGE),
+        ("{atan}", 2, vec![0.0, 0.0], EVAL_ERROR_RANGE),
+        ("{exp}", 2, vec![2.0, 3000.0], EVAL_ERROR_RANGE),
+    ] {
+        let (status, _) = eval_status_for_mode(source, inputs, 1, &data, VmMode::PostScript);
+        assert_eq!(status, expected, "PostScript {source} on {data:?}");
+        let (status, _) = eval_status_for_mode(source, inputs, 1, &data, VmMode::Type4);
+        assert_eq!(status, 0, "Type 4 {source} on {data:?}");
+    }
+    for (source, inputs, data) in [
+        ("{copy}", 1, vec![-1.0f32]),
+        ("{index}", 1, vec![-1.0]),
+        ("{index}", 1, vec![0.0]),
+        ("{roll}", 2, vec![-1.0, 1.0]),
+        ("{roll}", 2, vec![2.0, 1.5]),
+        ("{roll}", 2, vec![5.0, 1.0]),
+    ] {
+        let (status, _) = eval_status_for_mode(source, inputs, 1, &data, VmMode::PostScript);
+        assert_eq!(status, EVAL_ERROR_RANGE, "PostScript {source} on {data:?}");
+        let (status, _) = eval_status_for_mode(source, inputs, 1, &data, VmMode::Type4);
+        assert_eq!(status, 0, "Type 4 {source} on {data:?}");
+    }
     let capacity = JIT_HOST_COMMAND_CAPACITY as f32;
     for (source, exact_input, overflow_input) in [
         (
