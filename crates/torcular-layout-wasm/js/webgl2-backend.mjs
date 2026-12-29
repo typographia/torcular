@@ -479,7 +479,7 @@ export function createWebGL2Backend(options = {}) {
     packSumSilu: null,
     vao: null,
     glInfo: null,
-    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, msG: 0, msB: 0, ok1: 0, ok3: 0, okL: 0, okG: 0, okB: 0 },
+    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, msG: 0, msB: 0, msP: 0, ok1: 0, ok3: 0, okL: 0, okG: 0, okB: 0, okP: 0 },
     lastError: null,
     texPool: new Map(),
     inputPool: new Map(),
@@ -1295,6 +1295,211 @@ export function createWebGL2Backend(options = {}) {
     }
   }
 
+
+  function runConv1x1Pair(
+    inputPtr,
+    inC,
+    spatial,
+    w1Ptr,
+    s1Ptr,
+    b1Ptr,
+    midC,
+    w2Ptr,
+    s2Ptr,
+    b2Ptr,
+    outC,
+    outPtr,
+    act1,
+    act2,
+  ) {
+    state.stats.calls += 1;
+    const t0 = performance.now();
+    if (!state.enabled && !init()) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (!state.memory) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (
+      inC % 4 !== 0 ||
+      midC % 4 !== 0 ||
+      outC % 4 !== 0 ||
+      inC <= 0 ||
+      midC <= 0 ||
+      outC <= 0 ||
+      spatial <= 0
+    ) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const gl = state.gl;
+    const wN = Math.ceil(spatial / 4);
+    const padded = wN * 4;
+    if (
+      wN > state.maxTex ||
+      outC > state.maxTex ||
+      midC > state.maxTex ||
+      inC > state.maxTex
+    ) {
+      state.stats.fallback += 1;
+      state.lastError = `texture-limit-pair wN=${wN}`;
+      return 0;
+    }
+    const key1 = `${w1Ptr}:${s1Ptr}:${b1Ptr}:${inC}:${midC}`;
+    const key2 = `${w2Ptr}:${s2Ptr}:${b2Ptr}:${midC}:${outC}`;
+    let inputTex = null;
+    let attA = null;
+    let midTex = null;
+    let attB = null;
+    let outTex = null;
+    try {
+      const src1 = getWeights(key1, w1Ptr, s1Ptr, b1Ptr, inC, midC);
+      const src2 = getWeights(key2, w2Ptr, s2Ptr, b2Ptr, midC, outC);
+      const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * spatial);
+      let inputData = inputView;
+      if (padded !== spatial) {
+        inputData = acquireTmp(inC * padded);
+        for (let c = 0; c < inC; c += 1) {
+          inputData.set(
+            inputView.subarray(c * spatial, (c + 1) * spatial),
+            c * padded,
+          );
+        }
+      }
+      inputTex = acquireInput(wN, inC, inputData);
+      attA = [
+        acquireTarget(wN, midC / 4),
+        acquireTarget(wN, midC / 4),
+        acquireTarget(wN, midC / 4),
+        acquireTarget(wN, midC / 4),
+      ];
+      midTex = acquireTarget(wN, midC);
+      attB = [
+        acquireTarget(wN, outC / 4),
+        acquireTarget(wN, outC / 4),
+        acquireTarget(wN, outC / 4),
+        acquireTarget(wN, outC / 4),
+      ];
+      outTex = acquireTarget(wN, outC);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(true, true, true, true);
+      gl.bindVertexArray(state.vao);
+
+      function pass(inTex, inCh, src, outCh, actVal, att, dst) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb1);
+        for (let i = 0; i < 4; i += 1) {
+          gl.framebufferTexture2D(
+            gl.FRAMEBUFFER,
+            gl.COLOR_ATTACHMENT0 + i,
+            gl.TEXTURE_2D,
+            att[i],
+            0,
+          );
+        }
+        gl.drawBuffers([
+          gl.COLOR_ATTACHMENT0,
+          gl.COLOR_ATTACHMENT1,
+          gl.COLOR_ATTACHMENT2,
+          gl.COLOR_ATTACHMENT3,
+        ]);
+        if (
+          !state.fboChecked &&
+          gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE
+        ) {
+          throw new Error('framebuffer-incomplete-pair-a');
+        }
+        gl.useProgram(state.conv);
+        gl.uniform1i(gl.getUniformLocation(state.conv, 'uK'), inCh);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, src.wTex);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, inTex);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, src.sbTex);
+        gl.viewport(0, 0, wN, outCh / 4);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_2D,
+          dst,
+          0,
+        );
+        gl.readBuffer(gl.COLOR_ATTACHMENT0);
+        if (
+          !state.fboChecked &&
+          gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE
+        ) {
+          throw new Error('framebuffer-incomplete-pair-b');
+        }
+        state.fboChecked = true;
+        gl.useProgram(state.pack);
+        gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), actVal || 0);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, att[0]);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, att[1]);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, att[2]);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, att[3]);
+        gl.viewport(0, 0, wN, outCh);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+
+      pass(inputTex, inC, src1, midC, act1, attA, midTex);
+      pass(midTex, midC, src2, outC, act2, attB, outTex);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        outTex,
+        0,
+      );
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      const outView = new Float32Array(state.memory.buffer, outPtr, outC * spatial);
+      if (padded === spatial) {
+        gl.readPixels(0, 0, wN, outC, gl.RGBA, gl.FLOAT, outView);
+      } else {
+        const tmp = acquireTmp(outC * padded);
+        gl.readPixels(0, 0, wN, outC, gl.RGBA, gl.FLOAT, tmp);
+        for (let oc = 0; oc < outC; oc += 1) {
+          outView.set(tmp.subarray(oc * padded, oc * padded + spatial), oc * spatial);
+        }
+      }
+      state.stats.ok += 1;
+      state.stats.okP += 1;
+      state.stats.msP += performance.now() - t0;
+      return 1;
+    } catch (error) {
+      state.enabled = false;
+      state.stats.fallback += 1;
+      state.stats.errors += 1;
+      state.reason = String(error && error.message ? error.message : error);
+      return 0;
+    } finally {
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      releaseInput(wN, inC, inputTex);
+      if (attA) {
+        for (const tex of attA) releaseTarget(wN, midC / 4, tex);
+      }
+      if (midTex) releaseTarget(wN, midC, midTex);
+      if (attB) {
+        for (const tex of attB) releaseTarget(wN, outC / 4, tex);
+      }
+      if (outTex) releaseTarget(wN, outC, outTex);
+    }
+  }
+
   // The conv hook needs to read back before deleting outTex/fb2, so expose
   // a combined function used by the wasm import instead of conv1x1.
   function runConv(inputPtr, inC, spatial, weightsPtr, scalesPtr, biasPtr, outC, outPtr, act) {
@@ -1954,6 +2159,39 @@ export function createWebGL2Backend(options = {}) {
         outW,
         outPtr,
         act || 0,
+      );
+    },
+    conv1x1Pair(
+      inputPtr,
+      inC,
+      spatial,
+      w1Ptr,
+      s1Ptr,
+      b1Ptr,
+      midC,
+      w2Ptr,
+      s2Ptr,
+      b2Ptr,
+      outC,
+      outPtr,
+      act1,
+      act2,
+    ) {
+      return runConv1x1Pair(
+        inputPtr,
+        inC,
+        spatial,
+        w1Ptr,
+        s1Ptr,
+        b1Ptr,
+        midC,
+        w2Ptr,
+        s2Ptr,
+        b2Ptr,
+        outC,
+        outPtr,
+        act1 || 0,
+        act2 || 0,
       );
     },
     bottleneck(

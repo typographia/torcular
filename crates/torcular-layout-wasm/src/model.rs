@@ -420,23 +420,24 @@ impl LayoutModel {
                 width = nw;
             }
             for block in &stage.blocks {
-                let input = x.clone();
-                let mut segments = vec![input.clone()];
-                let mut current = input.clone();
+                let mut segments = vec![x];
                 for layer in &block.layers {
-                    if let Some(conv2) = &layer.conv2 {
-                        let (out1, c1, _, _) =
-                            conv_no_act(&layer.conv1, &current, channels, height, width);
-                        let (out2, c2, _, _) = conv_relu(conv2, &out1, c1, height, width);
-                        current = out2;
-                        channels = c2;
-                    } else {
-                        let (out, cout, _, _) =
-                            conv_relu(&layer.conv1, &current, channels, height, width);
-                        current = out;
-                        channels = cout;
-                    }
-                    segments.push(current.clone());
+                    let out = {
+                        let src = segments.last().unwrap().as_slice();
+                        if let Some(conv2) = &layer.conv2 {
+                            let (out1, c1, _, _) =
+                                conv_no_act(&layer.conv1, src, channels, height, width);
+                            let (out2, c2, _, _) = conv_relu(conv2, &out1, c1, height, width);
+                            channels = c2;
+                            out2
+                        } else {
+                            let (out, cout, _, _) =
+                                conv_relu(&layer.conv1, src, channels, height, width);
+                            channels = cout;
+                            out
+                        }
+                    };
+                    segments.push(out);
                 }
                 let seg_channels: Vec<usize> = segments
                     .iter()
@@ -445,11 +446,24 @@ impl LayoutModel {
                 let seg_refs: Vec<&[f32]> = segments.iter().map(|s| s.as_slice()).collect();
                 let concatenated = concat_channels(&seg_refs, &seg_channels, height, width);
                 let total_channels: usize = seg_channels.iter().sum();
-                let (a0, c0, _, _) =
-                    conv_relu(&block.agg0, &concatenated, total_channels, height, width);
-                let (mut a1, c1, _, _) = conv_relu(&block.agg1, &a0, c0, height, width);
+                let (mut a1, c1) = match conv1x1_pair_relu(
+                    &block.agg0,
+                    &block.agg1,
+                    &concatenated,
+                    total_channels,
+                    height,
+                    width,
+                ) {
+                    Some(out) => (out, block.agg1.out_channels()),
+                    None => {
+                        let (a0, c0, _, _) =
+                            conv_relu(&block.agg0, &concatenated, total_channels, height, width);
+                        let (a1, c1, _, _) = conv_relu(&block.agg1, &a0, c0, height, width);
+                        (a1, c1)
+                    }
+                };
                 if block.residual {
-                    add_assign(&mut a1, &input);
+                    add_assign(&mut a1, &segments[0]);
                 }
                 x = a1;
                 channels = c1;
@@ -1121,13 +1135,31 @@ fn conv_silu(
 }
 
 fn add_assign(a: &mut [f32], b: &[f32]) {
-    for (x, y) in a.iter_mut().zip(b.iter()) {
-        *x += *y;
+    let n = a.len().min(b.len());
+    let mut i = 0usize;
+    while i + 8 <= n {
+        Vec8::load(a, i).add(Vec8::load(b, i)).store(a, i);
+        i += 8;
+    }
+    while i < n {
+        a[i] += b[i];
+        i += 1;
     }
 }
 
 fn add_vecs(a: &[f32], b: &[f32]) -> Vec<f32> {
-    a.iter().zip(b.iter()).map(|(x, y)| x + y).collect()
+    let n = a.len().min(b.len());
+    let mut out = vec![0.0f32; n];
+    let mut i = 0usize;
+    while i + 8 <= n {
+        Vec8::load(a, i).add(Vec8::load(b, i)).store(&mut out, i);
+        i += 8;
+    }
+    while i < n {
+        out[i] = a[i] + b[i];
+        i += 1;
+    }
+    out
 }
 
 fn relu_vec(mut x: Vec<f32>) -> Vec<f32> {
@@ -1157,26 +1189,37 @@ fn pad_right_bottom(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
 fn maxpool2x2_clamped(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; c * h * w];
     for ch in 0..c {
+        let ch_base = ch * h * w;
         for y in 0..h {
-            for x in 0..w {
-                let mut best = f32::NEG_INFINITY;
-                for dy in 0..2 {
-                    let yy = y + dy;
-                    if yy >= h {
-                        continue;
-                    }
-                    for dx in 0..2 {
-                        let xx = x + dx;
-                        if xx >= w {
-                            continue;
-                        }
-                        let v = input[(ch * h + yy) * w + xx];
-                        if v > best {
-                            best = v;
-                        }
-                    }
+            let y2 = if y + 1 < h { y + 1 } else { y };
+            let row0 = &input[ch_base + y * w..ch_base + (y + 1) * w];
+            let row1 = &input[ch_base + y2 * w..ch_base + (y2 + 1) * w];
+            let out_base = ch_base + y * w;
+            let mut x = 0usize;
+            while x + 9 <= w {
+                let top = Vec8::load(row0, x).max(Vec8::load(row0, x + 1));
+                let bot = Vec8::load(row1, x).max(Vec8::load(row1, x + 1));
+                top.max(bot).store(&mut out, out_base + x);
+                x += 8;
+            }
+            while x < w {
+                let x2 = if x + 1 < w { x + 1 } else { x };
+                let v0 = row0[x];
+                let v1 = row0[x2];
+                let v2 = row1[x];
+                let v3 = row1[x2];
+                let mut best = v0;
+                if v1 > best {
+                    best = v1;
                 }
-                out[(ch * h + y) * w + x] = best;
+                if v2 > best {
+                    best = v2;
+                }
+                if v3 > best {
+                    best = v3;
+                }
+                out[out_base + x] = best;
+                x += 1;
             }
         }
     }
@@ -1260,83 +1303,103 @@ fn multihead_attention(
             }
         }
     }
-    let mut scores = vec![0.0f32; k_seq];
+    let mut sbuf = vec![0.0f32; 4 * k_seq];
     let scale_v = Vec8::splat(scale);
     let zero = Vec8::splat(0.0);
+    let q_groups = k_seq / 8;
     for h in 0..heads {
         let k_head = &kt[h * hd * k_seq..];
         let v_head = &vt[h * hd * k_seq..];
-        for i in 0..q_seq {
-            let qrow = &q[i * dim + h * hd..i * dim + h * hd + hd];
-            let qp = qrow.as_ptr();
-            let mut j = 0usize;
-            while j + 8 <= k_seq {
-                let mut acc = zero;
+        let mut qi = 0usize;
+        while qi < q_seq {
+            let b = (q_seq - qi).min(4);
+            let mut qbase = [q.as_ptr(); 4];
+            for lane in 0..b {
+                qbase[lane] = unsafe { q.as_ptr().add((qi + lane) * dim + h * hd) };
+            }
+            for g in 0..q_groups {
+                let j = g * 8;
+                let mut acc = [zero; 4];
                 for d in 0..hd {
-                    acc =
-                        unsafe { acc.scaled_add_ptr(qp.add(d), Vec8::load(k_head, d * k_seq + j)) };
+                    let kv = Vec8::load(k_head, d * k_seq + j);
+                    for lane in 0..b {
+                        acc[lane] = unsafe { acc[lane].scaled_add_ptr(qbase[lane].add(d), kv) };
+                    }
                 }
-                let scaled = zero.mul_add(acc, scale_v);
-                scaled.store(&mut scores, j);
-                j += 8;
-            }
-            while j < k_seq {
-                let mut acc = 0.0f32;
-                for d in 0..hd {
-                    acc += qrow[d] * k_head[d * k_seq + j];
-                }
-                scores[j] = acc * scale;
-                j += 1;
-            }
-            let mut max = f32::NEG_INFINITY;
-            for value in scores.iter() {
-                if *value > max {
-                    max = *value;
+                for lane in 0..b {
+                    let scaled = zero.mul_add(acc[lane], scale_v);
+                    scaled.store(&mut sbuf, lane * k_seq + j);
                 }
             }
-            let neg_max = Vec8::splat(-max);
-            let mut sumv = Vec8::splat(0.0);
-            let mut sj = 0usize;
-            while sj + 8 <= k_seq {
-                let e = Vec8::load(&scores, sj).add(neg_max).exp_neg();
-                e.store(&mut scores, sj);
-                sumv = sumv.add(e);
-                sj += 8;
+            let tail = q_groups * 8;
+            for lane in 0..b {
+                let qrow = &q[(qi + lane) * dim + h * hd..(qi + lane) * dim + h * hd + hd];
+                for j in tail..k_seq {
+                    let mut acc = 0.0f32;
+                    for d in 0..hd {
+                        acc += qrow[d] * k_head[d * k_seq + j];
+                    }
+                    sbuf[lane * k_seq + j] = acc * scale;
+                }
             }
-            let mut sum = sumv.sum_lanes();
-            while sj < k_seq {
-                let e = fast_exp_neg(scores[sj] - max);
-                scores[sj] = e;
-                sum += e;
-                sj += 1;
-            }
-            let inv = 1.0 / sum;
-            let invv = Vec8::splat(inv);
-            let zero = Vec8::splat(0.0);
-            let mut vj = 0usize;
-            while vj + 8 <= k_seq {
-                let scaled = zero.mul_add(Vec8::load(&scores, vj), invv);
-                scaled.store(&mut scores, vj);
-                vj += 8;
-            }
-            while vj < k_seq {
-                scores[vj] *= inv;
-                vj += 1;
+            for lane in 0..b {
+                let scores = &mut sbuf[lane * k_seq..(lane + 1) * k_seq];
+                let mut max = f32::NEG_INFINITY;
+                for value in scores.iter() {
+                    if *value > max {
+                        max = *value;
+                    }
+                }
+                let neg_max = Vec8::splat(-max);
+                let mut sumv = Vec8::splat(0.0);
+                let mut sj = 0usize;
+                while sj + 8 <= k_seq {
+                    let e = Vec8::load(scores, sj).add(neg_max).exp_neg();
+                    e.store(scores, sj);
+                    sumv = sumv.add(e);
+                    sj += 8;
+                }
+                let mut sum = sumv.sum_lanes();
+                while sj < k_seq {
+                    let e = fast_exp_neg(scores[sj] - max);
+                    scores[sj] = e;
+                    sum += e;
+                    sj += 1;
+                }
+                let inv = 1.0 / sum;
+                let invv = Vec8::splat(inv);
+                let mut vj = 0usize;
+                while vj + 8 <= k_seq {
+                    let scaled = zero.mul_add(Vec8::load(scores, vj), invv);
+                    scaled.store(scores, vj);
+                    vj += 8;
+                }
+                while vj < k_seq {
+                    scores[vj] *= inv;
+                    vj += 1;
+                }
             }
             for d in 0..hd {
-                let mut acc = zero;
+                let mut acc = [zero; 4];
                 let mut j = 0usize;
                 while j + 8 <= k_seq {
-                    acc = acc.mul_add(Vec8::load(&scores, j), Vec8::load(v_head, d * k_seq + j));
+                    let vv = Vec8::load(v_head, d * k_seq + j);
+                    for lane in 0..b {
+                        acc[lane] = acc[lane].mul_add(Vec8::load(&sbuf, lane * k_seq + j), vv);
+                    }
                     j += 8;
                 }
-                let mut value = acc.sum_lanes();
-                while j < k_seq {
-                    value += scores[j] * v_head[d * k_seq + j];
-                    j += 1;
+                for lane in 0..b {
+                    let mut value = acc[lane].sum_lanes();
+                    let mut jj = j;
+                    while jj < k_seq {
+                        value += sbuf[lane * k_seq + jj] * v_head[d * k_seq + jj];
+                        jj += 1;
+                    }
+                    out[(qi + lane) * dim + h * hd + d] = value;
                 }
-                out[i * dim + h * hd + d] = value;
             }
+            qi += b;
         }
     }
     out

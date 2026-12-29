@@ -53,6 +53,22 @@ extern "C" {
         output: *mut f32,
         activation: usize,
     ) -> i32;
+    fn tl_webgl2_conv1x1_pair(
+        input: *const f32,
+        in_c: usize,
+        spatial: usize,
+        w1: *const u8,
+        s1: *const f32,
+        b1: *const f32,
+        mid_c: usize,
+        w2: *const u8,
+        s2: *const f32,
+        b2: *const f32,
+        out_c: usize,
+        output: *mut f32,
+        act1: usize,
+        act2: usize,
+    ) -> i32;
     fn tl_webgl2_bottleneck(
         input: *const f32,
         in_c: usize,
@@ -78,6 +94,24 @@ extern "C" {
         output: *mut f32,
     ) -> i32;
     fn tl_webgl2_reset();
+}
+
+#[cfg(target_arch = "wasm32")]
+fn uninit_output(len: usize) -> Vec<std::mem::MaybeUninit<f32>> {
+    let mut buf = Vec::with_capacity(len);
+    unsafe {
+        buf.set_len(len);
+    }
+    buf
+}
+
+#[cfg(target_arch = "wasm32")]
+unsafe fn assume_written(buf: Vec<std::mem::MaybeUninit<f32>>) -> Vec<f32> {
+    let len = buf.len();
+    let cap = buf.capacity();
+    let ptr = buf.as_ptr() as *mut f32;
+    std::mem::forget(buf);
+    Vec::from_raw_parts(ptr, len, cap)
 }
 
 pub fn webgl2_reset() {
@@ -759,6 +793,87 @@ fn int8_linear_forward(weight: &QMatrix, bias: &[f32], input: &[f32], tokens: us
 }
 
 #[allow(clippy::too_many_arguments)]
+pub fn conv1x1_pair_relu(
+    conv1: &Conv2d,
+    conv2: &Conv2d,
+    input: &[f32],
+    in_c: usize,
+    h: usize,
+    w: usize,
+) -> Option<Vec<f32>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let spatial = h * w;
+        if spatial == 0 || input.len() != in_c.saturating_mul(spatial) {
+            return None;
+        }
+        for conv in [conv1, conv2] {
+            if conv.groups != 1
+                || conv.kh != 1
+                || conv.kw != 1
+                || conv.stride_h != 1
+                || conv.stride_w != 1
+                || conv.pad_h != 0
+                || conv.pad_w != 0
+            {
+                return None;
+            }
+        }
+        if conv1.in_per_group != in_c {
+            return None;
+        }
+        let mid_c = conv1.out_channels();
+        if conv2.in_per_group != mid_c {
+            return None;
+        }
+        let out_c = conv2.out_channels();
+        if in_c == 0
+            || mid_c == 0
+            || out_c == 0
+            || in_c % 4 != 0
+            || mid_c % 4 != 0
+            || out_c % 4 != 0
+        {
+            return None;
+        }
+        let mac = in_c
+            .saturating_add(out_c)
+            .saturating_mul(mid_c)
+            .saturating_mul(spatial);
+        if mac < 8_000_000 {
+            return None;
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        let mut output = uninit_output(out_c * spatial);
+        let ok = unsafe {
+            tl_webgl2_conv1x1_pair(
+                input.as_ptr(),
+                in_c,
+                spatial,
+                conv1.weight.raw_data().as_ptr(),
+                conv1.weight.scales_slice().as_ptr(),
+                conv1.bias.as_ptr(),
+                mid_c,
+                conv2.weight.raw_data().as_ptr(),
+                conv2.weight.scales_slice().as_ptr(),
+                conv2.bias.as_ptr(),
+                out_c,
+                output.as_mut_ptr() as *mut f32,
+                1,
+                1,
+            )
+        };
+        if ok == 1 {
+            return Some(unsafe { assume_written(output) });
+        }
+    }
+    let _ = (conv1, conv2, input, in_c, h, w);
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn bottleneck_sum_silu(
     conv1: &Conv2d,
     conv2: &Conv2d,
@@ -820,7 +935,7 @@ pub fn bottleneck_sum_silu(
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut output = vec![0.0f32; out_c * spatial];
+        let mut output = uninit_output(out_c * spatial);
         let ok = unsafe {
             tl_webgl2_bottleneck(
                 input.as_ptr(),
@@ -834,11 +949,11 @@ pub fn bottleneck_sum_silu(
                 conv2.weight.scales_slice().as_ptr(),
                 conv2.bias.as_ptr(),
                 out_c,
-                output.as_mut_ptr(),
+                output.as_mut_ptr() as *mut f32,
             )
         };
         if ok == 1 {
-            return Some(output);
+            return Some(unsafe { assume_written(output) });
         }
     }
     let _ = (conv1, conv2, input, channels, h, w);
@@ -877,7 +992,7 @@ impl Linear {
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut output = vec![0.0f32; tokens * rows];
+        let mut output = uninit_output(tokens * rows);
         let ok = unsafe {
             tl_webgl2_linear(
                 input.as_ptr(),
@@ -887,11 +1002,11 @@ impl Linear {
                 self.bias.as_ptr(),
                 rows,
                 cols,
-                output.as_mut_ptr(),
+                output.as_mut_ptr() as *mut f32,
             )
         };
         if ok == 1 {
-            Some(output)
+            Some(unsafe { assume_written(output) })
         } else {
             None
         }
@@ -1456,7 +1571,7 @@ impl Conv2d {
             && aligned
             && mac >= 16_000_000
         {
-            let mut output = vec![0.0f32; out_c * spatial];
+            let mut output = uninit_output(out_c * spatial);
             let ok = unsafe {
                 tl_webgl2_conv1x1(
                     input.as_ptr(),
@@ -1466,11 +1581,15 @@ impl Conv2d {
                     self.weight.scales_slice().as_ptr(),
                     self.bias.as_ptr(),
                     out_c,
-                    output.as_mut_ptr(),
+                    output.as_mut_ptr() as *mut f32,
                     activation,
                 )
             };
-            return if ok == 1 { Some(output) } else { None };
+            return if ok == 1 {
+                Some(unsafe { assume_written(output) })
+            } else {
+                None
+            };
         }
         if self.kh == 3
             && self.kw == 3
@@ -1483,7 +1602,7 @@ impl Conv2d {
             && aligned
             && mac >= 16_000_000
         {
-            let mut output = vec![0.0f32; out_c * spatial];
+            let mut output = uninit_output(out_c * spatial);
             let ok = unsafe {
                 tl_webgl2_conv3x3(
                     input.as_ptr(),
@@ -1497,14 +1616,18 @@ impl Conv2d {
                     self.stride_h,
                     oh,
                     ow,
-                    output.as_mut_ptr(),
+                    output.as_mut_ptr() as *mut f32,
                     activation,
                 )
             };
-            return if ok == 1 { Some(output) } else { None };
+            return if ok == 1 {
+                Some(unsafe { assume_written(output) })
+            } else {
+                None
+            };
         }
         if mac >= 8_000_000 {
-            let mut output = vec![0.0f32; out_c * spatial];
+            let mut output = uninit_output(out_c * spatial);
             let ok = unsafe {
                 tl_webgl2_convgen(
                     input.as_ptr(),
@@ -1525,11 +1648,15 @@ impl Conv2d {
                     self.dil_w,
                     oh,
                     ow,
-                    output.as_mut_ptr(),
+                    output.as_mut_ptr() as *mut f32,
                     activation,
                 )
             };
-            return if ok == 1 { Some(output) } else { None };
+            return if ok == 1 {
+                Some(unsafe { assume_written(output) })
+            } else {
+                None
+            };
         }
         None
     }
@@ -2299,10 +2426,17 @@ pub fn silu_inplace(x: &mut [f32]) {
 }
 
 pub fn relu_inplace(x: &mut [f32]) {
-    for v in x.iter_mut() {
-        if *v < 0.0 {
-            *v = 0.0;
+    let zero = Vec8::splat(0.0);
+    let mut i = 0usize;
+    while i + 8 <= x.len() {
+        Vec8::load(x, i).max(zero).store(x, i);
+        i += 8;
+    }
+    while i < x.len() {
+        if x[i] < 0.0 {
+            x[i] = 0.0;
         }
+        i += 1;
     }
 }
 
