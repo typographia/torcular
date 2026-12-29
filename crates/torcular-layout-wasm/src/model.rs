@@ -800,6 +800,7 @@ impl LayoutModel {
         let mut first_down: Option<(Vec<f32>, usize, usize, usize)> = None;
         let mut fpn: Vec<(Vec<f32>, usize, usize, usize)> = vec![maps[2].clone()];
         let mut raw_prev_handle = 0i32;
+        let mut lateral_handles: [i32; 2] = [0, 0];
         for idx in 0..2 {
             let backbone_idx = 1 - idx;
             let (top_data0, tc, th, tw) = fpn.last().unwrap().clone();
@@ -807,10 +808,10 @@ impl LayoutModel {
             let mut lateral_handle = 0i32;
             let mut lateral_opt: Option<Vec<f32>> = None;
             if idx == 1 && raw_prev_handle > 0 {
-                if let Some((lat, handle)) =
-                    conv_silu_hold(&self.lateral_convs[idx], &[], tc, th, tw, raw_prev_handle)
+                if let Some(handle) =
+                    conv_silu_hold_only(&self.lateral_convs[idx], &[], tc, th, tw, raw_prev_handle)
                 {
-                    lateral_opt = Some(lat);
+                    lateral_opt = Some(Vec::new());
                     lateral_handle = handle;
                     unpin_encoder_matrix(raw_prev_handle);
                     raw_prev_handle = 0;
@@ -831,10 +832,10 @@ impl LayoutModel {
                 }
             }
             if lateral_opt.is_none() {
-                if let Some((lat, handle)) =
-                    conv_silu_hold(&self.lateral_convs[idx], &top_data, tc, th, tw, 0)
+                if let Some(handle) =
+                    conv_silu_hold_only(&self.lateral_convs[idx], &top_data, tc, th, tw, 0)
                 {
-                    lateral_opt = Some(lat);
+                    lateral_opt = Some(Vec::new());
                     lateral_handle = handle;
                 }
             }
@@ -848,11 +849,12 @@ impl LayoutModel {
             let mut up_handle = 0i32;
             let mut up_opt: Option<Vec<f32>> = None;
             if lateral_handle > 0 {
+                lateral_handles[idx] = lateral_handle;
                 up_handle = upsample2x_gpu(lateral_handle, lc, lh, lw).unwrap_or(0);
-                unpin_encoder_matrix(lateral_handle);
             }
             if up_handle == 0 {
-                up_opt = Some(upsample_nearest2x(&lateral, lc, lh, lw));
+                let lat_cpu = lateral_cpu_fallback(&lateral, lateral_handles[idx], lc, lh, lw);
+                up_opt = Some(upsample_nearest2x(&lat_cpu, lc, lh, lw));
             }
             let (back_data, bc, bh, bw) = &maps[backbone_idx];
             if (*bh, *bw) != (up_h, up_w) {
@@ -877,7 +879,11 @@ impl LayoutModel {
                 } else {
                     let up_cpu = match up_opt.take() {
                         Some(v) => v,
-                        None => upsample_nearest2x(&lateral, lc, lh, lw),
+                        None => {
+                            let lat_cpu =
+                                lateral_cpu_fallback(&lateral, lateral_handles[idx], lc, lh, lw);
+                            upsample_nearest2x(&lat_cpu, lc, lh, lw)
+                        }
                     };
                     block_out = Some(
                         self.fpn_blocks[0].forward_parts(&up_cpu, lc, back_data, *bc, up_h, up_w),
@@ -903,7 +909,11 @@ impl LayoutModel {
                         block_out = Some(Vec::new());
                     } else {
                         unpin_encoder_matrix(handle);
-                        let up_cpu = upsample_nearest2x(&lateral, lc, lh, lw);
+                        let up_cpu = {
+                            let lat_cpu =
+                                lateral_cpu_fallback(&lateral, lateral_handles[idx], lc, lh, lw);
+                            upsample_nearest2x(&lat_cpu, lc, lh, lw)
+                        };
                         let raw = self.fpn_blocks[1]
                             .forward_parts(&up_cpu, lc, back_data, *bc, up_h, up_w);
                         first_down = Some(conv_silu(
@@ -919,7 +929,11 @@ impl LayoutModel {
                 } else {
                     let up_cpu = match up_opt.take() {
                         Some(v) => v,
-                        None => upsample_nearest2x(&lateral, lc, lh, lw),
+                        None => {
+                            let lat_cpu =
+                                lateral_cpu_fallback(&lateral, lateral_handles[idx], lc, lh, lw);
+                            upsample_nearest2x(&lat_cpu, lc, lh, lw)
+                        }
                     };
                     if let Some((proj_out, handle)) = self.fpn_blocks[1]
                         .forward_parts_proj_hold(&up_cpu, lc, back_data, *bc, up_h, up_w, proj)
@@ -961,7 +975,11 @@ impl LayoutModel {
                 None => {
                     let up_cpu = match up_opt.take() {
                         Some(v) => v,
-                        None => upsample_nearest2x(&lateral, lc, lh, lw),
+                        None => {
+                            let lat_cpu =
+                                lateral_cpu_fallback(&lateral, lateral_handles[idx], lc, lh, lw);
+                            upsample_nearest2x(&lat_cpu, lc, lh, lw)
+                        }
                     };
                     self.fpn_blocks[idx].forward_parts(&up_cpu, lc, back_data, *bc, up_h, up_w)
                 }
@@ -993,7 +1011,7 @@ impl LayoutModel {
                     None => conv_silu(&self.downsample_convs[idx], &top_data, tc, th, tw),
                 }
             };
-            let (fpn_data, fc, fh, fw) = &fpn[idx + 1];
+            let (fpn_data0, fc, fh, fw) = &fpn[idx + 1];
             if (dh, dw) != (*fh, *fw) {
                 panic!("unexpected pan feature shape {dh}x{dw} vs {fh}x{fw}");
             }
@@ -1001,7 +1019,50 @@ impl LayoutModel {
             let proj = &self.decoder_input_proj[proj_idx];
             let keep_raw = idx == 0;
             let mut block_out: Option<Vec<f32>> = None;
-            if keep_raw {
+            let b_handle = if idx == 0 {
+                lateral_handles[1]
+            } else {
+                lateral_handles[0]
+            };
+            if idx == 0 {
+                lateral_handles[1] = 0;
+            } else {
+                lateral_handles[0] = 0;
+            }
+            let mut fpn_cpu: Option<Vec<f32>> = None;
+            if b_handle > 0 {
+                if keep_raw {
+                    if let Some((proj_out, raw_out, handle)) = self.pan_blocks[idx]
+                        .forward_parts_proj_hold_raw_b(&down, dc, b_handle, *fc, dh, dw, proj)
+                    {
+                        let raw_c = proj.in_channels();
+                        if let Some(down2) =
+                            conv_silu_handle(&self.downsample_convs[1], handle, raw_c, dh, dw)
+                        {
+                            second_down = Some(down2);
+                        }
+                        unpin_encoder_matrix(handle);
+                        pre_projected[proj_idx] = Some((proj_out, proj.out_channels(), dh, dw));
+                        block_out = Some(raw_out);
+                    } else {
+                        fpn_cpu = read_pinned_gpu(b_handle, fc * fh * fw);
+                    }
+                } else if let Some((proj_out, raw_opt)) = self.pan_blocks[idx]
+                    .forward_parts_proj_b(&down, dc, b_handle, *fc, dh, dw, proj, keep_raw)
+                {
+                    pre_projected[proj_idx] = Some((proj_out, proj.out_channels(), dh, dw));
+                    block_out = Some(raw_opt.unwrap_or_default());
+                } else {
+                    fpn_cpu = read_pinned_gpu(b_handle, fc * fh * fw);
+                }
+                unpin_encoder_matrix(b_handle);
+            }
+            let fpn_data: &[f32] = if let Some(cpu) = fpn_cpu.as_ref() {
+                cpu
+            } else {
+                fpn_data0
+            };
+            if block_out.is_none() && keep_raw {
                 if let Some((proj_out, raw_out, handle)) = self.pan_blocks[idx]
                     .forward_parts_proj_hold_raw(&down, dc, fpn_data, *fc, dh, dw, proj)
                 {
@@ -1037,6 +1098,11 @@ impl LayoutModel {
                 block_out.len() / (dh * dw)
             };
             pan.push((block_out, out_c, dh, dw));
+        }
+        for handle in lateral_handles {
+            if handle > 0 {
+                unpin_encoder_matrix(handle);
+            }
         }
         let deform_input = pan[1].clone();
         let mut source_maps = Vec::new();
@@ -1547,6 +1613,70 @@ impl CspBlock {
                 h,
                 w,
                 a_handle,
+            );
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forward_parts_proj_hold_raw_b(
+        &self,
+        a: &[f32],
+        ca: usize,
+        b_handle: i32,
+        cb: usize,
+        h: usize,
+        w: usize,
+        proj: &Conv2d,
+    ) -> Option<(Vec<f32>, Vec<f32>, i32)> {
+        if self.bottlenecks.len() == 3 && (h * w) % 4 == 0 {
+            let pairs = [
+                (&self.bottlenecks[0].conv1, &self.bottlenecks[0].conv2),
+                (&self.bottlenecks[1].conv1, &self.bottlenecks[1].conv2),
+                (&self.bottlenecks[2].conv1, &self.bottlenecks[2].conv2),
+            ];
+            return csp_block_proj_hold_raw_b_gpu(
+                &self.conv1,
+                &self.conv2,
+                &pairs,
+                &[(a, ca), (&[], cb)],
+                h,
+                w,
+                proj,
+                b_handle,
+            );
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forward_parts_proj_b(
+        &self,
+        a: &[f32],
+        ca: usize,
+        b_handle: i32,
+        cb: usize,
+        h: usize,
+        w: usize,
+        proj: &Conv2d,
+        keep_raw: bool,
+    ) -> Option<(Vec<f32>, Option<Vec<f32>>)> {
+        if self.bottlenecks.len() == 3 && (h * w) % 4 == 0 {
+            let pairs = [
+                (&self.bottlenecks[0].conv1, &self.bottlenecks[0].conv2),
+                (&self.bottlenecks[1].conv1, &self.bottlenecks[1].conv2),
+                (&self.bottlenecks[2].conv1, &self.bottlenecks[2].conv2),
+            ];
+            return csp_block_proj_b_gpu(
+                &self.conv1,
+                &self.conv2,
+                &pairs,
+                &[(a, ca), (&[], cb)],
+                h,
+                w,
+                proj,
+                keep_raw,
+                b_handle,
             );
         }
         None
@@ -2319,20 +2449,30 @@ fn conv_silu_handle(
     Some((out, conv.out_channels(), oh, ow))
 }
 
-fn conv_silu_hold(
+fn conv_silu_hold_only(
     conv: &Conv2d,
     input: &[f32],
     c: usize,
     h: usize,
     w: usize,
     input_handle: i32,
-) -> Option<(Vec<f32>, i32)> {
+) -> Option<i32> {
     let (oh, ow) = conv.out_size(h, w);
     let _ = c;
     if oh != h || ow != w {
         return None;
     }
-    conv.forward_conv1x1_hold(input, h, w, 2, input_handle)
+    conv.forward_conv1x1_hold_only(input, h, w, 2, input_handle)
+}
+
+fn lateral_cpu_fallback(lateral: &[f32], handle: i32, lc: usize, lh: usize, lw: usize) -> Vec<f32> {
+    if !lateral.is_empty() {
+        lateral.to_vec()
+    } else if handle > 0 {
+        read_pinned_gpu(handle, lc * lh * lw).unwrap_or_else(|| vec![0.0; lc * lh * lw])
+    } else {
+        Vec::new()
+    }
 }
 
 fn add_assign(a: &mut [f32], b: &[f32]) {

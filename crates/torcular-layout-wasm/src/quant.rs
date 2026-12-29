@@ -1930,6 +1930,7 @@ pub fn csp_block_gpu(
         false,
         false,
         0,
+        0,
     )
     .map(|(out, _, _)| out)
 }
@@ -1956,6 +1957,7 @@ pub fn csp_block_proj_gpu(
         keep_raw,
         false,
         0,
+        0,
     )
     .map(|(out, raw, _)| (out, raw))
 }
@@ -1980,6 +1982,7 @@ pub fn csp_block_proj_hold_gpu(
         Some(projection),
         false,
         true,
+        0,
         0,
     )
     .and_then(|(out, _, handle)| {
@@ -2012,6 +2015,7 @@ pub fn csp_block_hold_a_gpu(
         false,
         true,
         input_a_handle,
+        0,
     )
     .and_then(|(_, _, handle)| if handle > 0 { Some(handle) } else { None })
 }
@@ -2038,6 +2042,7 @@ pub fn csp_block_proj_hold_a_gpu(
         false,
         true,
         input_a_handle,
+        0,
     )
     .and_then(|(out, _, handle)| {
         if handle > 0 {
@@ -2069,6 +2074,7 @@ pub fn csp_block_proj_hold_raw_gpu(
         true,
         true,
         0,
+        0,
     )
     .and_then(|(out, raw, handle)| {
         if handle > 0 {
@@ -2077,6 +2083,67 @@ pub fn csp_block_proj_hold_raw_gpu(
             None
         }
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn csp_block_proj_hold_raw_b_gpu(
+    conv1: &Conv2d,
+    conv2: &Conv2d,
+    bottlenecks: &[(&Conv2d, &Conv2d)],
+    inputs: &[(&[f32], usize)],
+    h: usize,
+    w: usize,
+    projection: &Conv2d,
+    input_b_handle: i32,
+) -> Option<(Vec<f32>, Vec<f32>, i32)> {
+    csp_block_gpu_inner(
+        conv1,
+        conv2,
+        bottlenecks,
+        inputs,
+        h,
+        w,
+        Some(projection),
+        true,
+        true,
+        0,
+        input_b_handle,
+    )
+    .and_then(|(out, raw, handle)| {
+        if handle > 0 {
+            raw.map(|raw| (out, raw, handle))
+        } else {
+            None
+        }
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn csp_block_proj_b_gpu(
+    conv1: &Conv2d,
+    conv2: &Conv2d,
+    bottlenecks: &[(&Conv2d, &Conv2d)],
+    inputs: &[(&[f32], usize)],
+    h: usize,
+    w: usize,
+    projection: &Conv2d,
+    keep_raw: bool,
+    input_b_handle: i32,
+) -> Option<(Vec<f32>, Option<Vec<f32>>)> {
+    csp_block_gpu_inner(
+        conv1,
+        conv2,
+        bottlenecks,
+        inputs,
+        h,
+        w,
+        Some(projection),
+        keep_raw,
+        false,
+        0,
+        input_b_handle,
+    )
+    .map(|(out, raw, _)| (out, raw))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2091,6 +2158,7 @@ fn csp_block_gpu_inner(
     keep_raw: bool,
     hold_raw: bool,
     input_a_handle: i32,
+    input_b_handle: i32,
 ) -> Option<(Vec<f32>, Option<Vec<f32>>, i32)> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -2102,8 +2170,11 @@ fn csp_block_gpu_inner(
         if spatial == 0 || in_c == 0 {
             return None;
         }
+        if input_b_handle > 0 && inputs.len() < 2 {
+            return None;
+        }
         for (i, (slice, c)) in inputs.iter().enumerate() {
-            if i == 0 && input_a_handle > 0 {
+            if (i == 0 && input_a_handle > 0) || (i == 1 && input_b_handle > 0) {
                 if *c == 0 {
                     return None;
                 }
@@ -2195,7 +2266,7 @@ fn csp_block_gpu_inner(
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut params = [0usize; 40];
+        let mut params = [0usize; 41];
         params[0] = inputs[0].0.as_ptr() as usize;
         params[1] = in_c;
         params[2] = h;
@@ -2249,6 +2320,9 @@ fn csp_block_gpu_inner(
         if input_a_handle > 0 {
             params[39] = input_a_handle as usize;
         }
+        if input_b_handle > 0 {
+            params[40] = input_b_handle as usize;
+        }
         let ok = unsafe { tl_webgl2_csp_block(params.as_ptr()) };
         if ok == 1 {
             let raw = raw_output.take().map(|buf| unsafe { assume_written(buf) });
@@ -2271,6 +2345,7 @@ fn csp_block_gpu_inner(
         keep_raw,
         hold_raw,
         input_a_handle,
+        input_b_handle,
     );
     None
 }
@@ -3260,14 +3335,14 @@ impl Conv2d {
         }
     }
 
-    pub fn forward_conv1x1_hold(
+    pub fn forward_conv1x1_hold_only(
         &self,
         input: &[f32],
         h: usize,
         w: usize,
         activation: usize,
         input_handle: i32,
-    ) -> Option<(Vec<f32>, i32)> {
+    ) -> Option<i32> {
         #[cfg(target_arch = "wasm32")]
         {
             let out_c = self.out_channels();
@@ -3295,7 +3370,6 @@ impl Conv2d {
             if unsafe { tl_webgl2_available() } == 0 {
                 return None;
             }
-            let mut output = uninit_output(out_c * spatial);
             let mut handle = 0i32;
             let ok = unsafe {
                 tl_webgl2_conv1x1(
@@ -3310,7 +3384,7 @@ impl Conv2d {
                     self.weight.scales_slice().as_ptr(),
                     self.bias.as_ptr(),
                     out_c,
-                    output.as_mut_ptr() as *mut f32,
+                    std::ptr::null_mut(),
                     activation,
                     input_handle,
                     1,
@@ -3318,7 +3392,7 @@ impl Conv2d {
                 )
             };
             return if ok == 1 && handle > 0 {
-                Some((unsafe { assume_written(output) }, handle))
+                Some(handle)
             } else {
                 None
             };

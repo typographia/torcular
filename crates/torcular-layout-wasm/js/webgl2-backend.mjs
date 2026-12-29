@@ -5190,7 +5190,7 @@ export function createWebGL2Backend(options = {}) {
       state.stats.fallback += 1;
       return 0;
     }
-    const P = new Uint32Array(state.memory.buffer, paramsPtr, 40);
+    const P = new Uint32Array(state.memory.buffer, paramsPtr, 41);
     const inputPtr = P[0];
     const inC = P[1];
     const inH = P[2];
@@ -5204,6 +5204,7 @@ export function createWebGL2Backend(options = {}) {
     const rawHold = P[37] !== 0;
     const rawHandleOutPtr = P[38];
     const inputHandle = P[39];
+    const inputHandleB = P[40];
     const spatial = inH * inW;
     if (
       inC <= 0 ||
@@ -5246,22 +5247,42 @@ export function createWebGL2Backend(options = {}) {
     const c2s = P[9];
     const c2b = P[10];
     let inputPinA = null;
-    if (inputHandle) {
-      const partACval = P[31];
-      const rowsAval = partACval > 0 && partACval < inC ? partACval : inC;
-      const rowsBval = inC - rowsAval;
-      const pin = state.pinned.get(inputHandle);
-      if (
-        padded !== spatial ||
-        !pin ||
-        pin.matrixW !== wN ||
-        pin.matrixC !== rowsAval ||
-        (rowsBval > 0 && !P[30])
-      ) {
+    let inputPinB = null;
+    const partACval = P[31];
+    const rowsAval = partACval > 0 && partACval < inC ? partACval : inC;
+    const rowsBval = inC - rowsAval;
+    if (inputHandle || inputHandleB) {
+      if (padded !== spatial) {
         state.stats.fallback += 1;
         return 0;
       }
-      inputPinA = pin;
+      if (inputHandle) {
+        const pin = state.pinned.get(inputHandle);
+        if (!pin || pin.matrixW !== wN || pin.matrixC !== rowsAval) {
+          state.stats.fallback += 1;
+          return 0;
+        }
+        inputPinA = pin;
+      } else if (rowsAval > 0 && !inputPtr) {
+        state.stats.fallback += 1;
+        return 0;
+      }
+      if (inputHandleB) {
+        const pin = state.pinned.get(inputHandleB);
+        if (
+          rowsBval <= 0 ||
+          !pin ||
+          pin.matrixW !== wN ||
+          pin.matrixC !== rowsBval
+        ) {
+          state.stats.fallback += 1;
+          return 0;
+        }
+        inputPinB = pin;
+      } else if (rowsBval > 0 && !P[30]) {
+        state.stats.fallback += 1;
+        return 0;
+      }
     }
     let inputTex = null;
     let inputIsTarget = false;
@@ -5293,12 +5314,18 @@ export function createWebGL2Backend(options = {}) {
       );
       const partBPtr = P[30];
       const partAC = P[31];
-      if (inputPinA) {
-        const rowsA = partAC > 0 && partAC < inC ? partAC : inC;
-        const rowsB = inC - rowsA;
+      if (inputPinA || inputPinB) {
+        const rowsA = rowsAval;
+        const rowsB = rowsBval;
         inputTex = acquireTarget(wN, inC);
         inputIsTarget = true;
-        if (rowsB > 0) {
+        if (rowsA > 0 && !inputPinA) {
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, inputTex);
+          const viewA = new Float32Array(state.memory.buffer, inputPtr, rowsA * spatial);
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, wN, rowsA, gl.RGBA, gl.FLOAT, viewA);
+        }
+        if (rowsB > 0 && !inputPinB) {
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, inputTex);
           const viewB = new Float32Array(state.memory.buffer, partBPtr, rowsB * spatial);
@@ -5314,26 +5341,30 @@ export function createWebGL2Backend(options = {}) {
             viewB,
           );
         }
-        gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
-        gl.framebufferTexture2D(
-          gl.FRAMEBUFFER,
-          gl.COLOR_ATTACHMENT0,
-          gl.TEXTURE_2D,
-          inputTex,
-          0,
-        );
-        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
-        if (!state.fboChecked) {
-          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-            throw new Error('framebuffer-incomplete-csp-pin');
+        const copyRows = (tex, rowOffset, rows) => {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+          gl.framebufferTexture2D(
+            gl.FRAMEBUFFER,
+            gl.COLOR_ATTACHMENT0,
+            gl.TEXTURE_2D,
+            inputTex,
+            0,
+          );
+          gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+          if (!state.fboChecked) {
+            if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+              throw new Error('framebuffer-incomplete-csp-pin');
+            }
           }
-        }
-        gl.useProgram(state.copyRows);
-        gl.uniform1i(uniformLocation(gl, state.copyRows, 'uRowOffset'), 0);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, inputPinA.tex);
-        gl.viewport(0, 0, wN, rowsA);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.useProgram(state.copyRows);
+          gl.uniform1i(uniformLocation(gl, state.copyRows, 'uRowOffset'), rowOffset);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.viewport(0, rowOffset, wN, rows);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+        };
+        if (inputPinA) copyRows(inputPinA.tex, 0, rowsA);
+        if (inputPinB) copyRows(inputPinB.tex, rowsA, rowsB);
       } else if (partBPtr && partAC > 0 && partAC < inC && padded === spatial) {
         inputTex = acquireTarget(wN, inC);
         gl.activeTexture(gl.TEXTURE0);
