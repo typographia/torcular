@@ -1,0 +1,20 @@
+[package]
+name = "torcular-layout-wasm"
+description = "Standalone quantized PP-DocLayoutV4 inference for wasm and native hosts."
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.89"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libm = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+torcular-protocol = { path = "../torcular-protocol", default-features = false }
+
+[features]
+default = []

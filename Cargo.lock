@@ -7087,6 +7087,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "torcular-layout-wasm"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "torcular-protocol",
+]
+
+[[package]]
 name = "torcular-protocol"
 version = "0.1.0"
 dependencies = [

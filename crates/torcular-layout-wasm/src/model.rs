@@ -1,0 +1,1251 @@
+use crate::quant::*;
+
+pub const MODEL_SIZE: usize = 800;
+pub const NUM_QUERIES: usize = 300;
+pub const NUM_CLASSES: usize = 25;
+pub const D_MODEL: usize = 256;
+
+pub const LABELS: [&str; NUM_CLASSES] = [
+    "abstract",
+    "algorithm",
+    "aside_text",
+    "chart",
+    "content",
+    "display_formula",
+    "doc_title",
+    "figure_title",
+    "footer",
+    "footer_image",
+    "footnote",
+    "formula_number",
+    "header",
+    "header_image",
+    "image",
+    "inline_formula",
+    "number",
+    "paragraph_title",
+    "reference",
+    "reference_content",
+    "seal",
+    "table",
+    "text",
+    "vertical_text",
+    "vision_footnote",
+];
+
+struct SelfAttn {
+    q: Linear,
+    k: Linear,
+    v: Linear,
+    out: Linear,
+}
+
+struct Mlp {
+    fc1: Linear,
+    fc2: Linear,
+}
+
+struct EncoderBlock {
+    attn: SelfAttn,
+    norm1: LayerNorm,
+    mlp: Mlp,
+    norm2: LayerNorm,
+}
+
+struct BackboneLayer {
+    conv1: Conv2d,
+    conv2: Option<Conv2d>,
+}
+
+struct BackboneBlock {
+    layers: Vec<BackboneLayer>,
+    agg0: Conv2d,
+    agg1: Conv2d,
+    residual: bool,
+}
+
+struct BackboneStage {
+    downsample: Option<Conv2d>,
+    blocks: Vec<BackboneBlock>,
+}
+
+struct RepVggBlock {
+    conv1: Conv2d,
+    conv2: Conv2d,
+}
+
+struct CspBlock {
+    conv1: Conv2d,
+    conv2: Conv2d,
+    bottlenecks: Vec<RepVggBlock>,
+}
+
+struct CrossAttn {
+    sampling_offsets: Linear,
+    attention_weights: Linear,
+    value_proj: Linear,
+    output_proj: Linear,
+}
+
+struct DecoderLayer {
+    self_attn: SelfAttn,
+    norm1: LayerNorm,
+    encoder_attn: CrossAttn,
+    norm2: LayerNorm,
+    mlp: Mlp,
+    norm3: LayerNorm,
+}
+
+struct OrderHead {
+    proj: Linear,
+    q_proj: Linear,
+    k_proj: Linear,
+    antisymmetric: bool,
+}
+
+struct DeformHead {
+    bin_centers: Vec<f32>,
+    conv0: Conv2d,
+    conv2: Conv2d,
+    conv4: Conv2d,
+    conv6: Conv2d,
+}
+
+pub struct LayoutModel {
+    stem1: Conv2d,
+    stem2a: Conv2d,
+    stem2b: Conv2d,
+    stem3: Conv2d,
+    stem4: Conv2d,
+    backbone_stages: Vec<BackboneStage>,
+    encoder_input_proj: Vec<Conv2d>,
+    aifi: EncoderBlock,
+    lateral_convs: Vec<Conv2d>,
+    fpn_blocks: Vec<CspBlock>,
+    downsample_convs: Vec<Conv2d>,
+    pan_blocks: Vec<CspBlock>,
+    decoder_input_proj: Vec<Conv2d>,
+    deform_head: DeformHead,
+    enc_output: Linear,
+    enc_output_norm: LayerNorm,
+    enc_score_head: Linear,
+    enc_bbox_head: Vec<Linear>,
+    decoder_layers: Vec<DecoderLayer>,
+    query_pos_head: Vec<Linear>,
+    bbox_embed: Vec<Vec<Linear>>,
+    class_embed: Linear,
+    successor: OrderHead,
+    relative: OrderHead,
+    s2r_weight: f32,
+}
+
+pub struct ModelForward {
+    pub logits: Vec<f32>,
+    pub pred_boxes: Vec<f32>,
+    pub relative_order_logits: Vec<f32>,
+    pub successor_order_logits: Vec<f32>,
+    pub warp: [f32; 5],
+}
+
+impl LayoutModel {
+    pub fn load(bytes: Vec<u8>) -> Result<Self, String> {
+        let f = ModelFile::from_bytes(bytes)?;
+        let stem1 = f.conv("backbone.stem1", (3, 3), 2, 1, 1, 1)?;
+        let stem2a = f.conv("backbone.stem2a", (2, 2), 1, 0, 1, 1)?;
+        let stem2b = f.conv("backbone.stem2b", (2, 2), 1, 0, 1, 1)?;
+        let stem3 = f.conv("backbone.stem3", (3, 3), 2, 1, 1, 1)?;
+        let stem4 = f.conv("backbone.stem4", (1, 1), 1, 0, 1, 1)?;
+        let block_counts = [1usize, 1, 3, 1];
+        let mut backbone_stages = Vec::with_capacity(4);
+        for s in 0..4 {
+            let downsample = if s >= 1 {
+                let name = format!("backbone.stage{s}.downsample");
+                let rows = f.quant(&format!("{name}.weight"))?.rows;
+                Some(f.conv(&name, (3, 3), 2, 1, 1, rows)?)
+            } else {
+                None
+            };
+            let mut blocks = Vec::new();
+            for b in 0..block_counts[s] {
+                let mut layers = Vec::new();
+                for l in 0..6 {
+                    if s >= 2 {
+                        let n1 = format!("backbone.stage{s}.block{b}.layer{l}.conv1");
+                        let n2 = format!("backbone.stage{s}.block{b}.layer{l}.conv2");
+                        let conv1 = f.conv(&n1, (1, 1), 1, 0, 1, 1)?;
+                        let groups = f.quant(&format!("{n2}.weight"))?.rows;
+                        let conv2 = f.conv(&n2, (5, 5), 1, 2, 1, groups)?;
+                        layers.push(BackboneLayer {
+                            conv1,
+                            conv2: Some(conv2),
+                        });
+                    } else {
+                        let n = format!("backbone.stage{s}.block{b}.layer{l}.conv");
+                        layers.push(BackboneLayer {
+                            conv1: f.conv(&n, (3, 3), 1, 1, 1, 1)?,
+                            conv2: None,
+                        });
+                    }
+                }
+                let agg0 = f.conv(
+                    &format!("backbone.stage{s}.block{b}.agg0"),
+                    (1, 1),
+                    1,
+                    0,
+                    1,
+                    1,
+                )?;
+                let agg1 = f.conv(
+                    &format!("backbone.stage{s}.block{b}.agg1"),
+                    (1, 1),
+                    1,
+                    0,
+                    1,
+                    1,
+                )?;
+                blocks.push(BackboneBlock {
+                    layers,
+                    agg0,
+                    agg1,
+                    residual: b != 0,
+                });
+            }
+            backbone_stages.push(BackboneStage { downsample, blocks });
+        }
+        let mut encoder_input_proj = Vec::new();
+        for i in 0..3 {
+            encoder_input_proj.push(f.conv(
+                &format!("encoder_input_proj.{i}"),
+                (1, 1),
+                1,
+                0,
+                1,
+                1,
+            )?);
+        }
+        let aifi = EncoderBlock {
+            attn: SelfAttn {
+                q: f.linear("aifi.self_attn.q_proj")?,
+                k: f.linear("aifi.self_attn.k_proj")?,
+                v: f.linear("aifi.self_attn.v_proj")?,
+                out: f.linear("aifi.self_attn.out_proj")?,
+            },
+            norm1: LayerNorm::from_file(&f, "aifi.self_attn_layer_norm", 1e-5)?,
+            mlp: Mlp {
+                fc1: f.linear("aifi.fc1")?,
+                fc2: f.linear("aifi.fc2")?,
+            },
+            norm2: LayerNorm::from_file(&f, "aifi.final_layer_norm", 1e-5)?,
+        };
+        let mut lateral_convs = Vec::new();
+        let mut downsample_convs = Vec::new();
+        for i in 0..2 {
+            lateral_convs.push(f.conv(&format!("lateral_convs.{i}"), (1, 1), 1, 0, 1, 1)?);
+            downsample_convs.push(f.conv(&format!("downsample_convs.{i}"), (3, 3), 2, 1, 1, 1)?);
+        }
+        let mut fpn_blocks = Vec::new();
+        let mut pan_blocks = Vec::new();
+        for family in ["fpn_blocks", "pan_blocks"] {
+            for i in 0..2 {
+                let p = format!("{family}.{i}");
+                let mut bottlenecks = Vec::new();
+                for j in 0..3 {
+                    bottlenecks.push(RepVggBlock {
+                        conv1: f.conv(&format!("{p}.bottleneck{j}.conv1"), (3, 3), 1, 1, 1, 1)?,
+                        conv2: f.conv(&format!("{p}.bottleneck{j}.conv2"), (1, 1), 1, 0, 1, 1)?,
+                    });
+                }
+                let block = CspBlock {
+                    conv1: f.conv(&format!("{p}.conv1"), (1, 1), 1, 0, 1, 1)?,
+                    conv2: f.conv(&format!("{p}.conv2"), (1, 1), 1, 0, 1, 1)?,
+                    bottlenecks,
+                };
+                if family == "fpn_blocks" {
+                    fpn_blocks.push(block);
+                } else {
+                    pan_blocks.push(block);
+                }
+            }
+        }
+        let mut decoder_input_proj = Vec::new();
+        for i in 0..3 {
+            decoder_input_proj.push(f.conv(
+                &format!("decoder_input_proj.{i}"),
+                (1, 1),
+                1,
+                0,
+                1,
+                1,
+            )?);
+        }
+        let deform_head = DeformHead {
+            bin_centers: f.f32_vec("deform_head.bin_centers")?,
+            conv0: f.conv("deform_head.conv0", (3, 3), 1, 1, 1, 1)?,
+            conv2: f.conv("deform_head.conv2", (3, 3), 1, 2, 2, 1)?,
+            conv4: f.conv("deform_head.conv4", (3, 3), 1, 4, 4, 1)?,
+            conv6: f.conv("deform_head.conv6", (1, 1), 1, 0, 1, 1)?,
+        };
+        let enc_output = f.linear("enc_output.linear")?;
+        let enc_output_norm = LayerNorm::from_file(&f, "enc_output.norm", 1e-5)?;
+        let enc_score_head = f.linear("enc_score_head")?;
+        let mut enc_bbox_head = Vec::new();
+        for i in 0..3 {
+            enc_bbox_head.push(f.linear(&format!("enc_bbox_head.{i}"))?);
+        }
+        let mut decoder_layers = Vec::new();
+        for i in 0..6 {
+            decoder_layers.push(DecoderLayer {
+                self_attn: SelfAttn {
+                    q: f.linear(&format!("decoder.{i}.self_attn.q_proj"))?,
+                    k: f.linear(&format!("decoder.{i}.self_attn.k_proj"))?,
+                    v: f.linear(&format!("decoder.{i}.self_attn.v_proj"))?,
+                    out: f.linear(&format!("decoder.{i}.self_attn.out_proj"))?,
+                },
+                norm1: LayerNorm::from_file(
+                    &f,
+                    &format!("decoder.{i}.self_attn_layer_norm"),
+                    1e-5,
+                )?,
+                encoder_attn: CrossAttn {
+                    sampling_offsets: f
+                        .linear(&format!("decoder.{i}.encoder_attn.sampling_offsets"))?,
+                    attention_weights: f
+                        .linear(&format!("decoder.{i}.encoder_attn.attention_weights"))?,
+                    value_proj: f.linear(&format!("decoder.{i}.encoder_attn.value_proj"))?,
+                    output_proj: f.linear(&format!("decoder.{i}.encoder_attn.output_proj"))?,
+                },
+                norm2: LayerNorm::from_file(
+                    &f,
+                    &format!("decoder.{i}.encoder_attn_layer_norm"),
+                    1e-5,
+                )?,
+                mlp: Mlp {
+                    fc1: f.linear(&format!("decoder.{i}.fc1"))?,
+                    fc2: f.linear(&format!("decoder.{i}.fc2"))?,
+                },
+                norm3: LayerNorm::from_file(&f, &format!("decoder.{i}.final_layer_norm"), 1e-5)?,
+            });
+        }
+        let mut query_pos_head = Vec::new();
+        query_pos_head.push(f.linear("query_pos_head.0")?);
+        query_pos_head.push(f.linear("query_pos_head.1")?);
+        let mut bbox_embed = Vec::new();
+        for d in 0..6 {
+            let mut layers = Vec::new();
+            for i in 0..3 {
+                layers.push(f.linear(&format!("bbox_embed.{d}.{i}"))?);
+            }
+            bbox_embed.push(layers);
+        }
+        let class_embed = f.linear("class_embed")?;
+        let successor = OrderHead {
+            proj: f.linear("successor.proj")?,
+            q_proj: f.linear("successor.q_proj")?,
+            k_proj: f.linear("successor.k_proj")?,
+            antisymmetric: false,
+        };
+        let relative = OrderHead {
+            proj: f.linear("relative.proj")?,
+            q_proj: f.linear("relative.q_proj")?,
+            k_proj: f.linear("relative.k_proj")?,
+            antisymmetric: true,
+        };
+        let s2r_weight = f.scalar("s2r_fusion.a")?;
+        Ok(Self {
+            stem1,
+            stem2a,
+            stem2b,
+            stem3,
+            stem4,
+            backbone_stages,
+            encoder_input_proj,
+            aifi,
+            lateral_convs,
+            fpn_blocks,
+            downsample_convs,
+            pan_blocks,
+            decoder_input_proj,
+            deform_head,
+            enc_output,
+            enc_output_norm,
+            enc_score_head,
+            enc_bbox_head,
+            decoder_layers,
+            query_pos_head,
+            bbox_embed,
+            class_embed,
+            successor,
+            relative,
+            s2r_weight,
+        })
+    }
+
+    pub fn forward(&self, input: &[f32]) -> Vec<f32> {
+        self.forward_model_sized(input, MODEL_SIZE).logits
+    }
+
+    pub fn forward_model_pub(&self, input: &[f32]) -> ModelForward {
+        self.forward_model_sized(input, MODEL_SIZE)
+    }
+
+    pub fn forward_model_sized(&self, input: &[f32], input_size: usize) -> ModelForward {
+        debug_assert_eq!(input.len(), 3 * input_size * input_size);
+        let (stem1, c, h, w) = conv_relu(&self.stem1, input, 3, input_size, input_size);
+        let stem1_out = stem1;
+        let padded = pad_right_bottom(&stem1_out, c, h, w);
+        let (s2a, _, _, _) = conv_relu(&self.stem2a, &padded, c, h + 1, w + 1);
+        let padded2 = pad_right_bottom(&s2a, 16, h, w);
+        let (s2b, _, _, _) = conv_relu(&self.stem2b, &padded2, 16, h + 1, w + 1);
+        let pooled = maxpool2x2_clamped(&stem1_out, 32, h, w);
+        let embedding = concat_channels(&[&pooled, &s2b], &[32, 32], h, w);
+        let (s3, c3, h3, w3) = conv_relu(&self.stem3, &embedding, 64, h, w);
+        let (s4, mut channels, mut height, mut width) = conv_relu(&self.stem4, &s3, c3, h3, w3);
+        let mut x = s4;
+        let mut feature_maps: Vec<(Vec<f32>, usize, usize, usize)> = Vec::new();
+        for (s, stage) in self.backbone_stages.iter().enumerate() {
+            if let Some(downsample) = &stage.downsample {
+                x = downsample.forward(&x, channels, height, width);
+                channels = downsample.out_channels();
+                let (nh, nw) = downsample.out_size(height, width);
+                height = nh;
+                width = nw;
+            }
+            for block in &stage.blocks {
+                let input = x.clone();
+                let mut segments = vec![input.clone()];
+                let mut current = input.clone();
+                for layer in &block.layers {
+                    if let Some(conv2) = &layer.conv2 {
+                        let (out1, c1, _, _) =
+                            conv_no_act(&layer.conv1, &current, channels, height, width);
+                        let (out2, c2, _, _) = conv_relu(conv2, &out1, c1, height, width);
+                        current = out2;
+                        channels = c2;
+                    } else {
+                        let (out, cout, _, _) =
+                            conv_relu(&layer.conv1, &current, channels, height, width);
+                        current = out;
+                        channels = cout;
+                    }
+                    segments.push(current.clone());
+                }
+                let seg_channels: Vec<usize> = segments
+                    .iter()
+                    .map(|s| s.len() / (height * width))
+                    .collect();
+                let seg_refs: Vec<&[f32]> = segments.iter().map(|s| s.as_slice()).collect();
+                let concatenated = concat_channels(&seg_refs, &seg_channels, height, width);
+                let total_channels: usize = seg_channels.iter().sum();
+                let (a0, c0, _, _) =
+                    conv_relu(&block.agg0, &concatenated, total_channels, height, width);
+                let (mut a1, c1, _, _) = conv_relu(&block.agg1, &a0, c0, height, width);
+                if block.residual {
+                    add_assign(&mut a1, &input);
+                }
+                x = a1;
+                channels = c1;
+            }
+            if s >= 1 {
+                feature_maps.push((x.clone(), channels, height, width));
+            }
+        }
+        debug_assert_eq!(feature_maps.len(), 3);
+
+        let mut maps: Vec<(Vec<f32>, usize, usize, usize)> = Vec::new();
+        for (i, (feature, fh, fw)) in feature_maps
+            .iter()
+            .enumerate()
+            .map(|(i, (f, _, fh, fw))| (i, (f, *fh, *fw)))
+        {
+            let in_c = self.encoder_input_proj[i].in_channels();
+            let out = self.encoder_input_proj[i].forward(feature, in_c, fh, fw);
+            let c = self.encoder_input_proj[i].out_channels();
+            maps.push((out, c, fh, fw));
+        }
+        let (aifi_map, ac, ah, aw) = maps[2].clone();
+        let tokens = flat_nchw_to_tokens(&aifi_map, ac, ah, aw);
+        let tokens = self.aifi.forward(tokens, ah * aw, ac, ah, aw);
+        maps[2].0 = flat_tokens_to_nchw(&tokens, ac, ah, aw);
+
+        let mut fpn: Vec<(Vec<f32>, usize, usize, usize)> = vec![maps[2].clone()];
+        for idx in 0..2 {
+            let backbone_idx = 1 - idx;
+            let (top_data, tc, th, tw) = fpn.last().unwrap().clone();
+            let (lateral, lc, lh, lw) = conv_silu(&self.lateral_convs[idx], &top_data, tc, th, tw);
+            fpn.last_mut().unwrap().0 = lateral.clone();
+            let up = upsample_nearest2x(&lateral, lc, lh, lw);
+            let up_h = lh * 2;
+            let up_w = lw * 2;
+            let (back_data, bc, bh, bw) = &maps[backbone_idx];
+            if (*bh, *bw) != (up_h, up_w) {
+                panic!("unexpected layout feature shape {bh}x{bw} vs {up_h}x{up_w}");
+            }
+            let fused = concat_channels(&[&up, back_data], &[lc, *bc], up_h, up_w);
+            let block_out = self.fpn_blocks[idx].forward(&fused, lc + *bc, up_h, up_w);
+            let out_c = block_out.len() / (up_h * up_w);
+            fpn.push((block_out, out_c, up_h, up_w));
+        }
+        fpn.reverse();
+
+        let mut pan: Vec<(Vec<f32>, usize, usize, usize)> = vec![fpn[0].clone()];
+        for idx in 0..2 {
+            let (top_data, tc, th, tw) = pan.last().unwrap().clone();
+            let (down, dc, dh, dw) = conv_silu(&self.downsample_convs[idx], &top_data, tc, th, tw);
+            let (fpn_data, fc, fh, fw) = &fpn[idx + 1];
+            if (dh, dw) != (*fh, *fw) {
+                panic!("unexpected pan feature shape {dh}x{dw} vs {fh}x{fw}");
+            }
+            let fused = concat_channels(&[&down, fpn_data], &[dc, *fc], dh, dw);
+            let block_out = self.pan_blocks[idx].forward(&fused, dc + *fc, dh, dw);
+            let out_c = block_out.len() / (dh * dw);
+            pan.push((block_out, out_c, dh, dw));
+        }
+        let deform_input = pan[1].clone();
+        let mut source_maps = Vec::new();
+        for i in 0..3 {
+            let (data, c, fh, fw) = &pan[i];
+            let out = self.decoder_input_proj[i].forward(data, *c, *fh, *fw);
+            source_maps.push((out, self.decoder_input_proj[i].out_channels(), *fh, *fw));
+        }
+        let shapes: Vec<(usize, usize)> = source_maps
+            .iter()
+            .map(|(_, _, fh, fw)| (*fh, *fw))
+            .collect();
+        let mut starts = Vec::with_capacity(3);
+        let mut seq_len = 0usize;
+        for (fh, fw) in &shapes {
+            starts.push(seq_len);
+            seq_len += fh * fw;
+        }
+        let mut encoder_states = Vec::with_capacity(seq_len * D_MODEL);
+        for (data, c, fh, fw) in &source_maps {
+            encoder_states.extend_from_slice(&flat_nchw_to_tokens(data, *c, *fh, *fw));
+        }
+        debug_assert_eq!(encoder_states.len(), seq_len * D_MODEL);
+        let (anchors, valid) = generate_anchors(&shapes);
+        let mut memory = encoder_states.clone();
+        for (token, ok) in valid.iter().enumerate() {
+            if !ok {
+                let base = token * D_MODEL;
+                for v in &mut memory[base..base + D_MODEL] {
+                    *v = 0.0;
+                }
+            }
+        }
+        let mut output_memory = self.enc_output.forward(&memory, seq_len);
+        self.enc_output_norm
+            .forward_inplace(&mut output_memory, seq_len);
+        let enc_scores = self.enc_score_head.forward(&output_memory, seq_len);
+        let mut token_scores = vec![f32::NEG_INFINITY; seq_len];
+        for t in 0..seq_len {
+            let mut best = f32::NEG_INFINITY;
+            for c in 0..NUM_CLASSES {
+                let v = enc_scores[t * NUM_CLASSES + c];
+                if v > best {
+                    best = v;
+                }
+            }
+            token_scores[t] = best;
+        }
+        let topk = topk_indices(&token_scores, NUM_QUERIES);
+        let mut target = Vec::with_capacity(NUM_QUERIES * D_MODEL);
+        for &index in &topk {
+            target.extend_from_slice(&output_memory[index * D_MODEL..(index + 1) * D_MODEL]);
+        }
+        let bbox_input = target.clone();
+        let h0 = self.enc_bbox_head[0].forward(&bbox_input, NUM_QUERIES);
+        let bbox_input = relu_vec(h0);
+        let h1 = self.enc_bbox_head[1].forward(&bbox_input, NUM_QUERIES);
+        let bbox_input = relu_vec(h1);
+        let delta = self.enc_bbox_head[2].forward(&bbox_input, NUM_QUERIES);
+        let mut reference_points = vec![0.0f32; NUM_QUERIES * 10];
+        for (k, &index) in topk.iter().enumerate() {
+            for d in 0..10 {
+                reference_points[k * 10 + d] = delta[k * 10 + d] + anchors[index * 10 + d];
+            }
+        }
+        let (logits, pred_boxes, relative_order_logits, successor_order_logits) =
+            self.decoder(target, &encoder_states, &reference_points, &shapes, &starts);
+        let warp = self.deform_head.forward(
+            &deform_input.0,
+            deform_input.1,
+            deform_input.2,
+            deform_input.3,
+        );
+        ModelForward {
+            logits,
+            pred_boxes,
+            relative_order_logits,
+            successor_order_logits,
+            warp,
+        }
+    }
+}
+
+impl EncoderBlock {
+    fn forward(
+        &self,
+        hidden: Vec<f32>,
+        seq: usize,
+        dim: usize,
+        height: usize,
+        width: usize,
+    ) -> Vec<f32> {
+        let pos = sinusoidal_position_embedding(height, width, dim);
+        let qk_input = add_vecs(&hidden, &pos);
+        let q = self.attn.q.forward(&qk_input, seq);
+        let k = self.attn.k.forward(&qk_input, seq);
+        let v = self.attn.v.forward(&hidden, seq);
+        let ctx = multihead_attention(&q, &k, &v, seq, seq, dim, 8);
+        let out = self.attn.out.forward(&ctx, seq);
+        let mut hidden = add_vecs(&hidden, &out);
+        self.norm1.forward_inplace(&mut hidden, seq);
+        let fc1 = self.mlp.fc1.forward(&hidden, seq);
+        let mut act = gelu_vec(fc1);
+        let fc2 = self.mlp.fc2.forward(&act, seq);
+        act = add_vecs(&hidden, &fc2);
+        self.norm2.forward_inplace(&mut act, seq);
+        act
+    }
+}
+
+impl CspBlock {
+    fn forward(&self, input: &[f32], in_channels: usize, h: usize, w: usize) -> Vec<f32> {
+        let (mut x1, c1, _, _) = conv_silu(&self.conv1, input, in_channels, h, w);
+        for block in &self.bottlenecks {
+            let (a, _, _, _) = conv_no_act(&block.conv1, &x1, c1, h, w);
+            let (b, _, _, _) = conv_no_act(&block.conv2, &x1, c1, h, w);
+            let mut sum = a;
+            add_assign(&mut sum, &b);
+            silu_inplace(&mut sum);
+            x1 = sum;
+        }
+        let (mut x2, _, _, _) = conv_silu(&self.conv2, input, in_channels, h, w);
+        add_assign(&mut x2, &x1);
+        x2
+    }
+}
+
+impl DeformHead {
+    fn forward(&self, features: &[f32], channels: usize, h: usize, w: usize) -> [f32; 5] {
+        let mut input = vec![0.0f32; (channels + 2) * h * w];
+        input[..channels * h * w].copy_from_slice(features);
+        for y in 0..h {
+            let gy = if h > 1 {
+                -1.0 + 2.0 * y as f32 / (h - 1) as f32
+            } else {
+                0.0
+            };
+            for x in 0..w {
+                let gx = if w > 1 {
+                    -1.0 + 2.0 * x as f32 / (w - 1) as f32
+                } else {
+                    0.0
+                };
+                input[channels * h * w + y * w + x] = gx;
+                input[(channels + 1) * h * w + y * w + x] = gy;
+            }
+        }
+        let (a, _, _, _) = conv_relu(&self.conv0, &input, channels + 2, h, w);
+        let (b, _, _, _) = conv_relu(&self.conv2, &a, self.conv2.in_channels(), h, w);
+        let (c, _, _, _) = conv_relu(&self.conv4, &b, self.conv4.in_channels(), h, w);
+        let out = self.conv6.forward(&c, self.conv6.in_channels(), h, w);
+        let out_c = self.conv6.out_channels();
+        let spatial = h * w;
+        let mut max = f32::NEG_INFINITY;
+        for i in 0..spatial {
+            let v = out[i];
+            if v > max {
+                max = v;
+            }
+        }
+        let mut sum = 0.0f32;
+        let mut attn = vec![0.0f32; spatial];
+        for i in 0..spatial {
+            let e = libm::expf(out[i] - max);
+            attn[i] = e;
+            sum += e;
+        }
+        for v in attn.iter_mut() {
+            *v /= sum;
+        }
+        let mut pooled = vec![0.0f32; out_c - 1];
+        for ch in 1..out_c {
+            let mut acc = 0.0f32;
+            for i in 0..spatial {
+                acc += attn[i] * out[ch * spatial + i];
+            }
+            pooled[ch - 1] = acc;
+        }
+        let mut quadrants = pooled[0..4].to_vec();
+        softmax_row(&mut quadrants);
+        let quadrant = quadrants
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .map(|x| x.0)
+            .unwrap_or(0) as f32;
+        let roll = 90.0 * quadrant + 45.0 * pooled[4];
+        let roll = roll.rem_euclid(360.0) - 180.0;
+        let conf = quadrants.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        let shear = 45.0 * pooled[5];
+        let mut kx_logits = pooled[6..47].to_vec();
+        let mut ky_logits = pooled[47..88].to_vec();
+        softmax_row(&mut kx_logits);
+        softmax_row(&mut ky_logits);
+        let mut kx = 0.0f32;
+        let mut ky = 0.0f32;
+        for i in 0..41 {
+            kx += kx_logits[i] * self.bin_centers[i];
+            ky += ky_logits[i] * self.bin_centers[i];
+        }
+        [roll, conf, shear, kx, ky]
+    }
+}
+
+impl LayoutModel {
+    fn decoder(
+        &self,
+        target: Vec<f32>,
+        encoder_states: &[f32],
+        init_reference_points: &[f32],
+        shapes: &[(usize, usize)],
+        starts: &[usize],
+    ) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
+        let mut hidden = target;
+        let mut reference: Vec<f32> = init_reference_points.iter().map(|&v| sigmoid(v)).collect();
+        for (idx, layer) in self.decoder_layers.iter().enumerate() {
+            let qp_in = reference.clone();
+            let qp1 = self.query_pos_head[0].forward(&qp_in, NUM_QUERIES);
+            let qp1 = relu_vec(qp1);
+            let query_pos = self.query_pos_head[1].forward(&qp1, NUM_QUERIES);
+
+            let qk_input = add_vecs(&hidden, &query_pos);
+            let q = layer.self_attn.q.forward(&qk_input, NUM_QUERIES);
+            let k = layer.self_attn.k.forward(&qk_input, NUM_QUERIES);
+            let v = layer.self_attn.v.forward(&hidden, NUM_QUERIES);
+            let ctx = multihead_attention(&q, &k, &v, NUM_QUERIES, NUM_QUERIES, D_MODEL, 8);
+            let self_out = layer.self_attn.out.forward(&ctx, NUM_QUERIES);
+            hidden = add_vecs(&hidden, &self_out);
+            layer.norm1.forward_inplace(&mut hidden, NUM_QUERIES);
+
+            let rects = quad_to_rect(&reference);
+            let cross_out = layer.encoder_attn.forward(
+                &hidden,
+                &query_pos,
+                &rects,
+                encoder_states,
+                shapes,
+                starts,
+            );
+            hidden = add_vecs(&hidden, &cross_out);
+            layer.norm2.forward_inplace(&mut hidden, NUM_QUERIES);
+
+            let fc1 = layer.mlp.fc1.forward(&hidden, NUM_QUERIES);
+            let act = relu_vec(fc1);
+            let fc2 = layer.mlp.fc2.forward(&act, NUM_QUERIES);
+            hidden = add_vecs(&hidden, &fc2);
+            layer.norm3.forward_inplace(&mut hidden, NUM_QUERIES);
+
+            let bbox_h0 = self.bbox_embed[idx][0].forward(&hidden, NUM_QUERIES);
+            let bbox_h1 = relu_vec(bbox_h0);
+            let bbox_h1 = self.bbox_embed[idx][1].forward(&bbox_h1, NUM_QUERIES);
+            let bbox_h1 = relu_vec(bbox_h1);
+            let delta = self.bbox_embed[idx][2].forward(&bbox_h1, NUM_QUERIES);
+            let inv = inverse_sigmoid(&reference);
+            for i in 0..NUM_QUERIES * 10 {
+                reference[i] = sigmoid(delta[i] + inv[i]);
+            }
+        }
+        let logits = self.class_embed.forward(&hidden, NUM_QUERIES);
+        let successor_logits = self.successor.forward(&hidden);
+        let relative_raw = self.relative.forward(&hidden);
+        let relative_logits = s2r_fusion(&relative_raw, &successor_logits, self.s2r_weight);
+        (logits, reference, relative_logits, successor_logits)
+    }
+}
+
+impl CrossAttn {
+    fn forward(
+        &self,
+        hidden: &[f32],
+        query_pos: &[f32],
+        rects: &[f32],
+        encoder_states: &[f32],
+        shapes: &[(usize, usize)],
+        starts: &[usize],
+    ) -> Vec<f32> {
+        let hidden_attn = add_vecs(hidden, query_pos);
+        let offsets = self.sampling_offsets.forward(&hidden_attn, NUM_QUERIES);
+        let weights_raw = self.attention_weights.forward(&hidden_attn, NUM_QUERIES);
+        let seq_len: usize = shapes.iter().map(|(h, w)| h * w).sum();
+        let values = self.value_proj.forward(encoder_states, seq_len);
+        let mut weights = weights_raw;
+        for q in 0..NUM_QUERIES {
+            for h in 0..8 {
+                let start = q * 96 + h * 12;
+                softmax_row(&mut weights[start..start + 12]);
+            }
+        }
+        let mut context = vec![0.0f32; NUM_QUERIES * D_MODEL];
+        let mut acc = [0.0f32; 32];
+        for q in 0..NUM_QUERIES {
+            let cx = rects[q * 4];
+            let cy = rects[q * 4 + 1];
+            let rw = rects[q * 4 + 2];
+            let rh = rects[q * 4 + 3];
+            for h in 0..8 {
+                acc.fill(0.0);
+                for level in 0..3 {
+                    let (mh, mw) = shapes[level];
+                    let start = starts[level];
+                    for p in 0..4 {
+                        let idx = q * 8 + h;
+                        let w_idx = idx * 12 + level * 4 + p;
+                        let w = weights[w_idx];
+                        let o_idx = idx * 24 + (level * 4 + p) * 2;
+                        let x_norm = cx + offsets[o_idx] * rw / 8.0;
+                        let y_norm = cy + offsets[o_idx + 1] * rh / 8.0;
+                        sample_add(&values, start, mh, mw, x_norm, y_norm, h, w, &mut acc);
+                    }
+                }
+                for d in 0..32 {
+                    context[q * D_MODEL + h * 32 + d] = acc[d];
+                }
+            }
+        }
+        self.output_proj.forward(&context, NUM_QUERIES)
+    }
+}
+
+impl OrderHead {
+    fn forward(&self, hidden: &[f32]) -> Vec<f32> {
+        let projected = self.proj.forward(hidden, NUM_QUERIES);
+        let q = self.q_proj.forward(&projected, NUM_QUERIES);
+        let k = self.k_proj.forward(&projected, NUM_QUERIES);
+        let dim = self.q_proj.out_features();
+        let scale = 1.0 / libm::sqrtf(dim as f32);
+        let mut logits = vec![0.0f32; NUM_QUERIES * NUM_QUERIES];
+        for i in 0..NUM_QUERIES {
+            for j in 0..NUM_QUERIES {
+                let mut dot = 0.0f32;
+                for d in 0..dim {
+                    dot += q[i * dim + d] * k[j * dim + d];
+                }
+                logits[i * NUM_QUERIES + j] = dot * scale;
+            }
+        }
+        if self.antisymmetric {
+            let mut out = vec![0.0f32; NUM_QUERIES * NUM_QUERIES];
+            for i in 0..NUM_QUERIES {
+                for j in 0..NUM_QUERIES {
+                    out[i * NUM_QUERIES + j] =
+                        logits[i * NUM_QUERIES + j] - logits[j * NUM_QUERIES + i];
+                }
+            }
+            out
+        } else {
+            for i in 0..NUM_QUERIES {
+                logits[i * NUM_QUERIES + i] -= 1.0e4;
+            }
+            logits
+        }
+    }
+}
+
+fn s2r_fusion(relative: &[f32], successor: &[f32], weight: f32) -> Vec<f32> {
+    let n = NUM_QUERIES;
+    let mut adjacency = vec![0.0f32; n * n];
+    for i in 0..n {
+        let mut row_sum = 0.0f32;
+        for j in 0..n {
+            let value = if i == j {
+                0.0
+            } else {
+                sigmoid(successor[i * n + j])
+            };
+            adjacency[i * n + j] = value;
+            row_sum += value;
+        }
+        let denom = if row_sum > 1.0 { row_sum } else { 1.0 };
+        for j in 0..n {
+            adjacency[i * n + j] /= denom;
+        }
+    }
+    let mut closure = adjacency.clone();
+    let mut power = adjacency.clone();
+    for _ in 0..2 {
+        let next = matmul(&adjacency, n, n, &power, n);
+        power = next.iter().map(|v| v * 0.5).collect();
+        for i in 0..n * n {
+            closure[i] += power[i];
+        }
+    }
+    let mut out = vec![0.0f32; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            out[i * n + j] =
+                weight * (closure[i * n + j] - closure[j * n + i]) + relative[i * n + j];
+        }
+    }
+    out
+}
+
+fn quad_to_rect(quad: &[f32]) -> Vec<f32> {
+    let mut out = vec![0.0f32; NUM_QUERIES * 4];
+    for q in 0..NUM_QUERIES {
+        let base = q * 10;
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for corner in 0..4 {
+            let ox = quad[base + 2 + corner * 2] - 0.5;
+            let oy = quad[base + 3 + corner * 2] - 0.5;
+            if ox < min_x {
+                min_x = ox;
+            }
+            if ox > max_x {
+                max_x = ox;
+            }
+            if oy < min_y {
+                min_y = oy;
+            }
+            if oy > max_y {
+                max_y = oy;
+            }
+        }
+        out[q * 4] = quad[base];
+        out[q * 4 + 1] = quad[base + 1];
+        out[q * 4 + 2] = max_x - min_x;
+        out[q * 4 + 3] = max_y - min_y;
+    }
+    out
+}
+
+fn inverse_sigmoid(x: &[f32]) -> Vec<f32> {
+    let mut out = vec![0.0f32; x.len()];
+    for (slot, &value) in out.iter_mut().zip(x.iter()) {
+        let v = value.clamp(0.0, 1.0);
+        let x1 = v.clamp(1e-5, 1.0);
+        let x2 = (1.0 - v).clamp(1e-5, 1.0);
+        *slot = libm::logf(x1 / x2);
+    }
+    out
+}
+
+fn sample_add(
+    values: &[f32],
+    start_token: usize,
+    mh: usize,
+    mw: usize,
+    x_norm: f32,
+    y_norm: f32,
+    head: usize,
+    weight: f32,
+    acc: &mut [f32; 32],
+) {
+    let fx = x_norm * mw as f32 - 0.5;
+    let fy = y_norm * mh as f32 - 0.5;
+    let x0 = libm::floorf(fx) as i32;
+    let y0 = libm::floorf(fy) as i32;
+    let dx = fx - x0 as f32;
+    let dy = fy - y0 as f32;
+    let corners = [
+        (x0, y0, (1.0 - dx) * (1.0 - dy)),
+        (x0 + 1, y0, dx * (1.0 - dy)),
+        (x0, y0 + 1, (1.0 - dx) * dy),
+        (x0 + 1, y0 + 1, dx * dy),
+    ];
+    for (px, py, coeff) in corners {
+        if px < 0 || py < 0 || px as usize >= mw || py as usize >= mh {
+            continue;
+        }
+        let token = start_token + py as usize * mw + px as usize;
+        let base = token * D_MODEL + head * 32;
+        let scale = weight * coeff;
+        if scale == 0.0 {
+            continue;
+        }
+        for d in 0..32 {
+            acc[d] += scale * values[base + d];
+        }
+    }
+}
+
+fn generate_anchors(shapes: &[(usize, usize)]) -> (Vec<f32>, Vec<bool>) {
+    let total: usize = shapes.iter().map(|(h, w)| h * w).sum();
+    let mut anchors = Vec::with_capacity(total * 10);
+    let mut valid = Vec::with_capacity(total);
+    for (level, &(h, w)) in shapes.iter().enumerate() {
+        let half = 0.05 * (2.0f32).powi(level as i32) / 2.0;
+        let corners = [
+            0.5 - half,
+            0.5 - half,
+            0.5 + half,
+            0.5 - half,
+            0.5 + half,
+            0.5 + half,
+            0.5 - half,
+            0.5 + half,
+        ];
+        for gy in 0..h {
+            for gx in 0..w {
+                let cx = (gx as f32 + 0.5) / w as f32;
+                let cy = (gy as f32 + 0.5) / h as f32;
+                let mut raw = [0.0f32; 10];
+                raw[0] = cx;
+                raw[1] = cy;
+                raw[2..10].copy_from_slice(&corners);
+                let ok = raw.iter().all(|&v| v > 1e-2 && v < 1.0 - 1e-2);
+                if ok {
+                    for v in raw.iter() {
+                        anchors.push(libm::logf(*v / (1.0 - *v)));
+                    }
+                } else {
+                    for _ in 0..10 {
+                        anchors.push(f32::MAX);
+                    }
+                }
+                valid.push(ok);
+            }
+        }
+    }
+    (anchors, valid)
+}
+
+fn sinusoidal_position_embedding(height: usize, width: usize, dim: usize) -> Vec<f32> {
+    let pos_dim = dim / 4;
+    let mut omega = vec![0.0f64; pos_dim];
+    for (i, slot) in omega.iter_mut().enumerate() {
+        let exponent = i as f64 / pos_dim as f64;
+        *slot = 1.0 / libm::pow(10000.0, exponent);
+    }
+    let mut out = vec![0.0f32; height * width * dim];
+    for y in 0..height {
+        for x in 0..width {
+            let base = (y * width + x) * dim;
+            for i in 0..pos_dim {
+                let eh = y as f64 * omega[i];
+                let ew = x as f64 * omega[i];
+                out[base + i] = libm::sin(eh) as f32;
+                out[base + pos_dim + i] = libm::cos(eh) as f32;
+                out[base + 2 * pos_dim + i] = libm::sin(ew) as f32;
+                out[base + 3 * pos_dim + i] = libm::cos(ew) as f32;
+            }
+        }
+    }
+    out
+}
+
+fn conv_relu(
+    conv: &Conv2d,
+    input: &[f32],
+    c: usize,
+    h: usize,
+    w: usize,
+) -> (Vec<f32>, usize, usize, usize) {
+    let (oh, ow) = conv.out_size(h, w);
+    let mut out = conv.forward(input, c, h, w);
+    relu_inplace(&mut out);
+    (out, conv.out_channels(), oh, ow)
+}
+
+fn conv_no_act(
+    conv: &Conv2d,
+    input: &[f32],
+    c: usize,
+    h: usize,
+    w: usize,
+) -> (Vec<f32>, usize, usize, usize) {
+    let (oh, ow) = conv.out_size(h, w);
+    let out = conv.forward(input, c, h, w);
+    (out, conv.out_channels(), oh, ow)
+}
+
+fn conv_silu(
+    conv: &Conv2d,
+    input: &[f32],
+    c: usize,
+    h: usize,
+    w: usize,
+) -> (Vec<f32>, usize, usize, usize) {
+    let (oh, ow) = conv.out_size(h, w);
+    let mut out = conv.forward(input, c, h, w);
+    silu_inplace(&mut out);
+    (out, conv.out_channels(), oh, ow)
+}
+
+fn add_assign(a: &mut [f32], b: &[f32]) {
+    for (x, y) in a.iter_mut().zip(b.iter()) {
+        *x += *y;
+    }
+}
+
+fn add_vecs(a: &[f32], b: &[f32]) -> Vec<f32> {
+    a.iter().zip(b.iter()).map(|(x, y)| x + y).collect()
+}
+
+fn relu_vec(mut x: Vec<f32>) -> Vec<f32> {
+    relu_inplace(&mut x);
+    x
+}
+
+fn gelu_vec(mut x: Vec<f32>) -> Vec<f32> {
+    gelu_inplace(&mut x);
+    x
+}
+
+fn pad_right_bottom(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
+    let nh = h + 1;
+    let nw = w + 1;
+    let mut out = vec![0.0f32; c * nh * nw];
+    for ch in 0..c {
+        for y in 0..h {
+            let src = (ch * h + y) * w;
+            let dst = (ch * nh + y) * nw;
+            out[dst..dst + w].copy_from_slice(&input[src..src + w]);
+        }
+    }
+    out
+}
+
+fn maxpool2x2_clamped(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; c * h * w];
+    for ch in 0..c {
+        for y in 0..h {
+            for x in 0..w {
+                let mut best = f32::NEG_INFINITY;
+                for dy in 0..2 {
+                    let yy = y + dy;
+                    if yy >= h {
+                        continue;
+                    }
+                    for dx in 0..2 {
+                        let xx = x + dx;
+                        if xx >= w {
+                            continue;
+                        }
+                        let v = input[(ch * h + yy) * w + xx];
+                        if v > best {
+                            best = v;
+                        }
+                    }
+                }
+                out[(ch * h + y) * w + x] = best;
+            }
+        }
+    }
+    out
+}
+
+fn concat_channels(parts: &[&[f32]], channels: &[usize], h: usize, w: usize) -> Vec<f32> {
+    let total: usize = channels.iter().sum();
+    let mut out = vec![0.0f32; total * h * w];
+    let mut offset = 0usize;
+    for (part, &c) in parts.iter().zip(channels.iter()) {
+        out[offset..offset + c * h * w].copy_from_slice(part);
+        offset += c * h * w;
+    }
+    out
+}
+
+fn upsample_nearest2x(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
+    let oh = h * 2;
+    let ow = w * 2;
+    let mut out = vec![0.0f32; c * oh * ow];
+    for ch in 0..c {
+        for y in 0..h {
+            for x in 0..w {
+                let v = input[(ch * h + y) * w + x];
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        out[(ch * oh + y * 2 + dy) * ow + x * 2 + dx] = v;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn flat_nchw_to_tokens(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
+    let seq = h * w;
+    let mut out = vec![0.0f32; seq * c];
+    for y in 0..h {
+        for x in 0..w {
+            let t = y * w + x;
+            for ch in 0..c {
+                out[t * c + ch] = input[(ch * h + y) * w + x];
+            }
+        }
+    }
+    out
+}
+
+fn flat_tokens_to_nchw(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; c * h * w];
+    for t in 0..h * w {
+        for ch in 0..c {
+            out[ch * h * w + t] = input[t * c + ch];
+        }
+    }
+    out
+}
+
+fn multihead_attention(
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    q_seq: usize,
+    k_seq: usize,
+    dim: usize,
+    heads: usize,
+) -> Vec<f32> {
+    let hd = dim / heads;
+    let scale = 1.0 / libm::sqrtf(hd as f32);
+    let mut out = vec![0.0f32; q_seq * dim];
+    let mut scores = vec![0.0f32; k_seq];
+    for h in 0..heads {
+        for i in 0..q_seq {
+            let mut max = f32::NEG_INFINITY;
+            for j in 0..k_seq {
+                let mut dot = 0.0f32;
+                for d in 0..hd {
+                    dot += q[i * dim + h * hd + d] * k[j * dim + h * hd + d];
+                }
+                let value = dot * scale;
+                scores[j] = value;
+                if value > max {
+                    max = value;
+                }
+            }
+            let mut sum = 0.0f32;
+            for value in scores.iter_mut() {
+                let e = libm::expf(*value - max);
+                *value = e;
+                sum += e;
+            }
+            let inv = 1.0 / sum;
+            for j in 0..k_seq {
+                let w = scores[j] * inv;
+                for d in 0..hd {
+                    out[i * dim + h * hd + d] += w * v[j * dim + h * hd + d];
+                }
+            }
+        }
+    }
+    out
+}
+
+fn topk_indices(values: &[f32], k: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|&a, &b| {
+        values[b]
+            .partial_cmp(&values[a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.cmp(&b))
+    });
+    order.truncate(k);
+    order
+}

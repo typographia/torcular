@@ -28,6 +28,7 @@ relaxed = [
     "crates/torcular-ps-jit",
     "crates/torcular-engine",
     "crates/torcular-protocol",
+    "crates/torcular-layout-wasm",
 ]
 # The GPUI desktop shell is an application surface, not a pipeline hot path.
 excluded = [
@@ -57,6 +58,7 @@ relaxed_packages = [
     "torcular-ps-jit",
     "torcular-engine",
     "torcular-protocol",
+    "torcular-layout-wasm",
 ]
 
 [rules]
