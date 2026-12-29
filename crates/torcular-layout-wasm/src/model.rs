@@ -781,12 +781,24 @@ impl LayoutModel {
             starts.push(seq_len);
             seq_len += fh * fw;
         }
-        let mut encoder_states = Vec::with_capacity(seq_len * D_MODEL);
+        let mut encoder_states = uninit_f32(seq_len * D_MODEL);
+        let mut token_start = 0usize;
         for (data, c, fh, fw) in &source_maps {
-            encoder_states.extend_from_slice(&flat_nchw_to_tokens(data, *c, *fh, *fw));
+            let h = *fh;
+            let w = *fw;
+            debug_assert_eq!(*c, D_MODEL);
+            for y in 0..h {
+                for x in 0..w {
+                    let dst = (token_start + y * w + x) * D_MODEL;
+                    for ch in 0..D_MODEL {
+                        encoder_states[dst + ch] = data[(ch * h + y) * w + x];
+                    }
+                }
+            }
+            token_start += h * w;
         }
-        debug_assert_eq!(encoder_states.len(), seq_len * D_MODEL);
-        let (anchors, valid) = generate_anchors(&shapes);
+        debug_assert_eq!(token_start, seq_len);
+        let valid = generate_valid(&shapes);
         let token_groups = (seq_len + 3) / 4;
         let mut valid_mask = vec![0.0f32; token_groups * 4];
         for (token, &ok) in valid.iter().enumerate() {
@@ -878,8 +890,9 @@ impl LayoutModel {
         let delta = self.enc_bbox_head[2].forward(&h1, NUM_QUERIES);
         let mut reference_points = vec![0.0f32; NUM_QUERIES * 10];
         for (k, &index) in topk.iter().enumerate() {
+            let anchor = anchor_at(&shapes, index);
             for d in 0..10 {
-                reference_points[k * 10 + d] = delta[k * 10 + d] + anchors[index * 10 + d];
+                reference_points[k * 10 + d] = delta[k * 10 + d] + anchor[d];
             }
         }
         let (logits, pred_boxes, relative_order_logits, successor_order_logits) = self.decoder(
@@ -1489,45 +1502,67 @@ fn sample_add(
     a3.store(acc, 24);
 }
 
-fn generate_anchors(shapes: &[(usize, usize)]) -> (Vec<f32>, Vec<bool>) {
+fn anchor_ok(raw: &[f32; 10]) -> bool {
+    raw.iter().all(|&v| v > 1e-2 && v < 1.0 - 1e-2)
+}
+
+fn anchor_corners(level: usize) -> [f32; 8] {
+    let half = 0.05 * (2.0f32).powi(level as i32) / 2.0;
+    [
+        0.5 - half,
+        0.5 - half,
+        0.5 + half,
+        0.5 - half,
+        0.5 + half,
+        0.5 + half,
+        0.5 - half,
+        0.5 + half,
+    ]
+}
+
+fn generate_valid(shapes: &[(usize, usize)]) -> Vec<bool> {
     let total: usize = shapes.iter().map(|(h, w)| h * w).sum();
-    let mut anchors = Vec::with_capacity(total * 10);
     let mut valid = Vec::with_capacity(total);
     for (level, &(h, w)) in shapes.iter().enumerate() {
-        let half = 0.05 * (2.0f32).powi(level as i32) / 2.0;
-        let corners = [
-            0.5 - half,
-            0.5 - half,
-            0.5 + half,
-            0.5 - half,
-            0.5 + half,
-            0.5 + half,
-            0.5 - half,
-            0.5 + half,
-        ];
+        let corners = anchor_corners(level);
         for gy in 0..h {
             for gx in 0..w {
-                let cx = (gx as f32 + 0.5) / w as f32;
-                let cy = (gy as f32 + 0.5) / h as f32;
                 let mut raw = [0.0f32; 10];
-                raw[0] = cx;
-                raw[1] = cy;
+                raw[0] = (gx as f32 + 0.5) / w as f32;
+                raw[1] = (gy as f32 + 0.5) / h as f32;
                 raw[2..10].copy_from_slice(&corners);
-                let ok = raw.iter().all(|&v| v > 1e-2 && v < 1.0 - 1e-2);
-                if ok {
-                    for v in raw.iter() {
-                        anchors.push(libm::logf(*v / (1.0 - *v)));
-                    }
-                } else {
-                    for _ in 0..10 {
-                        anchors.push(f32::MAX);
-                    }
-                }
-                valid.push(ok);
+                valid.push(anchor_ok(&raw));
             }
         }
     }
-    (anchors, valid)
+    valid
+}
+
+fn anchor_at(shapes: &[(usize, usize)], index: usize) -> [f32; 10] {
+    let mut start = 0usize;
+    for (level, &(h, w)) in shapes.iter().enumerate() {
+        let count = h * w;
+        if index < start + count {
+            let local = index - start;
+            let gy = local / w;
+            let gx = local - gy * w;
+            let mut raw = [0.0f32; 10];
+            raw[0] = (gx as f32 + 0.5) / w as f32;
+            raw[1] = (gy as f32 + 0.5) / h as f32;
+            raw[2..10].copy_from_slice(&anchor_corners(level));
+            let mut out = [0.0f32; 10];
+            if anchor_ok(&raw) {
+                for (slot, &v) in out.iter_mut().zip(raw.iter()) {
+                    *slot = libm::logf(v / (1.0 - v));
+                }
+            } else {
+                out = [f32::MAX; 10];
+            }
+            return out;
+        }
+        start += count;
+    }
+    [f32::MAX; 10]
 }
 
 fn sinusoidal_position_embedding(height: usize, width: usize, dim: usize) -> Vec<f32> {
@@ -1864,12 +1899,16 @@ fn multihead_attention(
 
 fn topk_indices(values: &[f32], k: usize) -> Vec<usize> {
     let mut order: Vec<usize> = (0..values.len()).collect();
-    order.sort_by(|&a, &b| {
+    let cmp = |&a: &usize, &b: &usize| {
         values[b]
             .partial_cmp(&values[a])
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.cmp(&b))
-    });
-    order.truncate(k);
+    };
+    if k < order.len() {
+        order.select_nth_unstable_by(k, cmp);
+        order.truncate(k);
+    }
+    order.sort_by(cmp);
     order
 }
