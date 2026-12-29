@@ -490,6 +490,164 @@ void main() {
   );
 }`;
 
+
+// Token-major linear projection: input texture [inCG, tokens] RGBA (4 channels
+// per texel) -> output texture [outCG, tokens] using int8 weights RGBA8I
+// [inCG, outC] and scale/bias RG32F [outC, 1].
+const ATT_PROJ_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp isampler2D;
+precision highp sampler2D;
+uniform sampler2D uIn;
+uniform isampler2D uWeights;
+uniform sampler2D uScaleBias;
+uniform int uInCG;
+out vec4 o;
+void main() {
+  ivec2 fc = ivec2(gl_FragCoord.xy);
+  int ocg = fc.x;
+  int t = fc.y;
+  int oc0 = ocg * 4;
+  float a0 = 0.0;
+  float a1 = 0.0;
+  float a2 = 0.0;
+  float a3 = 0.0;
+  for (int cg = 0; cg < uInCG; ++cg) {
+    vec4 x = texelFetch(uIn, ivec2(cg, t), 0);
+    vec4 w0 = vec4(texelFetch(uWeights, ivec2(cg, oc0), 0));
+    vec4 w1 = vec4(texelFetch(uWeights, ivec2(cg, oc0 + 1), 0));
+    vec4 w2 = vec4(texelFetch(uWeights, ivec2(cg, oc0 + 2), 0));
+    vec4 w3 = vec4(texelFetch(uWeights, ivec2(cg, oc0 + 3), 0));
+    a0 += dot(x, w0);
+    a1 += dot(x, w1);
+    a2 += dot(x, w2);
+    a3 += dot(x, w3);
+  }
+  vec2 sb0 = texelFetch(uScaleBias, ivec2(oc0, 0), 0).rg;
+  vec2 sb1 = texelFetch(uScaleBias, ivec2(oc0 + 1, 0), 0).rg;
+  vec2 sb2 = texelFetch(uScaleBias, ivec2(oc0 + 2, 0), 0).rg;
+  vec2 sb3 = texelFetch(uScaleBias, ivec2(oc0 + 3, 0), 0).rg;
+  o = vec4(
+    a0 * sb0.x + sb0.y,
+    a1 * sb1.x + sb1.y,
+    a2 * sb2.x + sb2.y,
+    a3 * sb3.x + sb3.y
+  );
+}`;
+
+// Q/K^T scaled scores: output texture [ceil(tokens/4), tokens*8] holding 4
+// key scores per texel for each (query, head).
+const ATT_SCORE_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uQ;
+uniform sampler2D uK;
+uniform int uTokens;
+out vec4 o;
+void main() {
+  ivec2 fc = ivec2(gl_FragCoord.xy);
+  int kg = fc.x;
+  int t = fc.y;
+  int q = t >> 3;
+  int h = t & 7;
+  int k0 = kg * 4;
+  bool b0 = k0 < uTokens;
+  bool b1 = k0 + 1 < uTokens;
+  bool b2 = k0 + 2 < uTokens;
+  bool b3 = k0 + 3 < uTokens;
+  float s0 = 0.0;
+  float s1 = 0.0;
+  float s2 = 0.0;
+  float s3 = 0.0;
+  for (int dg = 0; dg < 8; ++dg) {
+    int cg = h * 8 + dg;
+    vec4 qv = texelFetch(uQ, ivec2(cg, q), 0);
+    if (b0) s0 += dot(qv, texelFetch(uK, ivec2(cg, k0), 0));
+    if (b1) s1 += dot(qv, texelFetch(uK, ivec2(cg, k0 + 1), 0));
+    if (b2) s2 += dot(qv, texelFetch(uK, ivec2(cg, k0 + 2), 0));
+    if (b3) s3 += dot(qv, texelFetch(uK, ivec2(cg, k0 + 3), 0));
+  }
+  o = vec4(s0, s1, s2, s3) * 0.17677669529663687;
+}`;
+
+// Softmax row statistics: [max, sum] per (query, head) row.
+const ATT_SOFTMAX_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uScore;
+uniform int uTokens;
+uniform int uKeyGroups;
+out vec4 o;
+void main() {
+  int y = int(gl_FragCoord.y);
+  float mx = -3.402823e38;
+  for (int kg = 0; kg < uKeyGroups; ++kg) {
+    int k0 = kg * 4;
+    vec4 v = texelFetch(uScore, ivec2(kg, y), 0);
+    if (k0 < uTokens) mx = max(mx, v.x);
+    if (k0 + 1 < uTokens) mx = max(mx, v.y);
+    if (k0 + 2 < uTokens) mx = max(mx, v.z);
+    if (k0 + 3 < uTokens) mx = max(mx, v.w);
+  }
+  float sum = 0.0;
+  for (int kg = 0; kg < uKeyGroups; ++kg) {
+    int k0 = kg * 4;
+    vec4 v = texelFetch(uScore, ivec2(kg, y), 0);
+    if (k0 < uTokens) sum += exp(clamp(v.x - mx, -80.0, 80.0));
+    if (k0 + 1 < uTokens) sum += exp(clamp(v.y - mx, -80.0, 80.0));
+    if (k0 + 2 < uTokens) sum += exp(clamp(v.z - mx, -80.0, 80.0));
+    if (k0 + 3 < uTokens) sum += exp(clamp(v.w - mx, -80.0, 80.0));
+  }
+  o = vec4(mx, sum, 0.0, 0.0);
+}`;
+
+// Softmax-weighted value sum: output context tokens [64, tokens].
+const ATT_VALUE_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uScore;
+uniform sampler2D uStats;
+uniform sampler2D uV;
+uniform int uTokens;
+uniform int uKeyGroups;
+out vec4 o;
+void main() {
+  ivec2 fc = ivec2(gl_FragCoord.xy);
+  int g = fc.x;
+  int q = fc.y;
+  int h = g >> 3;
+  int y = q * 8 + h;
+  vec4 st = texelFetch(uStats, ivec2(0, y), 0);
+  float mx = st.x;
+  float inv = 1.0 / st.y;
+  vec4 acc = vec4(0.0);
+  for (int kg = 0; kg < uKeyGroups; ++kg) {
+    int k0 = kg * 4;
+    vec4 sc = texelFetch(uScore, ivec2(kg, y), 0);
+    if (k0 < uTokens) {
+      float w = exp(clamp(sc.x - mx, -80.0, 80.0)) * inv;
+      acc += w * texelFetch(uV, ivec2(g, k0), 0);
+    }
+    if (k0 + 1 < uTokens) {
+      float w = exp(clamp(sc.y - mx, -80.0, 80.0)) * inv;
+      acc += w * texelFetch(uV, ivec2(g, k0 + 1), 0);
+    }
+    if (k0 + 2 < uTokens) {
+      float w = exp(clamp(sc.z - mx, -80.0, 80.0)) * inv;
+      acc += w * texelFetch(uV, ivec2(g, k0 + 2), 0);
+    }
+    if (k0 + 3 < uTokens) {
+      float w = exp(clamp(sc.w - mx, -80.0, 80.0)) * inv;
+      acc += w * texelFetch(uV, ivec2(g, k0 + 3), 0);
+    }
+  }
+  o = acc;
+}`;
+
 // Depthwise convolution on an NHWC4 atlas (groups == inC == outC):
 // weights RGBA8I [inC/4, taps] holding 4 channel weights per texel.
 const CONV_DW_SRC = `#version 300 es
@@ -912,11 +1070,15 @@ export function createWebGL2Backend(options = {}) {
     packReluAdd: null,
     valueSample: null,
     valueProject: null,
+    attProj: null,
+    attScore: null,
+    attSoftmax: null,
+    attValue: null,
     pinned: new Map(),
     pinSeq: 0,
     vao: null,
     glInfo: null,
-    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, msG: 0, msB: 0, msP: 0, msC: 0, msH: 0, msD2: 0, msV: 0, ok1: 0, ok3: 0, okL: 0, okG: 0, okB: 0, okP: 0, okC: 0, okH: 0, okD2: 0, okV: 0 },
+    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, msG: 0, msB: 0, msP: 0, msC: 0, msH: 0, msD2: 0, msV: 0, msS: 0, ok1: 0, ok3: 0, okL: 0, okG: 0, okB: 0, okP: 0, okC: 0, okH: 0, okD2: 0, okV: 0, okS: 0 },
     lastError: null,
     texPool: new Map(),
     inputPool: new Map(),
@@ -984,6 +1146,10 @@ export function createWebGL2Backend(options = {}) {
       const packReluAdd = link(gl, VERT_SRC, PACK_RELU_ADD_SRC);
       const valueSample = link(gl, VERT_SRC, VALUE_SAMPLE_SRC);
       const valueProject = link(gl, VERT_SRC, VALUE_PROJECT_SRC);
+      const attProj = link(gl, VERT_SRC, ATT_PROJ_SRC);
+      const attScore = link(gl, VERT_SRC, ATT_SCORE_SRC);
+      const attSoftmax = link(gl, VERT_SRC, ATT_SOFTMAX_SRC);
+      const attValue = link(gl, VERT_SRC, ATT_VALUE_SRC);
       const packLinear = link(gl, VERT_SRC, PACK_LINEAR_SRC);
       gl.useProgram(conv);
       gl.uniform1i(gl.getUniformLocation(conv, 'uWeights'), 0);
@@ -1041,6 +1207,19 @@ export function createWebGL2Backend(options = {}) {
       gl.uniform1i(gl.getUniformLocation(valueProject, 'uS'), 0);
       gl.uniform1i(gl.getUniformLocation(valueProject, 'uWeights'), 1);
       gl.uniform1i(gl.getUniformLocation(valueProject, 'uScaleBias'), 2);
+      gl.useProgram(attProj);
+      gl.uniform1i(gl.getUniformLocation(attProj, 'uIn'), 0);
+      gl.uniform1i(gl.getUniformLocation(attProj, 'uWeights'), 1);
+      gl.uniform1i(gl.getUniformLocation(attProj, 'uScaleBias'), 2);
+      gl.useProgram(attScore);
+      gl.uniform1i(gl.getUniformLocation(attScore, 'uQ'), 0);
+      gl.uniform1i(gl.getUniformLocation(attScore, 'uK'), 1);
+      gl.useProgram(attSoftmax);
+      gl.uniform1i(gl.getUniformLocation(attSoftmax, 'uScore'), 0);
+      gl.useProgram(attValue);
+      gl.uniform1i(gl.getUniformLocation(attValue, 'uScore'), 0);
+      gl.uniform1i(gl.getUniformLocation(attValue, 'uStats'), 1);
+      gl.uniform1i(gl.getUniformLocation(attValue, 'uV'), 2);
       gl.useProgram(pack);
       gl.uniform1i(gl.getUniformLocation(pack, 'uA0'), 0);
       gl.uniform1i(gl.getUniformLocation(pack, 'uA1'), 1);
@@ -1066,6 +1245,10 @@ export function createWebGL2Backend(options = {}) {
       state.packReluAdd = packReluAdd;
       state.valueSample = valueSample;
       state.valueProject = valueProject;
+      state.attProj = attProj;
+      state.attScore = attScore;
+      state.attSoftmax = attSoftmax;
+      state.attValue = attValue;
       state.vao = gl.createVertexArray();
       state.fb1 = gl.createFramebuffer();
       state.fb2 = gl.createFramebuffer();
@@ -1860,6 +2043,190 @@ export function createWebGL2Backend(options = {}) {
     if (!entry) return;
     if (state.gl && entry.tex) state.gl.deleteTexture(entry.tex);
     state.pinned.delete(handle);
+  }
+
+
+  function runSelfAttention(paramsPtr) {
+    state.stats.calls += 1;
+    const t0 = performance.now();
+    if (!state.enabled && !init()) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (!state.memory) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const P = new Uint32Array(state.memory.buffer, paramsPtr, 17);
+    const qkPtr = P[0];
+    const vPtr = P[1];
+    const tokens = P[2];
+    const dim = P[3];
+    const outPtr = P[16];
+    if (tokens <= 0 || dim !== 256) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const keyGroups = Math.ceil(tokens / 4);
+    const rowCount = tokens * 8;
+    if (
+      state.maxTex < 2048 ||
+      tokens > state.maxTex ||
+      keyGroups > state.maxTex ||
+      rowCount > state.maxTex
+    ) {
+      state.stats.fallback += 1;
+      state.lastError = `texture-limit-att tokens=${tokens}`;
+      return 0;
+    }
+    const gl = state.gl;
+    const qw = P[4];
+    const qs = P[5];
+    const qb = P[6];
+    const kw = P[7];
+    const ks = P[8];
+    const kb = P[9];
+    const vw = P[10];
+    const vs = P[11];
+    const vb = P[12];
+    const ow = P[13];
+    const os = P[14];
+    const ob = P[15];
+    let qkTex = null;
+    let vTex = null;
+    let qTex = null;
+    let kTex = null;
+    let vProj = null;
+    let ctxTex = null;
+    let outTex = null;
+    let scoreTex = null;
+    let statsTex = null;
+    let checked = false;
+    try {
+      const srcQ = getWeights(`${qw}:${qs}:${qb}:${dim}:${dim}`, qw, qs, qb, dim, dim);
+      const srcK = getWeights(`${kw}:${ks}:${kb}:${dim}:${dim}`, kw, ks, kb, dim, dim);
+      const srcV = getWeights(`${vw}:${vs}:${vb}:${dim}:${dim}`, vw, vs, vb, dim, dim);
+      const srcO = getWeights(`${ow}:${os}:${ob}:${dim}:${dim}`, ow, os, ob, dim, dim);
+      qkTex = acquireInput(
+        64,
+        tokens,
+        new Float32Array(state.memory.buffer, qkPtr, tokens * dim),
+      );
+      vTex = acquireInput(
+        64,
+        tokens,
+        new Float32Array(state.memory.buffer, vPtr, tokens * dim),
+      );
+      qTex = acquireTarget(64, tokens);
+      kTex = acquireTarget(64, tokens);
+      vProj = acquireTarget(64, tokens);
+      ctxTex = acquireTarget(64, tokens);
+      outTex = acquireTarget(64, tokens);
+      scoreTex = acquireTarget(keyGroups, rowCount);
+      statsTex = acquireTarget(1, rowCount);
+
+      function bindOut(dst) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_2D,
+          dst,
+          0,
+        );
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+        gl.readBuffer(gl.COLOR_ATTACHMENT0);
+        if (!checked) {
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+            throw new Error('framebuffer-incomplete-att');
+          }
+          checked = true;
+        }
+      }
+      function project(inTex, src, dst) {
+        bindOut(dst);
+        gl.useProgram(state.attProj);
+        gl.uniform1i(gl.getUniformLocation(state.attProj, 'uInCG'), 64);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, inTex);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, src.wTex);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, src.sbTex);
+        gl.viewport(0, 0, 64, tokens);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+
+      gl.disable(gl.BLEND);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(true, true, true, true);
+      gl.bindVertexArray(state.vao);
+
+      project(qkTex, srcQ, qTex);
+      project(qkTex, srcK, kTex);
+      project(vTex, srcV, vProj);
+
+      bindOut(scoreTex);
+      gl.useProgram(state.attScore);
+      gl.uniform1i(gl.getUniformLocation(state.attScore, 'uTokens'), tokens);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, qTex);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, kTex);
+      gl.viewport(0, 0, keyGroups, rowCount);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      bindOut(statsTex);
+      gl.useProgram(state.attSoftmax);
+      gl.uniform1i(gl.getUniformLocation(state.attSoftmax, 'uTokens'), tokens);
+      gl.uniform1i(gl.getUniformLocation(state.attSoftmax, 'uKeyGroups'), keyGroups);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, scoreTex);
+      gl.viewport(0, 0, 1, rowCount);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      bindOut(ctxTex);
+      gl.useProgram(state.attValue);
+      gl.uniform1i(gl.getUniformLocation(state.attValue, 'uTokens'), tokens);
+      gl.uniform1i(gl.getUniformLocation(state.attValue, 'uKeyGroups'), keyGroups);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, scoreTex);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, statsTex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, vProj);
+      gl.viewport(0, 0, 64, tokens);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      project(ctxTex, srcO, outTex);
+      bindOut(outTex);
+      const outView = new Float32Array(state.memory.buffer, outPtr, tokens * dim);
+      gl.readPixels(0, 0, 64, tokens, gl.RGBA, gl.FLOAT, outView);
+      state.stats.ok += 1;
+      state.stats.okS += 1;
+      state.stats.msS += performance.now() - t0;
+      return 1;
+    } catch (error) {
+      state.enabled = false;
+      state.stats.fallback += 1;
+      state.stats.errors += 1;
+      state.reason = String(error && error.message ? error.message : error);
+      return 0;
+    } finally {
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      releaseInput(64, tokens, qkTex);
+      releaseInput(64, tokens, vTex);
+      if (qTex) releaseTarget(64, tokens, qTex);
+      if (kTex) releaseTarget(64, tokens, kTex);
+      if (vProj) releaseTarget(64, tokens, vProj);
+      if (ctxTex) releaseTarget(64, tokens, ctxTex);
+      if (outTex) releaseTarget(64, tokens, outTex);
+      if (scoreTex) releaseTarget(keyGroups, rowCount, scoreTex);
+      if (statsTex) releaseTarget(1, rowCount, statsTex);
+    }
   }
 
   function runSampleValue(paramsPtr) {
@@ -3985,6 +4352,9 @@ export function createWebGL2Backend(options = {}) {
         outPtr,
         act || 0,
       );
+    },
+    selfAttention(paramsPtr) {
+      return runSelfAttention(paramsPtr);
     },
     pinEncoderMatrix(inputPtr, tokens, cols) {
       return pinEncoderMatrix(inputPtr, tokens, cols);

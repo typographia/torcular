@@ -423,7 +423,6 @@ impl LayoutModel {
                 if !block.residual
                     && block.layers.len() == 6
                     && block.layers.iter().all(|layer| layer.conv2.is_none())
-                    && slow_transfer_profile()
                 {
                     let layers = [
                         &block.layers[0].conv1,
@@ -447,7 +446,7 @@ impl LayoutModel {
                         continue;
                     }
                 }
-                if slow_transfer_profile() {
+                {
                     if let [l0, l1, l2, l3, l4, l5] = &block.layers[..] {
                         if let (Some(d0), Some(d1), Some(d2), Some(d3), Some(d4), Some(d5)) = (
                             &l0.conv2, &l1.conv2, &l2.conv2, &l3.conv2, &l4.conv2, &l5.conv2,
@@ -673,11 +672,25 @@ impl EncoderBlock {
     ) -> Vec<f32> {
         let pos = sinusoidal_position_embedding(height, width, dim);
         let qk_input = add_vecs(&hidden, &pos);
-        let q = self.attn.q.forward(&qk_input, seq);
-        let k = self.attn.k.forward(&qk_input, seq);
-        let v = self.attn.v.forward(&hidden, seq);
-        let ctx = multihead_attention(&q, &k, &v, seq, seq, dim, 8);
-        let out = self.attn.out.forward(&ctx, seq);
+        let out = match self_attention_gpu(
+            &self.attn.q,
+            &self.attn.k,
+            &self.attn.v,
+            &self.attn.out,
+            &qk_input,
+            &hidden,
+            seq,
+            dim,
+        ) {
+            Some(out) => out,
+            None => {
+                let q = self.attn.q.forward(&qk_input, seq);
+                let k = self.attn.k.forward(&qk_input, seq);
+                let v = self.attn.v.forward(&hidden, seq);
+                let ctx = multihead_attention(&q, &k, &v, seq, seq, dim, 8);
+                self.attn.out.forward(&ctx, seq)
+            }
+        };
         let mut hidden = add_vecs(&hidden, &out);
         self.norm1.forward_inplace(&mut hidden, seq);
         let fc1 = self.mlp.fc1.forward(&hidden, seq);
@@ -823,11 +836,25 @@ impl LayoutModel {
             let query_pos = self.query_pos_head[1].forward(&qp1, NUM_QUERIES);
 
             let qk_input = add_vecs(&hidden, &query_pos);
-            let q = layer.self_attn.q.forward(&qk_input, NUM_QUERIES);
-            let k = layer.self_attn.k.forward(&qk_input, NUM_QUERIES);
-            let v = layer.self_attn.v.forward(&hidden, NUM_QUERIES);
-            let ctx = multihead_attention(&q, &k, &v, NUM_QUERIES, NUM_QUERIES, D_MODEL, 8);
-            let self_out = layer.self_attn.out.forward(&ctx, NUM_QUERIES);
+            let self_out = match self_attention_gpu(
+                &layer.self_attn.q,
+                &layer.self_attn.k,
+                &layer.self_attn.v,
+                &layer.self_attn.out,
+                &qk_input,
+                &hidden,
+                NUM_QUERIES,
+                D_MODEL,
+            ) {
+                Some(out) => out,
+                None => {
+                    let q = layer.self_attn.q.forward(&qk_input, NUM_QUERIES);
+                    let k = layer.self_attn.k.forward(&qk_input, NUM_QUERIES);
+                    let v = layer.self_attn.v.forward(&hidden, NUM_QUERIES);
+                    let ctx = multihead_attention(&q, &k, &v, NUM_QUERIES, NUM_QUERIES, D_MODEL, 8);
+                    layer.self_attn.out.forward(&ctx, NUM_QUERIES)
+                }
+            };
             hidden = add_vecs(&hidden, &self_out);
             layer.norm1.forward_inplace(&mut hidden, NUM_QUERIES);
 

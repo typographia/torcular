@@ -257,6 +257,9 @@ export async function createLayoutEngine(options = {}) {
       tl_webgl2_sample_value(paramsPtr) {
         return webgl2.sampleValue(paramsPtr);
       },
+      tl_webgl2_self_attention(paramsPtr) {
+        return webgl2.selfAttention(paramsPtr);
+      },
       tl_webgl2_conv1x1(
         inputPtr,
         inC,

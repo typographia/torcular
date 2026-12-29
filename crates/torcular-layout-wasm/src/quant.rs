@@ -57,6 +57,7 @@ extern "C" {
     fn tl_webgl2_pin_encoder(input: *const f32, tokens: usize, cols: usize) -> i32;
     fn tl_webgl2_unpin_encoder(handle: i32);
     fn tl_webgl2_sample_value(params: *const usize) -> i32;
+    fn tl_webgl2_self_attention(params: *const usize) -> i32;
     fn tl_webgl2_backbone_block(params: *const usize) -> i32;
     fn tl_webgl2_backbone_dw_block(params: *const usize) -> i32;
     fn tl_webgl2_csp_block(params: *const usize) -> i32;
@@ -119,6 +120,64 @@ unsafe fn assume_written(buf: Vec<std::mem::MaybeUninit<f32>>) -> Vec<f32> {
     let ptr = buf.as_ptr() as *mut f32;
     std::mem::forget(buf);
     Vec::from_raw_parts(ptr, len, cap)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn self_attention_gpu(
+    q_proj: &Linear,
+    k_proj: &Linear,
+    v_proj: &Linear,
+    out_proj: &Linear,
+    qk_input: &[f32],
+    v_input: &[f32],
+    tokens: usize,
+    dim: usize,
+) -> Option<Vec<f32>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if tokens == 0
+            || dim != 256
+            || qk_input.len() != tokens * dim
+            || v_input.len() != tokens * dim
+        {
+            return None;
+        }
+        for lin in [q_proj, k_proj, v_proj, out_proj] {
+            if lin.weight.rows != dim || lin.weight.cols != dim || lin.bias.len() != dim {
+                return None;
+            }
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        let mut output = uninit_output(tokens * dim);
+        let mut params = [0usize; 17];
+        params[0] = qk_input.as_ptr() as usize;
+        params[1] = v_input.as_ptr() as usize;
+        params[2] = tokens;
+        params[3] = dim;
+        params[4] = q_proj.weight.raw_data().as_ptr() as usize;
+        params[5] = q_proj.weight.scales_slice().as_ptr() as usize;
+        params[6] = q_proj.bias.as_ptr() as usize;
+        params[7] = k_proj.weight.raw_data().as_ptr() as usize;
+        params[8] = k_proj.weight.scales_slice().as_ptr() as usize;
+        params[9] = k_proj.bias.as_ptr() as usize;
+        params[10] = v_proj.weight.raw_data().as_ptr() as usize;
+        params[11] = v_proj.weight.scales_slice().as_ptr() as usize;
+        params[12] = v_proj.bias.as_ptr() as usize;
+        params[13] = out_proj.weight.raw_data().as_ptr() as usize;
+        params[14] = out_proj.weight.scales_slice().as_ptr() as usize;
+        params[15] = out_proj.bias.as_ptr() as usize;
+        params[16] = output.as_mut_ptr() as usize;
+        let ok = unsafe { tl_webgl2_self_attention(params.as_ptr()) };
+        if ok == 1 {
+            return Some(unsafe { assume_written(output) });
+        }
+    }
+    let _ = (
+        q_proj, k_proj, v_proj, out_proj, qk_input, v_input, tokens, dim,
+    );
+    None
 }
 
 pub fn pin_encoder_matrix(input: &[f32], tokens: usize, cols: usize) -> i32 {

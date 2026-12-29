@@ -52,7 +52,7 @@
 - [x] Ghostscript 差分、fuzz、bounded runtime modulo 变体与 64-bit bitshift 语义。
 - [x] Type-4 shading deadline/budget、bounded memory、渲染取消与 cache 优化。
 - [x] 按用户决策退出 ORT-Web / 发行版原生 ORT 通道目标，OCR 与版面模型由宿主按需直连。
-- [x] PP-DocLayoutV4 纯 wasm 独立推理模块：仅 int8 `.tlm`（q4 已废弃）、SIMD/relaxed-SIMD、F(4,3)/F(2,3) Winograd、分块 1x1/stride-2 GEMM、relaxed-SIMD int8·uint7 点积（deform head FP32）与向量化 attention/Linear/量化；WebGL2 自动加速后端（1x1/3x3/general f32 卷积含 relu/silu 融合与空间分块、bottleneck 融合 sum+silu、链式 1x1 双卷积、CspBlock 整块 GPU 流水线、GPU 融合 deformable value 采样+投影、Linear GEMM、纹理池、CPU 回退；Firefox 低传输路径分支额外启用 GPU 常驻 backbone 流水线含 depthwise 5x5、Linear 阈值 64M），Linux Chrome 800≈1.67s（480≈0.94s、320≈0.81s）、Firefox 800≈1.62s（480≈1.20s）；单 JSON 请求响应，warp roll 已对齐。
+- [x] PP-DocLayoutV4 纯 wasm 独立推理模块：仅 int8 `.tlm`（q4 已废弃）、SIMD/relaxed-SIMD、F(4,3)/F(2,3) Winograd、分块 1x1/stride-2 GEMM、relaxed-SIMD int8·uint7 点积（deform head FP32）与向量化 attention/Linear/量化；WebGL2 自动加速后端（1x1/3x3/general f32 卷积含 relu/silu 融合与空间分块、bottleneck 融合 sum+silu、链式 1x1 双卷积、CspBlock 整块 GPU 流水线、GPU 常驻 backbone 流水线含 depthwise 5x5、GPU 自注意力流水线、GPU 融合 deformable value 采样+投影、Linear GEMM、纹理池、CPU 回退；Firefox 因 GL 传输路径较慢使用 64M Linear 阈值、Chrome 32M），Linux Chrome 800≈1.1–1.7s（480≈0.53–0.95s、320≈0.61–0.81s）、Firefox 800≈1.7–1.9s（480≈1.2–1.5s）；单 JSON 请求响应，warp roll 已对齐。
 
 ## 剩余缺口（未完成）
 ### 渲染、GPU 与 DisplayList
