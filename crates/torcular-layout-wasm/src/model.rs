@@ -834,15 +834,39 @@ impl OrderHead {
         let k = self.k_proj.forward(&projected, NUM_QUERIES);
         let dim = self.q_proj.out_features();
         let scale = 1.0 / libm::sqrtf(dim as f32);
-        let mut logits = vec![0.0f32; NUM_QUERIES * NUM_QUERIES];
-        for i in 0..NUM_QUERIES {
-            for j in 0..NUM_QUERIES {
+        let n = NUM_QUERIES;
+        let mut kt = vec![0.0f32; dim * n];
+        for j in 0..n {
+            let krow = &k[j * dim..(j + 1) * dim];
+            for d in 0..dim {
+                kt[d * n + j] = krow[d];
+            }
+        }
+        let mut logits = vec![0.0f32; n * n];
+        let scale_v = Vec8::splat(scale);
+        let zero_v = Vec8::splat(0.0);
+        let mut j = 0usize;
+        while j + 8 <= n {
+            for i in 0..n {
+                let qrow = &q[i * dim..(i + 1) * dim];
+                let qp = qrow.as_ptr();
+                let mut acc = zero_v;
+                for d in 0..dim {
+                    acc = unsafe { acc.scaled_add_ptr(qp.add(d), Vec8::load(&kt, d * n + j)) };
+                }
+                zero_v.mul_add(acc, scale_v).store(&mut logits, i * n + j);
+            }
+            j += 8;
+        }
+        while j < n {
+            for i in 0..n {
                 let mut dot = 0.0f32;
                 for d in 0..dim {
-                    dot += q[i * dim + d] * k[j * dim + d];
+                    dot += q[i * dim + d] * kt[d * n + j];
                 }
-                logits[i * NUM_QUERIES + j] = dot * scale;
+                logits[i * n + j] = dot * scale;
             }
+            j += 1;
         }
         if self.antisymmetric {
             let mut out = vec![0.0f32; NUM_QUERIES * NUM_QUERIES];
@@ -966,6 +990,10 @@ fn sample_add(
         (x0, y0 + 1, (1.0 - dx) * dy),
         (x0 + 1, y0 + 1, dx * dy),
     ];
+    let mut a0 = Vec8::load(acc, 0);
+    let mut a1 = Vec8::load(acc, 8);
+    let mut a2 = Vec8::load(acc, 16);
+    let mut a3 = Vec8::load(acc, 24);
     for (px, py, coeff) in corners {
         if px < 0 || py < 0 || px as usize >= mw || py as usize >= mh {
             continue;
@@ -976,10 +1004,15 @@ fn sample_add(
         if scale == 0.0 {
             continue;
         }
-        for d in 0..32 {
-            acc[d] += scale * values[base + d];
-        }
+        a0 = a0.scaled_add(scale, Vec8::load(values, base));
+        a1 = a1.scaled_add(scale, Vec8::load(values, base + 8));
+        a2 = a2.scaled_add(scale, Vec8::load(values, base + 16));
+        a3 = a3.scaled_add(scale, Vec8::load(values, base + 24));
     }
+    a0.store(acc, 0);
+    a1.store(acc, 8);
+    a2.store(acc, 16);
+    a3.store(acc, 24);
 }
 
 fn generate_anchors(shapes: &[(usize, usize)]) -> (Vec<f32>, Vec<bool>) {
@@ -1055,8 +1088,7 @@ fn conv_relu(
     w: usize,
 ) -> (Vec<f32>, usize, usize, usize) {
     let (oh, ow) = conv.out_size(h, w);
-    let mut out = conv.forward(input, c, h, w);
-    relu_inplace(&mut out);
+    let out = conv.forward_act(input, c, h, w, 1);
     (out, conv.out_channels(), oh, ow)
 }
 
@@ -1080,8 +1112,7 @@ fn conv_silu(
     w: usize,
 ) -> (Vec<f32>, usize, usize, usize) {
     let (oh, ow) = conv.out_size(h, w);
-    let mut out = conv.forward(input, c, h, w);
-    silu_inplace(&mut out);
+    let out = conv.forward_act(input, c, h, w, 2);
     (out, conv.out_channels(), oh, ow)
 }
 
@@ -1261,7 +1292,7 @@ fn multihead_attention(
             }
             let mut sum = 0.0f32;
             for value in scores.iter_mut() {
-                let e = libm::expf(*value - max);
+                let e = fast_exp_neg(*value - max);
                 *value = e;
                 sum += e;
             }

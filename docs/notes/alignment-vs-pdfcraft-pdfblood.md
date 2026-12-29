@@ -52,7 +52,7 @@
 - [x] Ghostscript 差分、fuzz、bounded runtime modulo 变体与 64-bit bitshift 语义。
 - [x] Type-4 shading deadline/budget、bounded memory、渲染取消与 cache 优化。
 - [x] 按用户决策退出 ORT-Web / 发行版原生 ORT 通道目标，OCR 与版面模型由宿主按需直连。
-- [x] PP-DocLayoutV4 纯 wasm 独立推理模块：仅 int8 `.tlm`（q4 已废弃）、SIMD/relaxed-SIMD、F(4,3)/F(2,3) Winograd、分块 1x1/stride-2 GEMM、relaxed-SIMD int8·uint7 点积（deform head FP32）与向量化 attention/Linear/量化；WebGL2 自动加速后端（1x1/3x3 f32 卷积、纹理池、CPU 回退），Linux Chrome 800≈3.1–3.4s、Firefox≈4.2–4.9s；单 JSON 请求响应，warp roll 已对齐。
+- [x] PP-DocLayoutV4 纯 wasm 独立推理模块：仅 int8 `.tlm`（q4 已废弃）、SIMD/relaxed-SIMD、F(4,3)/F(2,3) Winograd、分块 1x1/stride-2 GEMM、relaxed-SIMD int8·uint7 点积（deform head FP32）与向量化 attention/Linear/量化；WebGL2 自动加速后端（1x1/3x3 f32 卷积含 relu/silu 融合、Linear GEMM、纹理池、CPU 回退），Linux Chrome 800≈2.2–2.4s（480≈1.2–1.5s）、Firefox 800≈3.5s；单 JSON 请求响应，warp roll 已对齐。
 
 ## 剩余缺口（未完成）
 ### 渲染、GPU 与 DisplayList

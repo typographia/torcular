@@ -14,6 +14,7 @@ extern "C" {
         bias: *const f32,
         out_c: usize,
         output: *mut f32,
+        activation: usize,
     ) -> i32;
     fn tl_webgl2_conv3x3(
         input: *const f32,
@@ -27,6 +28,17 @@ extern "C" {
         stride: usize,
         out_h: usize,
         out_w: usize,
+        output: *mut f32,
+        activation: usize,
+    ) -> i32;
+    fn tl_webgl2_linear(
+        input: *const f32,
+        tokens: usize,
+        weights: *const u8,
+        scales: *const f32,
+        bias: *const f32,
+        rows: usize,
+        cols: usize,
         output: *mut f32,
     ) -> i32;
     fn tl_webgl2_reset();
@@ -722,6 +734,47 @@ impl Linear {
     }
 
     pub fn forward(&self, input: &[f32], tokens: usize) -> Vec<f32> {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(out) = self.forward_webgl2(input, tokens) {
+            return out;
+        }
+        self.forward_cpu(input, tokens)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn forward_webgl2(&self, input: &[f32], tokens: usize) -> Option<Vec<f32>> {
+        let rows = self.weight.rows;
+        let cols = self.weight.cols;
+        if rows == 0 || cols == 0 || tokens == 0 || rows % 4 != 0 || cols % 4 != 0 {
+            return None;
+        }
+        if rows * cols * tokens < 16_000_000 {
+            return None;
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        let mut output = vec![0.0f32; tokens * rows];
+        let ok = unsafe {
+            tl_webgl2_linear(
+                input.as_ptr(),
+                tokens,
+                self.weight.raw_data().as_ptr(),
+                self.weight.scales_slice().as_ptr(),
+                self.bias.as_ptr(),
+                rows,
+                cols,
+                output.as_mut_ptr(),
+            )
+        };
+        if ok == 1 {
+            Some(output)
+        } else {
+            None
+        }
+    }
+
+    fn forward_cpu(&self, input: &[f32], tokens: usize) -> Vec<f32> {
         let rows = self.weight.rows;
         let cols = self.weight.cols;
         debug_assert_eq!(input.len(), tokens * cols);
@@ -805,11 +858,15 @@ impl Linear {
     }
 
     pub fn forward_quantized(&self, input: &[f32], tokens: usize) -> Vec<f32> {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(out) = self.forward_webgl2(input, tokens) {
+            return out;
+        }
         #[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
         if self.weight.cols % 16 == 0 && self.weight.cols > 0 && tokens > 0 {
             return int8_linear_forward(&self.weight, &self.bias, input, tokens);
         }
-        self.forward(input, tokens)
+        self.forward_cpu(input, tokens)
     }
 }
 
@@ -847,12 +904,33 @@ impl Conv2d {
     }
 
     pub fn forward(&self, input: &[f32], channels: usize, h: usize, w: usize) -> Vec<f32> {
+        self.forward_act(input, channels, h, w, 0)
+    }
+
+    pub fn forward_act(
+        &self,
+        input: &[f32],
+        channels: usize,
+        h: usize,
+        w: usize,
+        activation: usize,
+    ) -> Vec<f32> {
         debug_assert_eq!(input.len(), channels * h * w);
         debug_assert_eq!(channels, self.in_channels());
         #[cfg(target_arch = "wasm32")]
-        if let Some(out) = self.forward_webgl2(input, h, w) {
+        if let Some(out) = self.forward_webgl2(input, h, w, activation) {
             return out;
         }
+        let mut output = self.forward_cpu(input, channels, h, w);
+        match activation {
+            1 => relu_inplace(&mut output),
+            2 => silu_inplace(&mut output),
+            _ => {}
+        }
+        output
+    }
+
+    fn forward_cpu(&self, input: &[f32], channels: usize, h: usize, w: usize) -> Vec<f32> {
         if self.groups == 1
             && self.stride_h == 1
             && self.stride_w == 1
@@ -1217,7 +1295,13 @@ impl Conv2d {
         output
     }
     #[cfg(target_arch = "wasm32")]
-    fn forward_webgl2(&self, input: &[f32], h: usize, w: usize) -> Option<Vec<f32>> {
+    fn forward_webgl2(
+        &self,
+        input: &[f32],
+        h: usize,
+        w: usize,
+        activation: usize,
+    ) -> Option<Vec<f32>> {
         if !self.allow_int8 || self.groups != 1 || self.dil_h != 1 || self.dil_w != 1 {
             return None;
         }
@@ -1255,6 +1339,7 @@ impl Conv2d {
                     self.bias.as_ptr(),
                     out_c,
                     output.as_mut_ptr(),
+                    activation,
                 )
             };
             return if ok == 1 { Some(output) } else { None };
@@ -1282,6 +1367,7 @@ impl Conv2d {
                     oh,
                     ow,
                     output.as_mut_ptr(),
+                    activation,
                 )
             };
             return if ok == 1 { Some(output) } else { None };
@@ -2021,11 +2107,27 @@ impl LayerNorm {
     }
 }
 
+#[inline]
+pub fn fast_exp_neg(x: f32) -> f32 {
+    if x < -87.0 {
+        return 0.0;
+    }
+    let t = x * 1.4426950408889634;
+    let n = libm::floorf(t);
+    let f = t - n;
+    let p = 1.0
+        + f * (0.69314718
+            + f * (0.24022651 + f * (0.05550411 + f * (0.00961813 + f * 0.00133336))));
+    let bits = ((n as i32 + 127) << 23) as u32;
+    p * f32::from_bits(bits)
+}
+
 pub fn sigmoid(x: f32) -> f32 {
     if x >= 0.0 {
-        1.0 / (1.0 + libm::expf(-x))
+        let e = fast_exp_neg(-x);
+        1.0 / (1.0 + e)
     } else {
-        let e = libm::expf(x);
+        let e = fast_exp_neg(x);
         e / (1.0 + e)
     }
 }
@@ -2073,7 +2175,7 @@ pub fn softmax_row(row: &mut [f32]) {
     }
     let mut sum = 0.0f32;
     for v in row.iter_mut() {
-        *v = libm::expf(*v - max);
+        *v = fast_exp_neg(*v - max);
         sum += *v;
     }
     let inv = 1.0 / sum;
@@ -2085,14 +2187,28 @@ pub fn softmax_row(row: &mut [f32]) {
 pub fn matmul(a: &[f32], a_rows: usize, a_cols: usize, b: &[f32], b_cols: usize) -> Vec<f32> {
     debug_assert_eq!(b.len(), a_cols * b_cols);
     let mut out = vec![0.0f32; a_rows * b_cols];
-    for i in 0..a_rows {
-        for j in 0..b_cols {
+    let mut j = 0usize;
+    while j + 8 <= b_cols {
+        for i in 0..a_rows {
+            let arow = &a[i * a_cols..(i + 1) * a_cols];
+            let mut acc = Vec8::splat(0.0);
+            for k in 0..a_cols {
+                acc = acc.scaled_add(arow[k], Vec8::load(b, k * b_cols + j));
+            }
+            acc.store(&mut out, i * b_cols + j);
+        }
+        j += 8;
+    }
+    while j < b_cols {
+        for i in 0..a_rows {
+            let arow = &a[i * a_cols..(i + 1) * a_cols];
             let mut acc = 0.0f32;
             for k in 0..a_cols {
-                acc += a[i * a_cols + k] * b[k * b_cols + j];
+                acc += arow[k] * b[k * b_cols + j];
             }
             out[i * b_cols + j] = acc;
         }
+        j += 1;
     }
     out
 }

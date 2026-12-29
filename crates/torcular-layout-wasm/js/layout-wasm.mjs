@@ -254,6 +254,7 @@ export async function createLayoutEngine(options = {}) {
         biasPtr,
         outC,
         outPtr,
+        act,
       ) {
         return webgl2.conv(
           inputPtr,
@@ -264,6 +265,7 @@ export async function createLayoutEngine(options = {}) {
           biasPtr,
           outC,
           outPtr,
+          act,
         );
       },
       tl_webgl2_conv3x3(
@@ -279,6 +281,7 @@ export async function createLayoutEngine(options = {}) {
         outH,
         outW,
         outPtr,
+        act,
       ) {
         return webgl2.conv3x3(
           inputPtr,
@@ -292,6 +295,28 @@ export async function createLayoutEngine(options = {}) {
           stride,
           outH,
           outW,
+          outPtr,
+          act,
+        );
+      },
+      tl_webgl2_linear(
+        inputPtr,
+        tokens,
+        weightsPtr,
+        scalesPtr,
+        biasPtr,
+        rows,
+        cols,
+        outPtr,
+      ) {
+        return webgl2.linear(
+          inputPtr,
+          tokens,
+          weightsPtr,
+          scalesPtr,
+          biasPtr,
+          rows,
+          cols,
           outPtr,
         );
       },
