@@ -113,3 +113,25 @@ and a wasm build.
   `edit` library feature; a viewer/editor UI is a consumer.
 - Not a text extractor only.  Rendering and writing are first-class, because
   translation needs both the geometry and the output.
+
+## Delivery status snapshot (2026-12-29)
+
+> 详细历史归档见 `docs/notes/archive/`，当前任务清单见 `docs/notes/TODO.md`、`docs/notes/alignment-vs-pdfcraft-pdfblood.md` 与 `docs/notes/reader-todo-and-arch-todo.md`。
+
+### 已交付
+- [x] Reader：PDF 1.7/2.0 解析、增量/xref stream、流式/惰性加载、结构树/OCG/表单/XFA 读取。
+- [x] Text/Layout：字体/CMap/ToUnicode、bidi/竖排/阅读顺序、item 文本层、搜索与翻译 IR。
+- [x] Renderer：CPU 解析式 AA、完整图形/颜色/图像/透明组/软蒙版/着色与 DisplayList/GPU 后端。
+- [x] Writer：full/incremental 写回、内容流编辑、字体子集、签名保留与线性化输出。
+- [x] Editor（可选 `edit`）：页面/注释/表单/redaction/sanitize/optimize/preflight/XFDF/签名与 LTV。
+- [x] Translation：overlay/in-place/reflow/dual、布局 QA、shaping/TeX 辅助与外部 OCR/版面 provider 契约。
+- [x] Optional semantics：有界 `js-qjs`/`js-browser`、`xfa` 静态+有界动态脚本、`edit` 独立 features。
+- [x] Platform：native Linux/Windows、wasm32、web worker/查看器、WebGL2/WebGPU、T7 canonical 输出。
+- [x] Verification：bearer corpus/raster/text/XFA/translation/fuzz/perf-lint/sdk-consistency/wasm 门禁与已知差异登记。
+
+### 仍需推进
+- [ ] 渲染与 GPU 剩余参考对齐（`a11y_160f` AA、SVG warnings、DCT/ICC 优化与历史 tiling/stencil 边缘）。
+- [ ] PS VM/JIT 与 PubSec/JS/文本层剩余边缘（见 `docs/notes/TODO.md`）。
+- [ ] Redaction/optimizer 深层边缘与加密输入单步重保护。
+- [ ] PDF/A 完整 veraPDF 等价校验、签名身份 callback 与 XFA/TIFF/FormCalc 剩余项。
+- [ ] 查看器 GUI-3、跨线程取消、分发打包、常驻 fuzz ≥100h 与调研验证项。

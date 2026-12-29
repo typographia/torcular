@@ -1,182 +1,125 @@
-# Reference alignment: PdfCraft / pdfblood / Xournal++ (2026-12-28)
+# Reference alignment: PdfCraft / pdfblood / Xournal++
 
-Compared the current tree with:
+状态日期：2026-12-29
 
-- **PdfCraft** (`refs/rust/pdfcraft`, behaviour reference only): full Rust
-  Acrobat/edit stack (`cos`, `content`, `edit`, `fonts`, `forms`, `xfa`,
-  `annot`, `redact`, `sign`, `preflight`, `optimize`, `a11y`, `crypt`,
-  `create`, `compare`, `ui-egui`).
-- **pdfblood** (`/home/nzinfo/src.typographia/pdfblood` 0.1.1): read-only
-  Blood extraction CLI (`read`/`text`/`words`/`chars`/`tables`/`markdown`/
-  `inspect`/`info`, batch inputs, JSON/JSONL/CSV, `--find`).
-- **Xournal++** (`/home/nzinfo/src.typographia/xournalpp`): note/annotation
-  model and hybrid PDF export reference for notes/annotation UX.
+> 2026-12-28 的完整证据表已归档到 `docs/notes/archive/alignment-vs-pdfcraft-pdfblood-archive-2026-12-29.md`；本文件保留压缩后的已完成/未完成 checklist，并与 `docs/notes/TODO.md` 同步。
 
-Excluded from scheduling: translation and layout recognition/OCR, plus the
-recorded non-goals in `docs/00-goal.md` and
-`docs/notes/reader-todo-and-arch-todo.md` §6 (3D/PRC, measure/compare,
-editor UI, full PDF/A authoring, print pipeline).  Write-time encryption was
-initially excluded and is now implemented for the PDF 2.0 Standard handler
-(AES-256) in the paperbat-inspired wave below.
+## 参考范围
+- [x] 行为参考：PdfCraft（Rust Acrobat/edit stack）、pdfblood（read-only extraction CLI）、Xournal++（annotation/note 参考）。
+- [x] 明确排除：3D/PRC、OCR、measure/compare/Bates、完整 PDF/A authoring、print imposition、编辑器 UI、宿主凭据库。
 
-## Completed alignment in this wave
+## 已完成对齐（压缩）
+### 写入、编辑、注释与表单
+- [x] Table extraction grids、ruleless fallback、JSON/CSV/Markdown 输出。
+- [x] XFDF 字段与 15 类注释 import/export、`/NM` 更新或创建与增量保存。
+- [x] XFA 1D 条码全家族（含 Standard/Industrial/Matrix 2 of 5）与 XFA CMYK JPEG。
+- [x] Search 扩展：diacritic-insensitive、`a|b` 与几何命中。
+- [x] 写时 AES-256 protection（Standard V5/R6）与权限/ID/EncryptMetadata 支持。
+- [x] Optimizer 图像管线（JPEG recompression/downsampling）与 preflight/linearization。
+- [x] Sanitize metadata/XMP/PieceInfo/附件/XFA/JavaScript/批注/AcroForm/缩略图。
+- [x] Public flatten API（CLI/web/SDK）与 OCG/annotation `/OC` 兼容。
+- [x] Redaction：文本/批注/覆盖向量路径/部分图像像素/缩略图清理、faux-redaction audit 与报告。
+- [x] Page 操作、编辑事务、注释模型/AP 再生、字段编辑与 tagged writeback。
 
-| Area | Change | Evidence |
-| --- | --- | --- |
-| Table extraction grids | `torcular tables` derives cell grids from page vector rules (`grid_from_rules_and_text`) with a ruleless fallback clustering line baselines and glyph/segment x gaps, extracts per-cell text from source runs, and outputs JSON `grid.cells` plus `--csv` and `--markdown` tables (mutually exclusive with `--json`); content re-exports `page_rules` | `crates/torcular-cli/src/commands/text.rs`, `crates/torcular-content/src/lib.rs`; CLI `tests/tables.rs` 1 |
-| XFDF annotations | `<annots>` export/import for Text, Link, Highlight, Underline, StrikeOut, Squiggly, Square, Circle, Line, Polygon, PolyLine, Ink, Caret, Stamp, FreeText; `/NM` update or create; fields + annotations one transaction/incremental save; engine/CLI/web/SDK | `crates/torcular-write/src/xfdf/`, `docs/notes/xfdf.md`; write 399+1 ignored, engine 17, web edit 112, CLI `forms_edit` 3 |
-| XFA 1D barcodes | Standard / Industrial / Matrix 2 of 5 added through `xfa_code2of5`, XFA layout names, painter and writer parity | `crates/torcular-content/src/xfa_code2of5.rs`, `p3-gaps.md`; content 933, xfa 196 |
-| Search (pdfblood `--find`) | Diacritic-insensitive matching and `a\|b` alternatives in `SearchPolicy`, CLI `--ignore-diacritics` / `--any` | `crates/torcular-layout/src/search.rs`; layout 102 |
-| Write-time AES-256 protection | `protect` module (Standard V5/R6, random 256-bit key, `/ID`, permissions, `EncryptMetadata`, key scrub); engine/CLI `torcular protect`/web `protect`/SDK; rejects encrypted input | `crates/torcular-write/src/protect.rs`; write 399+1 ignored, engine 17, web edit 112, CLI `protect` 3 |
-| Optimizer image pipeline | Optional `optimize` JPEG recompression/downsampling guarded like paperbat `compress.rs` (skip masks/SMask/`/Decode`/CMYK/non-8-bit/small; only keep smaller; Flate RGB + DCT); CLI `--images`/`--image-quality`/`--max-image-dim`, web/SDK options | `crates/torcular-write/src/optimize_images.rs`; write 399+1 ignored, CLI `preflight_optimize` 8 |
-| Sanitize metadata/hidden data | `sanitize` module: `/Info` + XMP/`PieceInfo`, optional embedded files/attachments, XFA, catalog/page/object JavaScript (`/AA`/JS `/A`/`/OpenAction`/`/Names /JavaScript`), annotations + AcroForm, page `/Thumb` thumbnails (`--keep-thumbnails` opt-out); CLI/web/SDK | `crates/torcular-write/src/sanitize.rs`; write 400+1 ignored, engine 17, CLI `sanitize` 2, web edit 114 |
-| Public flatten API (Xournal++-style burn-in) | `flatten_annotations` / `flatten_annotations_in_pages`; engine `Document::flatten_annotations(pages, mode)` (1-based `PageSelection`, increment or rewrite); CLI `torcular flatten <in> --out OUT.pdf [--pages SPEC] [--incremental] [--json]`; web `flattenAnnotations(spec?, incremental?)` → `{bytes, flattened}`; SDK `FlattenResult` | `crates/torcular-write/src/formfill.rs`, `crates/torcular-engine/src/annotate.rs`, `crates/torcular-web/src/document_flatten.rs`; engine 17, CLI `flatten` 2, web edit 114 |
-| Accessibility static checks | `A11yReport` adds `title`, deterministic `issues` (`code`/`severity`/`page`/`role`, 32 `a11y.*` rules (parity-level 32-rule checker): language/title/figure-alt/heading-skip/heading-first/table-headers/table-rows/table-row-cells/table-row-placement/table-cell-placement/table-irregular/table-summary/list-items/list-item-body/nested-alt/alt-text-associated/alt-text-hides-annotation/formula-no-alt/form-field-tooltip/link-description/marked/bookmarks/tabs/script/timed-response/annotation-untagged/tagged-content/tagged-form-fields/tagged-multimedia/permission-flag/navigation-links/image-only) and `score` (100 − 5·warn − 20·error − info); CLI `a11y --strict` exits 1 on issues, JSON gains title/score/issues and `--html OUT.html` writes a self-contained report with score/issues/structure tree; structure `/Alt` editing by page + MCID via writer `tagging` module, engine `set_alt_texts`, CLI `structure --set-alt PAGE:MCID=TEXT|--remove-alt PAGE:MCID --out OUT.pdf [--incremental] [--json]`, wasm `setStructureAltText`; coarse auto-tagging of untagged documents (`--autotag`/engine `auto_tag`/wasm `autoTag`: one `/Document` with per-page `/P`, image-only pages tagged `/Figure`, and marked-content wrapper); web/SDK extended | `crates/torcular-content/src/a11y.rs`, `crates/torcular-write/src/tagging.rs`; content a11y 3, write tagging 3, CLI `tagging` 1, CLI `a11y` 2, web edit 114 |
-| Redaction vector paths | Painted vector paths whose bbox is wholly inside a redaction region are dropped from the page content stream; paths crossing a region boundary are kept but painted under an even-odd complement clip that excludes the regions (wrapped in a marked-content block so repeated redaction is idempotent), paths coinciding with the redaction box are preserved; `RedactionReport.vectorPathsRemoved`/`vectorPathsClipped` exposed CLI JSON/text and web/SDK; partially covered axis-aligned 8-bit DeviceGray/RGB/CMYK Flate or raw images have covered pixels zeroed in place and report `imagePixelsRedacted` | `crates/torcular-write/src/redact.rs`; write redact tests 10, CLI/redact report tests, web edit 114 |
-| Redaction thumbnail scrub | Redaction now also drops page `/Thumb` streams so cached previews cannot leak the original; `RedactionReport.thumbnailsRemoved` exposed through CLI/web/SDK | `crates/torcular-write/src/redact.rs`; write edit 400+1 ignored, web edit 114 |
-| XFA CMYK JPEG images | XFA painter recognizes 4-component JPEG SOF as `Cmyk` DCT (renderer handles Adobe-inverted CMYK/YCCK and converts to RGB) and writer `embed_jpeg` emits `/ColorSpace /DeviceCMYK` for CMYK JPEG streams instead of skipping them; fixture `cmyk.jpg` painter/render/writer tests | `crates/torcular-content/src/xfa_page.rs`, `crates/torcular-write/src/xfa_pages.rs`; content 947, write xfa tests, perf-lint 0 |
-| Offline LTV from `/DSS` | `torcular_content::dss::document_dss` reads catalog `/DSS` `/Certs`/`/OCSPs`/`/CRLs` plus VRI entries (deduplicated decompressed streams); `ChainTrust::with_dss` adds DSS certificates as intermediates and parses OCSP/CRL revocation data, so `verify_with_trust` consumes embedded validation data offline; engine `Document::dss_validation_data`; CLI `signatures --trust-store` auto-attaches DSS and reports `dss` counts | `crates/torcular-content/src/dss.rs`, `signature.rs`; content 946 (3 DSS tests), CLI `signatures` 4 |
-| PAdES B-LTA document timestamp | `add_document_timestamp` appends a hidden signature field whose `/V` is `/Type /DocTimeStamp`, `/SubFilter /ETSI.RFC3161`, with an RFC 3161 token over the whole current file ByteRange built by the local TSA key/cert; engine `Document::add_document_timestamp`, CLI `signatures --document-timestamp --tsa-key/--tsa-cert` (after signing/DSS when combined), wasm `addDocumentTimestamp` and SDK; existing verifier accepts it (`verify_timestamp`) | `crates/torcular-write/src/sign.rs`; write sign tests 9, CLI `signatures` 4, web edit 114 |
-| Archive timestamp chain & LTV status | `archive_timestamp_chain` verifies every `ETSI.RFC3161` document timestamp, checks strictly increasing ByteRange coverage and non-decreasing TSTInfo times; `SignatureVerification.timestamp_time`; engine `Document::archive_timestamp_chain`; CLI `signatures --json` adds top-level `archive_timestamps` and per-signature `ltv { level: B-B/B-T/B-LT/B-LTA/invalid, ready, dss_present, archive_chain_valid, archive_covers_signature }`, advancing levels only with a signature timestamp (or document timestamp field), `/DSS` for B-LT, and an archive timestamp covering the signature for B-LTA; wasm `SignatureInfo` exposes `timestampTime`/`ltvLevel`/`ltvReady`/`dssPresent`/`archiveChainValid`/`archiveCoversSignature` | `crates/torcular-content/src/signature.rs`; write sign tests 9 (two-timestamp chain), CLI `signatures` 5 (B-B→B-T→B-LT→B-LTA) |
-| Signature timestamp verification | `SignatureField::verify_with_trust` extracts `id-aa-signatureTimeStampToken` from the CMS unsigned attributes and verifies the RFC 3161 token over the signer's signature value; `SignatureVerification` reports `signature_timestamp_verified`/`error`/`signer_sha256`, surfaced in CLI JSON and wasm `SignatureInfo` | `crates/torcular-content/src/signature.rs`; content signature tests, CLI `signatures` 4, write sign 9 |
-| PAdES B-LT validation data | `embed_validation_data` appends host-supplied DER/PEM certificates, OCSP responses and CRLs as streams under catalog `/DSS` (`/Certs`/`/OCSPs`/`/CRLs`) with a `/VRI` entry keyed by uppercase SHA-1 of the last signature value, as an incremental update that preserves all signed byte ranges; engine `Document::embed_validation_data`, CLI `signatures --sign ... --dss-cert/--dss-ocsp/--dss-crl` (repeatable) | `crates/torcular-write/src/sign.rs`; write sign tests 8, CLI `signatures` 3 |
-| PAdES B-T signature timestamp | `sign_with_timestamp` embeds an RFC 3161 `id-aa-signatureTimeStampToken` unsigned attribute whose TSTInfo messageImprint covers the signature value, built from a host-supplied local TSA PKCS#8 key + PEM certificate; engine `SignRequest` TSA fields, CLI `signatures --sign --tsa-key KEY --tsa-cert CERT`, wasm `sign` options `tsaKey`/`tsaCert`; signature timestamp verifies via existing RFC 3161 verifier | `crates/torcular-write/src/sign.rs`; write sign tests 7 (incl. token verification/tamper), CLI `signatures` 3, web edit 114 |
-| Faux-redaction audit | `torcular_content::audit::audit_redactions`: display-list paint-order audit of opaque filled rectangles over still-extractable text (WCAG contrast < 3.0) plus unapplied `/Redact` and opaque visible `/Square` annotations; fail-closed content decode (strict Flate validation); engine `Document::audit_redactions`, CLI `torcular audit` JSON/exit 1, wasm `auditRedactions` and SDK `RedactionFinding` | `crates/torcular-content/src/audit.rs`; content 943 (6 audit tests), CLI `audit` 2, web edit 114 |
-| Type-4 shading deadline/budget | Content exposes `with_content_deadline`; every shading parse gets a cumulative 100M-instruction `Type4StepBudget`; sampled/axial/mesh Type 4 sampling checks budget + wall-clock periodically and batch grids chunk 256 samples; a pathological program is skipped (paints nothing) instead of stalling display-list construction; web `renderRegion/Tile(WithDeadline/WithCancel)` propagate the same deadline to content | `crates/torcular-content/src/{lib.rs,ps_vm.rs,interp/color.rs}`; content 937 (incl. deadline/budget tests), web edit 114 |
-| wasm bundle | Default (`edit` off) bundle `8,385,625 bytes` (budget 17,000,000); edit-gated protection/image/sanitize/flatten code is optional and target checks pass | `tools/check-wasm.sh --bundle` |
-| Earlier waves relevant here | `edit` feature, preflight/optimize/linearization, page/attachment/outline/annotation/JS/document-JS editing, XFA dynamic scripts/FormCalc, PDF JS host/browser runtime, annotation OCR/text layer, wasm size reduction | `docs/notes/TODO.md` (2026-12-26..28 entries) |
+### Accessibility 与结构
+- [x] A11y 32 条规则、score/issues、CLI `a11y --html` 与结构 `/Alt` 编辑。
+- [x] Coarse/heuristic auto-tagging（标题、列表、表格、Figure、注释引用）。
+- [x] Structure tree parse、MCID/glyph 关联、block 语义与 tagged writeback。
 
-## Remaining PdfCraft gaps (not translation/layout/OCR)
+### 签名、LTV 与加密
+- [x] PAdES B-B/B-T/B-LT/B-LTA、RFC3161 签名/文档时间戳与 archive timestamp chain。
+- [x] `/DSS` + `/VRI` 离线验证、ChainTrust、OCSP/CRL、LTV 状态在 CLI/wasm 暴露。
+- [x] 加密读取：Standard RC4/AES-128/256、PubSec RSA/OAEP/ECDH/ECMQV/KEK/PWRI/AES-GCM/CCM/Camellia。
+- [x] 缺失公钥/PubSec 特殊 CMS 约束的诊断与拒绝路径。
 
-1. **Archive timestamp chains** — Torcular signs PAdES-B-B/B-T/B-LT/B-LTA
-   (local TSA signature timestamp, host-supplied certificates/OCSP/CRLs in
-   `/DSS` + `/VRI`, document timestamps), verifies CMS/ByteRange/chains/OCSP/
-   CRL/RFC3161, and consumes `/DSS` validation data offline through
-   `ChainTrust::with_dss` (CLI auto-attaches it with a trust store) and
-   verifies the signature timestamp token over the signature value, validates
-   repeated archive-timestamp chains (coverage strictly increasing, non-decreasing times) and
-   reports a consolidated per-signature LTV status (`B-B`/`B-T`/`B-LT`/`B-LTA`). Host boundary:
-   trust roots, identity/certificate/field selection, TSA key/cert and
-   validation data are supplied by the host (CLI args or JS callback/
-   arguments); Torcular provides no GUI, file picker, MCP server or
-   credential store.
-2. **PDF/A validation/conversion** — preflight is a PDF/A-1/2/3-lite audit;
-   full veraPDF equivalence/conversion is not implemented and the veraPDF
-   checkout/tool is not installed here. PDF/A authoring remains an explicit
-   non-goal.
-3. **Deep redaction / sanitization edges** — Torcular scrubs metadata,
-   embedded files, XFA, JavaScript, annotation layers and page thumbnails,
-   redacts text plus fully covered images, and audits faux redactions
-   (covers over extractable text, unapplied `/Redact` marks) and drops
-   vector paths wholly inside a redaction region; still open: partial
-   vector-path splitting/clipping, partial image pixel redaction, layer/OCG
-   reuse remnants and encrypted-input re-protection (decrypt then protect is
-   two steps).
-4. **Optimizer content pipeline edges** — image JPEG recompression and
-   downsampling are implemented; still open: fragment merging,
-   thumbnail/alternate-image discard, per-object space accounting and
-   re-encrypting already-protected inputs.
-5. **Accessibility checker/autotagging** — Torcular exposes the structure
-   tree, 7 static checks/score/issues (`a11y --strict`) and `/Alt` text
-   editing on existing structure elements (engine/CLI/wasm); PdfCraft's full
-   full 32-rule checker remain open (heuristic-based); auto-tagging marks text
-   blocks as `/H1`/`/H2`/`/H3`/`/P` by relative font size, groups
-   bullet/numbered list items under `/L → /LI → /LBody`, detects aligned
-   multi-row text grids as `Table → TR → TH/TD` with `/Summary`, tags image
-   `Do`/`BI` ops on text pages as `/Figure` while keeping image-only pages
-   coarse `/Figure`, and references page annotations (`/StructParent` +
-   `/OBJR`, Widget→Form, Link→Link).
-6. **XFA application edge cases** — XFA-2e absolute-positioned repeated
-   instance pagination, XFA-2f additional Myriad/Minion face-name metric aliases, XFA inline JPEG/PNG/TIFF (tag 34675) embedded ICC profiles are attached as `ImageData.icc`
-   (painter) and `/ColorSpace [/ICCBased ...]` (JPEG, PNG and TIFF raster writers); XFA
-   TIFF planar/TransparencyMask/cap edges remain (predicted-subsampled YCbCr
-   ignores Predictor like libtiff and FillOrder=2 LSB-first 8-bit
-   Gray/RGB/Palette plus 1/2/4-bit Gray and PlanarConfiguration=2 Gray/RGB/
-   Palette/CMYK/GrayA/RGBA and 16-bit Gray/RGB strips with predictor 2 now decode; CMYK/YCCK JPEG
-   handled).
-7. **Other PdfCraft surfaces** — image/text document creation, general
-   DOCX/HTML/RTF export, print imposition, word-level compare, 3D PRC/U3D
-   and the egui/automation/MCP workbench (mostly non-goals or consumer/UI;
-   Torcular is driven through command/API surfaces for a tcl-based harness).
-8. **JS extras** — optional pure-Rust Boa provider (not vendored; host
-   callback and optional QuickJS/browser runtime cover real hosts); host
-   file/print/mail/save operations intentionally remain explicit effects.
-9. **Engine/performance follow-ups** — GPU GIR parity (SSIM target ≥ 0.995
-   met on 16/17 corpus pages after snapped filled-rectangle parity, transparent
-   page backdrop + flattened output, full blended-mode backdrop shader,
-   pdfium-identical separate base/SMask fixed-point stretch, SoftMask blend
-   modes, tiny-skia-identical analytic hairline strokes (FreeType fixed-point
-   column/row stepping, cap clamping, subclip bounds), analytic convex
-   polygon fill coverage in the fragment shader, and image `/ICCBased`
-   profile conversion on the GPU decode paths (freeculture 0.9840→1.0000);
-   the remaining gap is a11y tiny-glyph AA 0.9914), SVG exporter warnings for rotated/skewed images/masks/patterns/
-   shadings, PS VM/JIT residual coverage (opaque image operands, cache
-   sharing, exotic PubSec; PostScript-mode div/mod/idiv by zero, sqrt/ln/log
-   domain errors, atan(0,0), fractional integer operands, non-finite `exp`
-   and negative repeat now raise catchable errors while Type 4 keeps its
-   lenient clamps, and PostScript `bitshift` uses Ghostscript's 64-bit
-   semantics; the Ghostscript differential suite now runs the domain-error,
-   large-bitshift, and string interval/search cases; PostScript
-   `getinterval`/`putinterval`/`search`/`anchorsearch`/`string`/`cvn`/
-   `concatstrings`, strict `get`/`put` index bounds, string/name/bool/null
-   comparisons + `null`, validated `dict`/`array`/`string`/`copy`/`index`/
-   `roll` operands, validated `repeat` counts (the JIT now emits the same
-   PostScript runtime rangecheck while Type 4 clamps), `aload`/`astore`, and
-   `cvi`/`cvr` string parsing with full-range `cvi` are implemented; bounded
-   JIT runtime modulo image-field variants now cover divisors through 128 in
-   PostScript and 255 in Type 4, and JIT runtime PostScript arithmetic
-   domain/type checks plus copy/index/roll operand validation now emit the
-   same error statuses while Type 4 keeps its clamps),
-   optional optimizer-grade linearization grouping;
-   display-list Type-4 shading wall-clock deadline and instruction budget are
-   now bounded (shading skipped on timeout).
+### XFA 静态/动态与 AcroForm JS
+- [x] XFA 静态 layout/painter/writer 多页、pageArea、重复实例、表格、barcode 与图像嵌入。
+- [x] XFA 图像 ICC/CMYK/YCCK、TIFF 多数格式与 FillOrder/planar/predictor 边缘。
+- [x] 动态 XFA JS/FormCalc 有界运行时、字段覆盖、日期/财务/时区函数与 SOM 写回。
+- [x] AcroForm JS 对象模型（doc/app/page/field/widget/OCG/动作/图标/水印）与 qjs/browser/host provider。
+- [x] Overprint/渲染安全、固定打印与注释 OCG/打印控制边缘。
 
-## Remaining pdfblood gaps
+### pdfblood 与 Xournal++
+- [x] Markdown/read/`--look` triage、目录/批量（目录/stdin/JSONL/CSV）与表格提取。
+- [x] Xournal++ 注释模型/AP/XFDF/OCG 读取与 flatten 对齐；应用层 UI/历史/笔记格式按非目标处理。
 
-- Markdown/`read` (bounded continuation workflow) and `--look` triage;
-  `torcular text --markdown` emits a document Markdown stream with headings,
-  list items, code/caption/formula paragraphs and rule/fallback tables.
-  `torcular inspect [--look]` provides per-page text/image counts and a
-  scanned-page heuristic (OCR itself remains a non-goal); pdfplumber
-  compatibility switches remain open; extraction now exits 1 when all selected
-  pages fail (per-page failures still warn and continue when at least one page
-  succeeds).  `torcular text`
-  accepts a directory (sorted entries, `--jsonl --jobs N` parallel workers
-  preserving file order) or `-` (PDF bytes on stdin, excluding `--markdown`);
-  `torcular tables -` reads PDF bytes from stdin and `torcular tables <dir> --jsonl`
-  batches sorted directory files (one `{file,page,table}` JSON line per table)
-  for JSON/JSONL/CSV/Markdown output
-  and `--jsonl` emits one compact JSON record per line with a `file` field
-  (excluding `--json`).  Table extraction to JSON/cells/CSV/Markdown
-  is aligned (rule grids plus ruleless glyph-gap fallback).  OCR/table/markdown/layout ordering is
-  outside this wave (OCR is a non-goal; table/Markdown are extraction-product
-  formats).  `--find` diacritics and `a|b` alternatives are aligned; regex
-  queries are not added (keeps wasm size/performance unchanged).
-- Torcular is ahead on rendering, image extraction, writing/editing,
-  XFA/JS, public-key encryption, wasm/GPU and strict PDF validation.
+### 引擎、GPU、PS VM/JIT 与性能
+- [x] GPU SoftMask blend modes、透明 page backdrop、基础/SMask pdfium 固定点拉伸。
+- [x] GPU analytic hairline strokes（tiny-skia/FreeType 固定点算术）与 convex polygon analytic fill。
+- [x] GPU image `/ICCBased` 解码（freeculture 1.0000），GPU 语料 SSIM 16/17 ≥ 0.995。
+- [x] PS VM/JIT 错误语义：repeat/modulo/算术域错误/stack 操作校验与 PostScript/Type4 区分。
+- [x] PostScript strings/intervals/search/anchorsearch/concatstrings/aload/astore/cvi/cvr 等收口。
+- [x] Ghostscript 差分、fuzz、bounded runtime modulo 变体与 64-bit bitshift 语义。
+- [x] Type-4 shading deadline/budget、bounded memory、渲染取消与 cache 优化。
+- [x] 按用户决策退出 ORT-Web / 发行版原生 ORT 通道目标，OCR 与版面模型由宿主按需直连。
+- [x] PP-DocLayoutV4 纯 wasm 独立推理模块：int8/q4 `.tlm` 权重、SIMD/relaxed-SIMD、Winograd 与 1x1 GEMM 加速，单 JSON 请求响应。
 
-## Xournal++ notes / annotations alignment
+## 剩余缺口（未完成）
+### 渲染、GPU 与 DisplayList
+- [ ] 调优 `a11y_160f` 微小字形抗锯齿，使 GPU 语料 SSIM 达到 17/17 ≥ 0.995。
+- [ ] 为 SVG 导出器补齐旋转/斜切 image、mask、pattern、shading 的 warning 输出。
+- [ ] 将 progressive/multi-scan DCT 的 EOI 前全分辨率 i16 系数面改为更省内存的流式形态。
+- [ ] 补齐 1/8 以下 JPEG 无损缩放路径，避免回退到 1/8 + box downsample。
+- [ ] 优化 ICC LUT 未命中（unique photo colours）及 float/CMYK-group links 的 8-bit memo 缓存。
+- [ ] 实现可选的 optimizer-grade linearization grouping。
+- [ ] 修复分数步长平铺图案单元的重采样/重复变换残余（参考对齐项）。
+- [ ] 提升 DisplayList 1-bit stencil 等历史边缘覆盖率（参考对齐项）。
+- [ ] 在有需求时扩大 shading raster cap（当前 513×513）。
 
-Xournal++ is a note-taking application, so most of its surface is UI/format
-rather than PDF engine semantics:
+### PS VM / JIT 与文本层
+- [ ] 扩展 JIT 对真正无界运行时 image 字典字段及 opaque `Unknown` 字典的支持（当前仅 host-decoder fallback）。
+- [ ] 将 bounded stack-shape 分析扩展到 16 shapes / 512 depth 以上。
+- [ ] 实现非 2 的幂 PostScript modulo 与任意运行时算术的 JIT 路径。
+- [ ] 支持运行时 `define_font` 变更。
+- [ ] 将 Form XObject / Type3 CharProc 缓存扩展到跨页面、跨文档共享。
+- [ ] 为 CTM-anchored pattern/shading/soft mask 增加独立缓存变体。
+- [ ] 扩大 Ghostscript 差分与 fuzz 覆盖，并收敛唯一 ignored 的 `string save/restore` 参考差异。
+- [ ] 支持 PubSec 剩余项：非 NIST 曲线、`OtherRecipientInfo` 其他 KARI、PBKDF2 非 `specified` salt。
+- [ ] 实现 AcroForm `buttonImportIcon` 的文件路径图标导入/替换。
+- [ ] 将 AcroForm `page-word quads` 从 word 级轴对齐框补成字级几何。
+- [ ] 移植全局 `saveLastChar` 语义，修复远距离空白 glyph 导致 `>>` 与 `endobj` 丢空格的问题。
 
-| Xournal++ concept | Torcular backend equivalent | Status |
-| --- | --- | --- |
-| Text markup highlight/underline/strikeout/squiggly, sticky notes, FreeText | `annot_model` subtypes + AP regeneration + XFDF `<annots>` | aligned |
-| Freehand ink, highlighter, stroke width/colour/opacity, round caps | Ink/Highlight annotations (`1 J 1 j`, opacity/Multiply); `InkList` editing + XFDF `inklist` | aligned |
-| Shapes, polygons, line endpoints, carets, stamps | Square/Circle/Line/Polygon/PolyLine/Caret/Stamp/Freetext models, `annot_spec`, XFDF | aligned (picture Stamp content only via existing appearance spec) |
-| Annotate on original PDF, keep untouched pages, export PDF | incremental save preserves prefix; `torcular flatten` / web `flattenAnnotations` / `flattenPages` JS path burn APs into page content | aligned (engine/CLI/web/SDK) |
-| Layers / optional content | PDF OCG read/visibility, OCG edits and annotation `/OC` rendering | read/render aligned; note-layer authoring is UI/app work |
-| Undo/redo, selection/move/resize, partial eraser, stroke stabilizer | writer edit primitives exist (rect/keys/strokes); UI interaction/history is consumer work | app-level |
-| Audio notes, LaTeX notes, `.xopp` file format, background styles | not PDF engine features | out of scope (app/format) |
-| Hybrid export via Cairo overlay | Torcular keeps original objects and writes PDF annotations or flattens APs; no Cairo/UI renderer | different implementation, same output intent |
+### 写作、编辑、优化与安全
+- [ ] 清理脱敏后残留的 layer/OCG 复用对象。
+- [ ] 为已加密输入提供解密→脱敏/清理→重加密的一步闭环。
+- [ ] 在 optimizer 中实现 content stream fragment merging。
+- [ ] 在 optimizer 中实现 thumbnail 与 alternate-image 丢弃。
+- [ ] 在 optimizer 中实现 per-object space accounting。
+- [ ] 让 optimizer 支持重新加密并优化已保护输入。
+- [ ] 补齐 tagged writeback 中 dual-clone 页面未打标及 multi-MCID lines 等剩余范围。
 
-## Suggested next local wave
+### PDF/A 与签名
+- [ ] 在可用的 veraPDF 环境中实现 lite audit 之外的完整 PDF/A-1/2/3 等价校验/转换闭合。
+- [ ] 为 wasm 签名路径增加 PKCS#12 身份与证书链选择的宿主 JS callback。
 
-1. Verifier consumption of `/DSS` validation data for offline LTV checks and
-   repeated archive-timestamp chain validation.
-2. PKCS#12 signing identity/chain selection with a host JS callback on
-   wasm and file/flag inputs in the CLI (no GUI or MCP).
-3. Deep redaction edges (vector paths, partial images).
-4. XFA-2e repeated-instance pagination and XFA image TIFF/CMYK edge fixtures.
-5. GPU GIR parity gate.
+### XFA 与动态表单
+- [ ] 实现 XFA-2e 绝对定位 repeated instance 内部跨页分页。
+- [ ] 补齐 XFA-2e 嵌套 repeat、实例内拆分及跨页表格表头重复。
+- [ ] 补齐剩余 XFA typeface（Myriad/Minion 之外）的度量别名。
+- [ ] 支持 XFA-2f 多列布局列内 item/fixed-h 拆分及非 ASCII `.` 的 implicit tab stop 对齐。
+- [ ] 实现 XFA TIFF planar/predicted chroma-subsampled YCbCr 解码。
+- [ ] 决定并实现 XFA TIFF `TransparencyMask` 的显示支持（当前仅 warning 跳过）。
+- [ ] 将 XFA 图像的 CMYK/YCCK JPEG 与 ICCBased 转换从 PDF image path 扩展到 XFA decoder。
+- [ ] 补齐动态 XFA FormCalc 剩余语法：`do` 块、跨脚本函数定义、暂不支持的编码。
+- [ ] 处理 XFA 多页 TIFF/动画 GIF 仅首帧的既有边界（或明确记录为限制）。
+
+### 翻译、排版与 pdfblood
+- [ ] 实现 0.5 em 标点压缩（punctuation compression）。
+- [ ] 扩展竖排检测以支持未带 `vertical` 标志的多字形竖排行。
+- [ ] 将 `tools/tex-formula-render.py` 接入 `PhRender::Formula` 并完成 CDM gating。
+- [ ] 补齐 pdfblood 的 pdfplumber 兼容开关。
+- [ ] 完成外部 OCR provider 的最终宿主接入约定与 CDM 公式质量门控。
+
+### 查看器、平台与运维
+- [ ] 完成 GUI-3：非焦点页 ink/highlight overlay、跨页选区及切换焦点页保持交互层不消失。
+- [ ] 实现 PERF-8 DCT 缩放解码（可选，需接受非逐字节一致的样本差异）。
+- [ ] 提供纯 Rust Boa JS 可选兜底 provider。
+- [ ] 完成 wasm worker 跨线程取消的宿主机/UI 绑定。
+- [ ] 完成 npm 发布与原生打包分发（DIST-1，需要 registry 登录凭证）。
+- [ ] 完成 ≥100 小时常驻 fuzz campaign（仓库工具已就绪，目前约 4.5h 运行记录）。
+
+### 待验证/调研项（非引擎特性）
+- [ ] 验证 `FPDF_NewXObjectFromPage` 同文档自引用、OCG/透明度/软蒙版保留情况，以及 `ImportNPagesToOne` 与手工 2-up 的体积/保真差异。
+- [ ] 验证 `EPDFLayer_SaveDelta` 在 Chrome/Acrobat/pdftoppm 的兼容性及其用于译文增量交付的可行性。
+- [ ] 量化 pdfium `GenerateContent` 的保真损失，并验证 inline image/Type3/OCG 样本不丢内容。
+- [ ] 验证 `FPDFFont_RegisterMemFont` 的 `SUBSET` 子集化、`FPDF_SUBSET_NEW_FONTS` 体积收益及 `FPDFText_SetPositions` 断行原型与 harumi 的差异。
