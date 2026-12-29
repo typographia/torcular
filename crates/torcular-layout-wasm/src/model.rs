@@ -799,26 +799,100 @@ impl LayoutModel {
         let mut pre_projected: [Option<(Vec<f32>, usize, usize, usize)>; 3] = [None, None, None];
         let mut first_down: Option<(Vec<f32>, usize, usize, usize)> = None;
         let mut fpn: Vec<(Vec<f32>, usize, usize, usize)> = vec![maps[2].clone()];
+        let mut raw_prev_handle = 0i32;
         for idx in 0..2 {
             let backbone_idx = 1 - idx;
-            let (top_data, tc, th, tw) = fpn.last().unwrap().clone();
-            let (lateral, lc, lh, lw) = conv_silu(&self.lateral_convs[idx], &top_data, tc, th, tw);
+            let (top_data0, tc, th, tw) = fpn.last().unwrap().clone();
+            let mut top_data = top_data0;
+            let mut lateral_handle = 0i32;
+            let mut lateral_opt: Option<Vec<f32>> = None;
+            if idx == 1 && raw_prev_handle > 0 {
+                if let Some((lat, handle)) =
+                    conv_silu_hold(&self.lateral_convs[idx], &[], tc, th, tw, raw_prev_handle)
+                {
+                    lateral_opt = Some(lat);
+                    lateral_handle = handle;
+                    unpin_encoder_matrix(raw_prev_handle);
+                    raw_prev_handle = 0;
+                } else {
+                    let raw_c = self.lateral_convs[idx].in_channels();
+                    let recovered = read_pinned_gpu(raw_prev_handle, raw_c * th * tw);
+                    unpin_encoder_matrix(raw_prev_handle);
+                    raw_prev_handle = 0;
+                    top_data = match recovered {
+                        Some(raw) => raw,
+                        None => {
+                            let (lat0, c0, h0, w0) = fpn[0].clone();
+                            let up0 = upsample_nearest2x(&lat0, c0, h0, w0);
+                            let (back0, bc0, _, _) = &maps[1];
+                            self.fpn_blocks[0].forward_parts(&up0, c0, back0, *bc0, h0 * 2, w0 * 2)
+                        }
+                    };
+                }
+            }
+            if lateral_opt.is_none() {
+                if let Some((lat, handle)) =
+                    conv_silu_hold(&self.lateral_convs[idx], &top_data, tc, th, tw, 0)
+                {
+                    lateral_opt = Some(lat);
+                    lateral_handle = handle;
+                }
+            }
+            let (lateral, lc, lh, lw) = match lateral_opt {
+                Some(lat) => (lat, self.lateral_convs[idx].out_channels(), th, tw),
+                None => conv_silu(&self.lateral_convs[idx], &top_data, tc, th, tw),
+            };
             fpn.last_mut().unwrap().0 = lateral.clone();
-            let up = upsample_nearest2x(&lateral, lc, lh, lw);
             let up_h = lh * 2;
             let up_w = lw * 2;
+            let mut up_handle = 0i32;
+            let mut up_opt: Option<Vec<f32>> = None;
+            if lateral_handle > 0 {
+                up_handle = upsample2x_gpu(lateral_handle, lc, lh, lw).unwrap_or(0);
+                unpin_encoder_matrix(lateral_handle);
+            }
+            if up_handle == 0 {
+                up_opt = Some(upsample_nearest2x(&lateral, lc, lh, lw));
+            }
             let (back_data, bc, bh, bw) = &maps[backbone_idx];
             if (*bh, *bw) != (up_h, up_w) {
                 panic!("unexpected layout feature shape {bh}x{bw} vs {up_h}x{up_w}");
             }
             let mut block_out: Option<Vec<f32>> = None;
             let mut held_raw = false;
-            if idx == 1 {
+            if idx == 0 {
+                let mut held = 0i32;
+                if up_handle > 0 {
+                    if let Some(h) = self.fpn_blocks[0]
+                        .forward_parts_hold_a(up_handle, lc, back_data, *bc, up_h, up_w)
+                    {
+                        held = h;
+                    }
+                    unpin_encoder_matrix(up_handle);
+                }
+                if held > 0 {
+                    raw_prev_handle = held;
+                    held_raw = true;
+                    block_out = Some(Vec::new());
+                } else {
+                    let up_cpu = match up_opt.take() {
+                        Some(v) => v,
+                        None => upsample_nearest2x(&lateral, lc, lh, lw),
+                    };
+                    block_out = Some(
+                        self.fpn_blocks[0].forward_parts(&up_cpu, lc, back_data, *bc, up_h, up_w),
+                    );
+                }
+            } else {
                 let proj = &self.decoder_input_proj[0];
-                if let Some((proj_out, handle)) = self.fpn_blocks[idx]
-                    .forward_parts_proj_hold(&up, lc, back_data, *bc, up_h, up_w, proj)
-                {
-                    let raw_c = proj.in_channels();
+                let raw_c = proj.in_channels();
+                let mut fused_hold: Option<(Vec<f32>, i32)> = None;
+                if up_handle > 0 {
+                    fused_hold = self.fpn_blocks[1]
+                        .forward_parts_proj_hold_a(up_handle, lc, back_data, *bc, up_h, up_w, proj);
+                    unpin_encoder_matrix(up_handle);
+                }
+                if let Some((proj_out, handle)) = fused_hold {
                     if let Some(down) =
                         conv_silu_handle(&self.downsample_convs[0], handle, raw_c, up_h, up_w)
                     {
@@ -829,8 +903,9 @@ impl LayoutModel {
                         block_out = Some(Vec::new());
                     } else {
                         unpin_encoder_matrix(handle);
-                        let raw =
-                            self.fpn_blocks[idx].forward_parts(&up, lc, back_data, *bc, up_h, up_w);
+                        let up_cpu = upsample_nearest2x(&lateral, lc, lh, lw);
+                        let raw = self.fpn_blocks[1]
+                            .forward_parts(&up_cpu, lc, back_data, *bc, up_h, up_w);
                         first_down = Some(conv_silu(
                             &self.downsample_convs[0],
                             &raw,
@@ -841,18 +916,55 @@ impl LayoutModel {
                         pre_projected[0] = Some((proj_out, proj.out_channels(), up_h, up_w));
                         block_out = Some(raw);
                     }
-                } else if let Some((proj_out, raw_out)) = self.fpn_blocks[idx]
-                    .forward_parts_proj(&up, lc, back_data, *bc, up_h, up_w, proj, true)
-                {
-                    if let Some(raw) = raw_out {
-                        pre_projected[0] = Some((proj_out, proj.out_channels(), up_h, up_w));
-                        block_out = Some(raw);
+                } else {
+                    let up_cpu = match up_opt.take() {
+                        Some(v) => v,
+                        None => upsample_nearest2x(&lateral, lc, lh, lw),
+                    };
+                    if let Some((proj_out, handle)) = self.fpn_blocks[1]
+                        .forward_parts_proj_hold(&up_cpu, lc, back_data, *bc, up_h, up_w, proj)
+                    {
+                        if let Some(down) =
+                            conv_silu_handle(&self.downsample_convs[0], handle, raw_c, up_h, up_w)
+                        {
+                            unpin_encoder_matrix(handle);
+                            pre_projected[0] = Some((proj_out, proj.out_channels(), up_h, up_w));
+                            first_down = Some(down);
+                            held_raw = true;
+                            block_out = Some(Vec::new());
+                        } else {
+                            unpin_encoder_matrix(handle);
+                            let raw = self.fpn_blocks[1]
+                                .forward_parts(&up_cpu, lc, back_data, *bc, up_h, up_w);
+                            first_down = Some(conv_silu(
+                                &self.downsample_convs[0],
+                                &raw,
+                                raw_c,
+                                up_h,
+                                up_w,
+                            ));
+                            pre_projected[0] = Some((proj_out, proj.out_channels(), up_h, up_w));
+                            block_out = Some(raw);
+                        }
+                    } else if let Some((proj_out, raw_out)) = self.fpn_blocks[1]
+                        .forward_parts_proj(&up_cpu, lc, back_data, *bc, up_h, up_w, proj, true)
+                    {
+                        if let Some(raw) = raw_out {
+                            pre_projected[0] = Some((proj_out, proj.out_channels(), up_h, up_w));
+                            block_out = Some(raw);
+                        }
                     }
                 }
             }
             let block_out = match block_out {
                 Some(raw) => raw,
-                None => self.fpn_blocks[idx].forward_parts(&up, lc, back_data, *bc, up_h, up_w),
+                None => {
+                    let up_cpu = match up_opt.take() {
+                        Some(v) => v,
+                        None => upsample_nearest2x(&lateral, lc, lh, lw),
+                    };
+                    self.fpn_blocks[idx].forward_parts(&up_cpu, lc, back_data, *bc, up_h, up_w)
+                }
             };
             let out_c = if held_raw {
                 self.fpn_blocks[idx].conv2.out_channels()
@@ -860,6 +972,9 @@ impl LayoutModel {
                 block_out.len() / (up_h * up_w)
             };
             fpn.push((block_out, out_c, up_h, up_w));
+        }
+        if raw_prev_handle > 0 {
+            unpin_encoder_matrix(raw_prev_handle);
         }
         fpn.reverse();
 
@@ -1403,6 +1518,66 @@ impl CspBlock {
                 w,
                 proj,
                 keep_raw,
+            );
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forward_parts_hold_a(
+        &self,
+        a_handle: i32,
+        ca: usize,
+        b: &[f32],
+        cb: usize,
+        h: usize,
+        w: usize,
+    ) -> Option<i32> {
+        if self.bottlenecks.len() == 3 && (h * w) % 4 == 0 {
+            let pairs = [
+                (&self.bottlenecks[0].conv1, &self.bottlenecks[0].conv2),
+                (&self.bottlenecks[1].conv1, &self.bottlenecks[1].conv2),
+                (&self.bottlenecks[2].conv1, &self.bottlenecks[2].conv2),
+            ];
+            return csp_block_hold_a_gpu(
+                &self.conv1,
+                &self.conv2,
+                &pairs,
+                &[(&[], ca), (b, cb)],
+                h,
+                w,
+                a_handle,
+            );
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forward_parts_proj_hold_a(
+        &self,
+        a_handle: i32,
+        ca: usize,
+        b: &[f32],
+        cb: usize,
+        h: usize,
+        w: usize,
+        proj: &Conv2d,
+    ) -> Option<(Vec<f32>, i32)> {
+        if self.bottlenecks.len() == 3 && (h * w) % 4 == 0 {
+            let pairs = [
+                (&self.bottlenecks[0].conv1, &self.bottlenecks[0].conv2),
+                (&self.bottlenecks[1].conv1, &self.bottlenecks[1].conv2),
+                (&self.bottlenecks[2].conv1, &self.bottlenecks[2].conv2),
+            ];
+            return csp_block_proj_hold_a_gpu(
+                &self.conv1,
+                &self.conv2,
+                &pairs,
+                &[(&[], ca), (b, cb)],
+                h,
+                w,
+                proj,
+                a_handle,
             );
         }
         None
@@ -2142,6 +2317,22 @@ fn conv_silu_handle(
     let out = conv.forward_handle_webgl2(h, w, 2, handle)?;
     let _ = c;
     Some((out, conv.out_channels(), oh, ow))
+}
+
+fn conv_silu_hold(
+    conv: &Conv2d,
+    input: &[f32],
+    c: usize,
+    h: usize,
+    w: usize,
+    input_handle: i32,
+) -> Option<(Vec<f32>, i32)> {
+    let (oh, ow) = conv.out_size(h, w);
+    let _ = c;
+    if oh != h || ow != w {
+        return None;
+    }
+    conv.forward_conv1x1_hold(input, h, w, 2, input_handle)
 }
 
 fn add_assign(a: &mut [f32], b: &[f32]) {

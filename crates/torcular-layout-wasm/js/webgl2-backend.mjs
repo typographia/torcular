@@ -1269,6 +1269,56 @@ void main() {
   }
 }`;
 
+const COPY_ROWS_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uSrc;
+uniform int uRowOffset;
+out vec4 o;
+void main() {
+  ivec2 fc = ivec2(gl_FragCoord.xy);
+  o = texelFetch(uSrc, ivec2(fc.x, fc.y - uRowOffset), 0);
+}`;
+
+const UPSAMPLE2X_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uIn;
+uniform int uInW;
+uniform int uOutW;
+out vec4 o;
+float pick(vec4 v, int i) {
+  if (i == 0) return v.x;
+  if (i == 1) return v.y;
+  if (i == 2) return v.z;
+  return v.w;
+}
+void main() {
+  ivec2 fc = ivec2(gl_FragCoord.xy);
+  int base = fc.x * 4;
+  float r0 = 0.0;
+  float r1 = 0.0;
+  float r2 = 0.0;
+  float r3 = 0.0;
+  for (int lane = 0; lane < 4; ++lane) {
+    int so = base + lane;
+    int oy = so / uOutW;
+    int ox = so - oy * uOutW;
+    int si = (oy >> 1) * uInW + (ox >> 1);
+    int ng = si >> 2;
+    int sl = si & 3;
+    vec4 v = texelFetch(uIn, ivec2(ng, fc.y), 0);
+    float val = pick(v, sl);
+    if (lane == 0) r0 = val;
+    else if (lane == 1) r1 = val;
+    else if (lane == 2) r2 = val;
+    else r3 = val;
+  }
+  o = vec4(r0, r1, r2, r3);
+}`;
+
 function createContext() {
   try {
     let canvas = null;
@@ -1379,7 +1429,7 @@ export function createWebGL2Backend(options = {}) {
     pinSeq: 0,
     vao: null,
     glInfo: null,
-    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, msG: 0, msB: 0, msP: 0, msC: 0, msH: 0, msD2: 0, msD: 0, msV: 0, msS: 0, msM: 0, msT: 0, msR: 0, ok1: 0, ok3: 0, okL: 0, okG: 0, okB: 0, okP: 0, okC: 0, okH: 0, okD2: 0, okD: 0, okV: 0, okS: 0, okM: 0, okT: 0, okR: 0 },
+    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, msG: 0, msB: 0, msP: 0, msC: 0, msH: 0, msD2: 0, msD: 0, msV: 0, msS: 0, msM: 0, msT: 0, msR: 0, msU: 0, ok1: 0, ok3: 0, okL: 0, okG: 0, okB: 0, okP: 0, okC: 0, okH: 0, okD2: 0, okD: 0, okV: 0, okS: 0, okM: 0, okT: 0, okR: 0, okU: 0 },
     lastError: null,
     texPool: new Map(),
     inputPool: new Map(),
@@ -1460,6 +1510,8 @@ export function createWebGL2Backend(options = {}) {
       const scoreMax = link(gl, VERT_SRC, SCORE_MAX_SRC);
       const gather = link(gl, VERT_SRC, GATHER_ROWS_SRC);
       const s2rClosure = link(gl, VERT_SRC, S2R_CLOSURE_SRC);
+      const copyRows = link(gl, VERT_SRC, COPY_ROWS_SRC);
+      const upsample2x = link(gl, VERT_SRC, UPSAMPLE2X_SRC);
       gl.useProgram(conv);
       gl.uniform1i(uniformLocation(gl, conv, 'uWeights'), 0);
       gl.uniform1i(uniformLocation(gl, conv, 'uInput'), 1);
@@ -1566,6 +1618,10 @@ export function createWebGL2Backend(options = {}) {
       gl.useProgram(s2rClosure);
       gl.uniform1i(uniformLocation(gl, s2rClosure, 'uA'), 0);
       gl.uniform1i(uniformLocation(gl, s2rClosure, 'uB'), 1);
+      gl.useProgram(copyRows);
+      gl.uniform1i(uniformLocation(gl, copyRows, 'uSrc'), 0);
+      gl.useProgram(upsample2x);
+      gl.uniform1i(uniformLocation(gl, upsample2x, 'uIn'), 0);
       state.conv = conv;
       state.conv3 = conv3;
       state.convGen = convGen;
@@ -1593,6 +1649,8 @@ export function createWebGL2Backend(options = {}) {
       state.scoreMax = scoreMax;
       state.gather = gather;
       state.s2rClosure = s2rClosure;
+      state.copyRows = copyRows;
+      state.upsample2x = upsample2x;
       state.vao = gl.createVertexArray();
       state.fb1 = gl.createFramebuffer();
       state.fb2 = gl.createFramebuffer();
@@ -5132,7 +5190,7 @@ export function createWebGL2Backend(options = {}) {
       state.stats.fallback += 1;
       return 0;
     }
-    const P = new Uint32Array(state.memory.buffer, paramsPtr, 39);
+    const P = new Uint32Array(state.memory.buffer, paramsPtr, 40);
     const inputPtr = P[0];
     const inC = P[1];
     const inH = P[2];
@@ -5145,6 +5203,7 @@ export function createWebGL2Backend(options = {}) {
     const projOutC = P[36];
     const rawHold = P[37] !== 0;
     const rawHandleOutPtr = P[38];
+    const inputHandle = P[39];
     const spatial = inH * inW;
     if (
       inC <= 0 ||
@@ -5186,7 +5245,26 @@ export function createWebGL2Backend(options = {}) {
     const c2w = P[8];
     const c2s = P[9];
     const c2b = P[10];
+    let inputPinA = null;
+    if (inputHandle) {
+      const partACval = P[31];
+      const rowsAval = partACval > 0 && partACval < inC ? partACval : inC;
+      const rowsBval = inC - rowsAval;
+      const pin = state.pinned.get(inputHandle);
+      if (
+        padded !== spatial ||
+        !pin ||
+        pin.matrixW !== wN ||
+        pin.matrixC !== rowsAval ||
+        (rowsBval > 0 && !P[30])
+      ) {
+        state.stats.fallback += 1;
+        return 0;
+      }
+      inputPinA = pin;
+    }
     let inputTex = null;
+    let inputIsTarget = false;
     let attA = null;
     let attB = null;
     let matX1 = null;
@@ -5215,7 +5293,48 @@ export function createWebGL2Backend(options = {}) {
       );
       const partBPtr = P[30];
       const partAC = P[31];
-      if (partBPtr && partAC > 0 && partAC < inC && padded === spatial) {
+      if (inputPinA) {
+        const rowsA = partAC > 0 && partAC < inC ? partAC : inC;
+        const rowsB = inC - rowsA;
+        inputTex = acquireTarget(wN, inC);
+        inputIsTarget = true;
+        if (rowsB > 0) {
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, inputTex);
+          const viewB = new Float32Array(state.memory.buffer, partBPtr, rowsB * spatial);
+          gl.texSubImage2D(
+            gl.TEXTURE_2D,
+            0,
+            0,
+            rowsA,
+            wN,
+            rowsB,
+            gl.RGBA,
+            gl.FLOAT,
+            viewB,
+          );
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_2D,
+          inputTex,
+          0,
+        );
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+        if (!state.fboChecked) {
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+            throw new Error('framebuffer-incomplete-csp-pin');
+          }
+        }
+        gl.useProgram(state.copyRows);
+        gl.uniform1i(uniformLocation(gl, state.copyRows, 'uRowOffset'), 0);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, inputPinA.tex);
+        gl.viewport(0, 0, wN, rowsA);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      } else if (partBPtr && partAC > 0 && partAC < inC && padded === spatial) {
         inputTex = acquireTarget(wN, inC);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, inputTex);
@@ -5482,6 +5601,7 @@ export function createWebGL2Backend(options = {}) {
       const outPtr = P[29];
       let finalTex = matOut;
       let finalC = outC;
+      let skipFinal = false;
       if (projW) {
         if (projOutC % 4 !== 0) throw new Error('csp-proj-bad-args');
         const projCG = projOutC / 4;
@@ -5541,8 +5661,24 @@ export function createWebGL2Backend(options = {}) {
         } else if (rawOutPtr) {
           readMatrixOut(matOut, wN, outC, spatial, rawOutPtr);
         }
+      } else if (rawHold && rawHandleOutPtr) {
+        const handle = state.pinSeq + 1;
+        state.pinSeq = handle;
+        state.pinned.set(handle, {
+          tex: matOut,
+          tokens: spatial,
+          cols: outC,
+          matrixW: wN,
+          matrixC: outC,
+          pool: [wN, outC],
+        });
+        new Int32Array(state.memory.buffer, rawHandleOutPtr, 1)[0] = handle;
+        matOut = null;
+        skipFinal = true;
       }
-      readMatrixOut(finalTex, wN, finalC, spatial, outPtr);
+      if (!skipFinal) {
+        readMatrixOut(finalTex, wN, finalC, spatial, outPtr);
+      }
       state.stats.ok += 1;
       state.stats.okC += 1;
       state.stats.msC += performance.now() - t0;
@@ -5556,7 +5692,11 @@ export function createWebGL2Backend(options = {}) {
     } finally {
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      releaseInput(wN, inC, inputTex);
+      if (inputIsTarget) {
+        releaseTarget(wN, inC, inputTex);
+      } else {
+        releaseInput(wN, inC, inputTex);
+      }
       if (attA) {
         for (const tex of attA) releaseTarget(wN, outC / 4, tex);
       }
@@ -5781,7 +5921,123 @@ export function createWebGL2Backend(options = {}) {
 
   // The conv hook needs to read back before deleting outTex/fb2, so expose
   // a combined function used by the wasm import instead of conv1x1.
-  function runConv(inputPtr, inC, spatial, weightsPtr, scalesPtr, biasPtr, outC, outPtr, act) {
+  function runUpsample2x(inputHandle, inC, inH, inW, handleOutPtr) {
+    state.stats.calls += 1;
+    const t0 = performance.now();
+    if (!state.enabled && !init()) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (!state.memory) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (!inputHandle || !handleOutPtr || inC <= 0 || inC % 4 !== 0 || inH <= 0 || inW <= 0) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const inPix = inH * inW;
+    const wN = Math.ceil(inPix / 4);
+    const pin = state.pinned.get(inputHandle);
+    if (!pin || pin.matrixW !== wN || pin.matrixC !== inC) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const outW = inW * 2;
+    const outWn = inPix;
+    if (outWn > state.maxTex || inC > state.maxTex) {
+      state.stats.fallback += 1;
+      state.lastError = `texture-limit-upsample d=${inC}x${inPix}`;
+      return 0;
+    }
+    const gl = state.gl;
+    let outTex = null;
+    try {
+      outTex = acquireTarget(outWn, inC);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(true, true, true, true);
+      gl.bindVertexArray(state.vao);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        outTex,
+        0,
+      );
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      if (!state.fboChecked) {
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          throw new Error('framebuffer-incomplete-upsample');
+        }
+        state.fboChecked = true;
+      }
+      gl.useProgram(state.upsample2x);
+      gl.uniform1i(uniformLocation(gl, state.upsample2x, 'uInW'), inW);
+      gl.uniform1i(uniformLocation(gl, state.upsample2x, 'uOutW'), outW);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, pin.tex);
+      gl.viewport(0, 0, outWn, inC);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const handle = state.pinSeq + 1;
+      state.pinSeq = handle;
+      state.pinned.set(handle, {
+        tex: outTex,
+        tokens: inPix * 4,
+        cols: inC,
+        matrixW: outWn,
+        matrixC: inC,
+        pool: [outWn, inC],
+      });
+      new Int32Array(state.memory.buffer, handleOutPtr, 1)[0] = handle;
+      outTex = null;
+      state.stats.ok += 1;
+      state.stats.okU += 1;
+      state.stats.msU += performance.now() - t0;
+      return 1;
+    } catch (error) {
+      state.enabled = false;
+      state.stats.fallback += 1;
+      state.stats.errors += 1;
+      state.reason = String(error && error.message ? error.message : error);
+      return 0;
+    } finally {
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (outTex) releaseTarget(outWn, inC, outTex);
+    }
+  }
+
+  function readPinned(handle, outPtr) {
+    if (!state.memory || !handle || !outPtr) return 0;
+    const entry = state.pinned.get(handle);
+    if (!entry || !entry.tex || !entry.tokens || !entry.cols) return 0;
+    if (!state.gl) return 0;
+    try {
+      readMatrixOut(entry.tex, entry.matrixW, entry.matrixC, entry.tokens, outPtr);
+      return 1;
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  function runConv(
+    inputPtr,
+    inC,
+    spatial,
+    weightsPtr,
+    scalesPtr,
+    biasPtr,
+    outC,
+    outPtr,
+    act,
+    inputHandle,
+    holdOut,
+    handleOutPtr,
+  ) {
     state.stats.calls += 1;
     const t0 = performance.now();
     if (!state.enabled && !init()) {
@@ -5805,25 +6061,40 @@ export function createWebGL2Backend(options = {}) {
       return 0;
     }
     const key = `${weightsPtr}:${scalesPtr}:${biasPtr}:${inC}:${outC}`;
+    let inputPin = null;
+    if (inputHandle) {
+      const pin = state.pinned.get(inputHandle);
+      if (!pin || pin.matrixW !== wN || pin.matrixC !== inC) {
+        state.stats.fallback += 1;
+        return 0;
+      }
+      inputPin = pin;
+    }
     let inputTex = null;
+    let inputFromPin = false;
     let att = null;
     let outTex = null;
     let fb1 = null;
     let fb2 = null;
     try {
       const source = getWeights(key, weightsPtr, scalesPtr, biasPtr, inC, outC);
-      const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * spatial);
-      let inputData = inputView;
-      if (padded !== spatial) {
-        inputData = acquireTmp(inC * padded);
-        for (let c = 0; c < inC; c += 1) {
-          inputData.set(
-            inputView.subarray(c * spatial, (c + 1) * spatial),
-            c * padded,
-          );
+      if (inputPin) {
+        inputTex = inputPin.tex;
+        inputFromPin = true;
+      } else {
+        const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * spatial);
+        let inputData = inputView;
+        if (padded !== spatial) {
+          inputData = acquireTmp(inC * padded);
+          for (let c = 0; c < inC; c += 1) {
+            inputData.set(
+              inputView.subarray(c * spatial, (c + 1) * spatial),
+              c * padded,
+            );
+          }
         }
+        inputTex = acquireInput(wN, inC, inputData);
       }
-      inputTex = acquireInput(wN, inC, inputData);
       att = [
         acquireTarget(wN, outC / 4),
         acquireTarget(wN, outC / 4),
@@ -5904,19 +6175,35 @@ export function createWebGL2Backend(options = {}) {
       gl.bindTexture(gl.TEXTURE_2D, att[3]);
       gl.viewport(0, 0, wN, outC);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fb2);
-      gl.readBuffer(gl.COLOR_ATTACHMENT0);
-      const outView = new Float32Array(state.memory.buffer, outPtr, outC * spatial);
-      if (padded === spatial) {
-        gl.readPixels(0, 0, wN, outC, gl.RGBA, gl.FLOAT, outView);
-      } else {
-        const tmp = acquireTmp(outC * padded);
-        gl.readPixels(0, 0, wN, outC, gl.RGBA, gl.FLOAT, tmp);
-        for (let oc = 0; oc < outC; oc += 1) {
-          outView.set(
-            tmp.subarray(oc * padded, oc * padded + spatial),
-            oc * spatial,
-          );
+      if (holdOut && handleOutPtr) {
+        const handle = state.pinSeq + 1;
+        state.pinSeq = handle;
+        state.pinned.set(handle, {
+          tex: outTex,
+          tokens: spatial,
+          cols: outC,
+          matrixW: wN,
+          matrixC: outC,
+          pool: [wN, outC],
+        });
+        new Int32Array(state.memory.buffer, handleOutPtr, 1)[0] = handle;
+        outTex = null;
+      }
+      if (outPtr) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb2);
+        gl.readBuffer(gl.COLOR_ATTACHMENT0);
+        const outView = new Float32Array(state.memory.buffer, outPtr, outC * spatial);
+        if (padded === spatial) {
+          gl.readPixels(0, 0, wN, outC, gl.RGBA, gl.FLOAT, outView);
+        } else {
+          const tmp = acquireTmp(outC * padded);
+          gl.readPixels(0, 0, wN, outC, gl.RGBA, gl.FLOAT, tmp);
+          for (let oc = 0; oc < outC; oc += 1) {
+            outView.set(
+              tmp.subarray(oc * padded, oc * padded + spatial),
+              oc * spatial,
+            );
+          }
         }
       }
       state.stats.ok += 1;
@@ -5932,7 +6219,7 @@ export function createWebGL2Backend(options = {}) {
     } finally {
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      releaseInput(wN, inC, inputTex);
+      if (!inputFromPin) releaseInput(wN, inC, inputTex);
       if (att) {
         for (const tex of att) releaseTarget(wN, outC / 4, tex);
       }
@@ -7290,7 +7577,20 @@ export function createWebGL2Backend(options = {}) {
     setExports(exports) {
       state.exports = exports;
     },
-    conv(inputPtr, inC, spatial, weightsPtr, scalesPtr, biasPtr, outC, outPtr, act) {
+    conv(
+      inputPtr,
+      inC,
+      spatial,
+      weightsPtr,
+      scalesPtr,
+      biasPtr,
+      outC,
+      outPtr,
+      act,
+      inputHandle,
+      holdOut,
+      handleOutPtr,
+    ) {
       return runConv(
         inputPtr,
         inC,
@@ -7301,6 +7601,9 @@ export function createWebGL2Backend(options = {}) {
         outC,
         outPtr,
         act || 0,
+        inputHandle || 0,
+        holdOut || 0,
+        handleOutPtr || 0,
       );
     },
     conv3x3(
@@ -7431,6 +7734,12 @@ export function createWebGL2Backend(options = {}) {
     },
     s2rClosure(adjPtr, n, outPtr) {
       return runS2rClosure(adjPtr, n, outPtr);
+    },
+    upsample2x(inputHandle, inC, inH, inW, handleOutPtr) {
+      return runUpsample2x(inputHandle, inC, inH, inW, handleOutPtr);
+    },
+    readPinned(handle, outPtr) {
+      return readPinned(handle, outPtr);
     },
     pinEncoderMatrix(inputPtr, tokens, cols) {
       return pinEncoderMatrix(inputPtr, tokens, cols);

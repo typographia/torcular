@@ -263,6 +263,12 @@ export async function createLayoutEngine(options = {}) {
       tl_webgl2_s2r_closure(adjPtr, n, outPtr) {
         return webgl2.s2rClosure(adjPtr, n, outPtr);
       },
+      tl_webgl2_upsample2x(inputHandle, inC, inH, inW, handleOutPtr) {
+        return webgl2.upsample2x(inputHandle, inC, inH, inW, handleOutPtr);
+      },
+      tl_webgl2_read_pinned(handle, outPtr) {
+        return webgl2.readPinned(handle, outPtr);
+      },
       tl_webgl2_depthwise(
         inputPtr,
         channels,
@@ -318,6 +324,9 @@ export async function createLayoutEngine(options = {}) {
         outC,
         outPtr,
         act,
+        inputHandle,
+        holdOut,
+        handleOutPtr,
       ) {
         return webgl2.conv(
           inputPtr,
@@ -329,6 +338,9 @@ export async function createLayoutEngine(options = {}) {
           outC,
           outPtr,
           act,
+          inputHandle || 0,
+          holdOut || 0,
+          handleOutPtr || 0,
         );
       },
       tl_webgl2_conv3x3(

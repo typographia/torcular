@@ -15,6 +15,9 @@ extern "C" {
         out_c: usize,
         output: *mut f32,
         activation: usize,
+        input_handle: i32,
+        hold_out: i32,
+        handle_out: *mut i32,
     ) -> i32;
     fn tl_webgl2_conv3x3(
         input: *const f32,
@@ -59,6 +62,14 @@ extern "C" {
     fn tl_webgl2_unpin_encoder(handle: i32);
     fn tl_webgl2_sample_value(params: *const usize) -> i32;
     fn tl_webgl2_s2r_closure(adjacency: *const f32, n: usize, output: *mut f32) -> i32;
+    fn tl_webgl2_upsample2x(
+        input_handle: i32,
+        in_c: usize,
+        in_h: usize,
+        in_w: usize,
+        handle_out: *mut i32,
+    ) -> i32;
+    fn tl_webgl2_read_pinned(handle: i32, output: *mut f32) -> i32;
     fn tl_webgl2_self_attention(params: *const usize) -> i32;
     fn tl_webgl2_depthwise(
         input: *const f32,
@@ -1908,8 +1919,19 @@ pub fn csp_block_gpu(
     h: usize,
     w: usize,
 ) -> Option<Vec<f32>> {
-    csp_block_gpu_inner(conv1, conv2, bottlenecks, inputs, h, w, None, false, false)
-        .map(|(out, _, _)| out)
+    csp_block_gpu_inner(
+        conv1,
+        conv2,
+        bottlenecks,
+        inputs,
+        h,
+        w,
+        None,
+        false,
+        false,
+        0,
+    )
+    .map(|(out, _, _)| out)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1933,6 +1955,7 @@ pub fn csp_block_proj_gpu(
         Some(projection),
         keep_raw,
         false,
+        0,
     )
     .map(|(out, raw, _)| (out, raw))
 }
@@ -1957,6 +1980,64 @@ pub fn csp_block_proj_hold_gpu(
         Some(projection),
         false,
         true,
+        0,
+    )
+    .and_then(|(out, _, handle)| {
+        if handle > 0 {
+            Some((out, handle))
+        } else {
+            None
+        }
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn csp_block_hold_a_gpu(
+    conv1: &Conv2d,
+    conv2: &Conv2d,
+    bottlenecks: &[(&Conv2d, &Conv2d)],
+    inputs: &[(&[f32], usize)],
+    h: usize,
+    w: usize,
+    input_a_handle: i32,
+) -> Option<i32> {
+    csp_block_gpu_inner(
+        conv1,
+        conv2,
+        bottlenecks,
+        inputs,
+        h,
+        w,
+        None,
+        false,
+        true,
+        input_a_handle,
+    )
+    .and_then(|(_, _, handle)| if handle > 0 { Some(handle) } else { None })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn csp_block_proj_hold_a_gpu(
+    conv1: &Conv2d,
+    conv2: &Conv2d,
+    bottlenecks: &[(&Conv2d, &Conv2d)],
+    inputs: &[(&[f32], usize)],
+    h: usize,
+    w: usize,
+    projection: &Conv2d,
+    input_a_handle: i32,
+) -> Option<(Vec<f32>, i32)> {
+    csp_block_gpu_inner(
+        conv1,
+        conv2,
+        bottlenecks,
+        inputs,
+        h,
+        w,
+        Some(projection),
+        false,
+        true,
+        input_a_handle,
     )
     .and_then(|(out, _, handle)| {
         if handle > 0 {
@@ -1987,6 +2068,7 @@ pub fn csp_block_proj_hold_raw_gpu(
         Some(projection),
         true,
         true,
+        0,
     )
     .and_then(|(out, raw, handle)| {
         if handle > 0 {
@@ -2008,6 +2090,7 @@ fn csp_block_gpu_inner(
     projection: Option<&Conv2d>,
     keep_raw: bool,
     hold_raw: bool,
+    input_a_handle: i32,
 ) -> Option<(Vec<f32>, Option<Vec<f32>>, i32)> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -2019,8 +2102,12 @@ fn csp_block_gpu_inner(
         if spatial == 0 || in_c == 0 {
             return None;
         }
-        for (slice, c) in inputs {
-            if slice.len() != c.saturating_mul(spatial) {
+        for (i, (slice, c)) in inputs.iter().enumerate() {
+            if i == 0 && input_a_handle > 0 {
+                if *c == 0 {
+                    return None;
+                }
+            } else if slice.len() != c.saturating_mul(spatial) {
                 return None;
             }
         }
@@ -2041,9 +2128,7 @@ fn csp_block_gpu_inner(
         if out_c == 0 || conv2.out_channels() != out_c {
             return None;
         }
-        if hold_raw && projection.is_none() {
-            return None;
-        }
+
         let proj_out_c = if let Some(p) = projection {
             if p.groups != 1
                 || p.kh != 1
@@ -2110,7 +2195,7 @@ fn csp_block_gpu_inner(
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut params = [0usize; 39];
+        let mut params = [0usize; 40];
         params[0] = inputs[0].0.as_ptr() as usize;
         params[1] = in_c;
         params[2] = h;
@@ -2131,14 +2216,19 @@ fn csp_block_gpu_inner(
             params[off + 4] = b2.weight.scales_slice().as_ptr() as usize;
             params[off + 5] = b2.bias.as_ptr() as usize;
         }
-        let mut output = uninit_output(proj_out_c * spatial);
+        let final_held = hold_raw && projection.is_none();
+        let mut output = uninit_output(if final_held { 0 } else { proj_out_c * spatial });
         let mut raw_output = if projection.is_some() && keep_raw {
             Some(uninit_output(out_c * spatial))
         } else {
             None
         };
         let mut raw_handle = 0i32;
-        params[29] = output.as_mut_ptr() as usize;
+        params[29] = if final_held {
+            0
+        } else {
+            output.as_mut_ptr() as usize
+        };
         if inputs.len() == 2 {
             params[30] = inputs[1].0.as_ptr() as usize;
             params[31] = inputs[0].1;
@@ -2151,15 +2241,23 @@ fn csp_block_gpu_inner(
             params[34] = p.weight.scales_slice().as_ptr() as usize;
             params[35] = p.bias.as_ptr() as usize;
             params[36] = proj_out_c;
-            if hold_raw {
-                params[37] = 1;
-                params[38] = (&mut raw_handle as *mut i32) as usize;
-            }
+        }
+        if hold_raw {
+            params[37] = 1;
+            params[38] = (&mut raw_handle as *mut i32) as usize;
+        }
+        if input_a_handle > 0 {
+            params[39] = input_a_handle as usize;
         }
         let ok = unsafe { tl_webgl2_csp_block(params.as_ptr()) };
         if ok == 1 {
             let raw = raw_output.take().map(|buf| unsafe { assume_written(buf) });
-            return Some((unsafe { assume_written(output) }, raw, raw_handle));
+            let out = if final_held {
+                Vec::new()
+            } else {
+                unsafe { assume_written(output) }
+            };
+            return Some((out, raw, raw_handle));
         }
     }
     let _ = (
@@ -2172,6 +2270,7 @@ fn csp_block_gpu_inner(
         projection,
         keep_raw,
         hold_raw,
+        input_a_handle,
     );
     None
 }
@@ -3161,6 +3260,76 @@ impl Conv2d {
         }
     }
 
+    pub fn forward_conv1x1_hold(
+        &self,
+        input: &[f32],
+        h: usize,
+        w: usize,
+        activation: usize,
+        input_handle: i32,
+    ) -> Option<(Vec<f32>, i32)> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let out_c = self.out_channels();
+            let in_c = self.in_per_group;
+            let spatial = h * w;
+            if self.groups != 1
+                || self.kh != 1
+                || self.kw != 1
+                || self.stride_h != 1
+                || self.stride_w != 1
+                || self.pad_h != 0
+                || self.pad_w != 0
+                || self.dil_h != 1
+                || self.dil_w != 1
+                || in_c != self.in_channels()
+                || in_c == 0
+                || out_c == 0
+                || in_c % 4 != 0
+                || out_c % 4 != 0
+                || spatial == 0
+                || (input_handle <= 0 && input.len() != in_c * spatial)
+            {
+                return None;
+            }
+            if unsafe { tl_webgl2_available() } == 0 {
+                return None;
+            }
+            let mut output = uninit_output(out_c * spatial);
+            let mut handle = 0i32;
+            let ok = unsafe {
+                tl_webgl2_conv1x1(
+                    if input_handle > 0 {
+                        std::ptr::null()
+                    } else {
+                        input.as_ptr()
+                    },
+                    in_c,
+                    spatial,
+                    self.weight.raw_data().as_ptr(),
+                    self.weight.scales_slice().as_ptr(),
+                    self.bias.as_ptr(),
+                    out_c,
+                    output.as_mut_ptr() as *mut f32,
+                    activation,
+                    input_handle,
+                    1,
+                    &mut handle,
+                )
+            };
+            return if ok == 1 && handle > 0 {
+                Some((unsafe { assume_written(output) }, handle))
+            } else {
+                None
+            };
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (input, h, w, activation, input_handle);
+            None
+        }
+    }
+
     #[cfg(target_arch = "wasm32")]
     fn forward_webgl2(
         &self,
@@ -3262,6 +3431,9 @@ impl Conv2d {
                     out_c,
                     output.as_mut_ptr() as *mut f32,
                     activation,
+                    0,
+                    0,
+                    std::ptr::null_mut(),
                 )
             };
             return if ok == 1 {
@@ -4181,6 +4353,51 @@ pub fn softmax_row(row: &mut [f32]) {
     let inv = 1.0 / sum;
     for v in row.iter_mut() {
         *v *= inv;
+    }
+}
+
+pub fn upsample2x_gpu(input_handle: i32, in_c: usize, in_h: usize, in_w: usize) -> Option<i32> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if input_handle <= 0 || in_c == 0 || in_h == 0 || in_w == 0 {
+            return None;
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        let mut handle = 0i32;
+        let ok = unsafe { tl_webgl2_upsample2x(input_handle, in_c, in_h, in_w, &mut handle) };
+        if ok == 1 && handle > 0 {
+            Some(handle)
+        } else {
+            None
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (input_handle, in_c, in_h, in_w);
+        None
+    }
+}
+
+pub fn read_pinned_gpu(handle: i32, len: usize) -> Option<Vec<f32>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if handle <= 0 || len == 0 {
+            return None;
+        }
+        let mut output = uninit_output(len);
+        let ok = unsafe { tl_webgl2_read_pinned(handle, output.as_mut_ptr() as *mut f32) };
+        if ok == 1 {
+            Some(unsafe { assume_written(output) })
+        } else {
+            None
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (handle, len);
+        None
     }
 }
 
