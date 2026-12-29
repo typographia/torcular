@@ -3935,13 +3935,24 @@ export function createWebGL2Backend(options = {}) {
       return 0;
     }
     const gl = state.gl;
-    const P = new Uint32Array(state.memory.buffer, paramsPtr, 55);
+    const P = new Uint32Array(state.memory.buffer, paramsPtr, 56);
     const outPtr = P[50];
     const projW = P[51];
     const projS = P[52];
     const projB = P[53];
     const projOutC = P[54];
-    const res = backboneDwPass(P, null);
+    const inputHandle = P[55];
+    let inputOverride = null;
+    if (inputHandle) {
+      const wNb = Math.ceil((P[3] * P[4]) / 4);
+      const pin = state.pinned.get(inputHandle);
+      if (!pin || pin.matrixW !== wNb || pin.matrixC !== P[1]) {
+        state.stats.fallback += 1;
+        return 0;
+      }
+      inputOverride = pin.tex;
+    }
+    const res = backboneDwPass(P, inputOverride);
     if (!res) {
       state.stats.fallback += 1;
       state.stats.errors += 1;
@@ -4075,7 +4086,7 @@ export function createWebGL2Backend(options = {}) {
     const extra = new Uint32Array(
       state.memory.buffer,
       paramsPtr + (2 + count * 51) * 4,
-      8,
+      11,
     );
     const dwW = extra[0];
     const dwS = extra[1];
@@ -4085,7 +4096,22 @@ export function createWebGL2Backend(options = {}) {
     const projS = extra[5];
     const projB = extra[6];
     const projOutC = extra[7];
+    const inputHandle = extra[8];
+    const holdOut = extra[9] !== 0;
+    const handleOutPtr = extra[10];
+    let inputPinTex = null;
+    if (inputHandle) {
+      const PB0 = new Uint32Array(state.memory.buffer, paramsPtr + 2 * 4, 51);
+      const wNb = Math.ceil((PB0[3] * PB0[4]) / 4);
+      const pin = state.pinned.get(inputHandle);
+      if (!pin || pin.matrixW !== wNb || pin.matrixC !== PB0[1]) {
+        state.stats.fallback += 1;
+        return 0;
+      }
+      inputPinTex = pin.tex;
+    }
     let curTex = null;
+    let curFromPin = false;
     let curW = 0;
     let curC = 0;
     let curSpatial = 0;
@@ -4101,6 +4127,10 @@ export function createWebGL2Backend(options = {}) {
     let attProj = null;
     let projMat = null;
     try {
+      if (inputPinTex) {
+        curTex = inputPinTex;
+        curFromPin = true;
+      }
       for (let b = 0; b < count; b += 1) {
         const off = paramsPtr + (2 + b * 51) * 4;
         const PB = new Uint32Array(state.memory.buffer, off, 51);
@@ -4110,13 +4140,14 @@ export function createWebGL2Backend(options = {}) {
         }
         const res = backboneDwPass(PB, curTex);
         if (!res) {
-          if (curTex) releaseTarget(curW, curC, curTex);
+          if (curTex && !curFromPin) releaseTarget(curW, curC, curTex);
           state.stats.fallback += 1;
           state.stats.errors += 1;
           return 0;
         }
-        if (curTex) releaseTarget(curW, curC, curTex);
+        if (curTex && !curFromPin) releaseTarget(curW, curC, curTex);
         curTex = res.outMat;
+        curFromPin = false;
         curW = res.wN;
         curC = res.outC;
         curSpatial = res.spatial;
@@ -4318,12 +4349,26 @@ export function createWebGL2Backend(options = {}) {
         }
         gl.viewport(0, 0, wNd, curC);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
-        readMatrixOut(dwOutTex, wNd, curC, outSpatial, outPtr);
+        if (holdOut && handleOutPtr) {
+          const handle = state.pinSeq + 1;
+          state.pinSeq = handle;
+          state.pinned.set(handle, {
+            tex: dwOutTex,
+            tokens: curC,
+            cols: wNd,
+            matrixW: wNd,
+            matrixC: curC,
+          });
+          new Int32Array(state.memory.buffer, handleOutPtr, 1)[0] = handle;
+          dwOutTex = null;
+        } else {
+          readMatrixOut(dwOutTex, wNd, curC, outSpatial, outPtr);
+        }
         releaseTarget(pixW, fullAtlasH, fullAtlas);
         fullAtlas = null;
         for (const tex of attDw) releaseTarget(attDwW, attDwCG, tex);
         attDw = null;
-        releaseTarget(dwOutW, curC, dwOutTex);
+        if (dwOutTex) releaseTarget(dwOutW, curC, dwOutTex);
         dwOutTex = null;
         if (projMat) releaseTarget(curW, projOutC, projMat);
         projMat = null;
@@ -4334,14 +4379,14 @@ export function createWebGL2Backend(options = {}) {
       } else {
         readMatrixOut(curTex, curW, curC, curSpatial, outPtr);
       }
-      releaseTarget(curW, curC, curTex);
+      if (curTex && !curFromPin) releaseTarget(curW, curC, curTex);
       curTex = null;
       state.stats.ok += 1;
       state.stats.okD2 += count;
       state.stats.msD2 += performance.now() - t0;
       return 1;
     } catch (error) {
-      if (curTex) releaseTarget(curW, curC, curTex);
+      if (curTex && !curFromPin) releaseTarget(curW, curC, curTex);
       if (fullAtlas) releaseTarget(2048, fullAtlasH, fullAtlas);
       if (attDw) {
         for (const tex of attDw) releaseTarget(attDwW, attDwCG, tex);
@@ -4373,7 +4418,7 @@ export function createWebGL2Backend(options = {}) {
       state.stats.fallback += 1;
       return 0;
     }
-    const P = new Uint32Array(state.memory.buffer, paramsPtr, 41);
+    const P = new Uint32Array(state.memory.buffer, paramsPtr, 43);
     const inputPtr = P[0];
     const inC = P[1];
     const layerOut = P[2];
@@ -4391,6 +4436,8 @@ export function createWebGL2Backend(options = {}) {
     const projB = P[38];
     const projOutC = P[39];
     const inputHandle = P[40];
+    const holdOut = P[41] !== 0;
+    const handleOutPtr = P[42];
     const spatial = inH * inW;
     if (
       inC <= 0 ||
@@ -4822,20 +4869,34 @@ export function createWebGL2Backend(options = {}) {
         gl.bindTexture(gl.TEXTURE_2D, attDw[3]);
         gl.viewport(0, 0, wNd, outC);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
-        gl.readBuffer(gl.COLOR_ATTACHMENT0);
-        const outView = new Float32Array(state.memory.buffer, outPtr, outC * outSpatial);
-        const dwPadded = wNd * 4;
-        if (dwPadded === outSpatial) {
-          gl.readPixels(0, 0, wNd, outC, gl.RGBA, gl.FLOAT, outView);
+        if (holdOut && handleOutPtr) {
+          const handle = state.pinSeq + 1;
+          state.pinSeq = handle;
+          state.pinned.set(handle, {
+            tex: dwOutTex,
+            tokens: outC,
+            cols: wNd,
+            matrixW: wNd,
+            matrixC: outC,
+          });
+          new Int32Array(state.memory.buffer, handleOutPtr, 1)[0] = handle;
+          dwOutTex = null;
         } else {
-          const tmp = acquireTmp(outC * dwPadded);
-          gl.readPixels(0, 0, wNd, outC, gl.RGBA, gl.FLOAT, tmp);
-          for (let oc = 0; oc < outC; oc += 1) {
-            outView.set(
-              tmp.subarray(oc * dwPadded, oc * dwPadded + outSpatial),
-              oc * outSpatial,
-            );
+          gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+          gl.readBuffer(gl.COLOR_ATTACHMENT0);
+          const outView = new Float32Array(state.memory.buffer, outPtr, outC * outSpatial);
+          const dwPadded = wNd * 4;
+          if (dwPadded === outSpatial) {
+            gl.readPixels(0, 0, wNd, outC, gl.RGBA, gl.FLOAT, outView);
+          } else {
+            const tmp = acquireTmp(outC * dwPadded);
+            gl.readPixels(0, 0, wNd, outC, gl.RGBA, gl.FLOAT, tmp);
+            for (let oc = 0; oc < outC; oc += 1) {
+              outView.set(
+                tmp.subarray(oc * dwPadded, oc * dwPadded + outSpatial),
+                oc * outSpatial,
+              );
+            }
           }
         }
       } else if (projW) {

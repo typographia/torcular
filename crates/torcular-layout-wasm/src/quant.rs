@@ -1239,7 +1239,8 @@ fn backbone_block_gpu_inner(
     want_full: bool,
     projection: Option<&Conv2d>,
     input_tex: i32,
-) -> Option<(Vec<f32>, Option<Vec<f32>>)> {
+    hold: bool,
+) -> Option<(Vec<f32>, Option<Vec<f32>>, i32)> {
     #[cfg(target_arch = "wasm32")]
     {
         if layers.len() != 6 {
@@ -1363,7 +1364,7 @@ fn backbone_block_gpu_inner(
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut params = [0usize; 41];
+        let mut params = [0usize; 43];
         params[0] = input.as_ptr() as usize;
         params[1] = in_c;
         params[2] = layer_out;
@@ -1397,6 +1398,11 @@ fn backbone_block_gpu_inner(
         if input_tex > 0 {
             params[40] = input_tex as usize;
         }
+        let mut handle_out = 0i32;
+        if hold {
+            params[41] = 1;
+            params[42] = &mut handle_out as *mut i32 as usize;
+        }
         let mut output = uninit_output(out_c * out_h * out_w);
         params[31] = output.as_mut_ptr() as usize;
         let mut full_output = if want_full {
@@ -1409,11 +1415,14 @@ fn backbone_block_gpu_inner(
         let ok = unsafe { tl_webgl2_backbone_block(params.as_ptr()) };
         if ok == 1 {
             let full = full_output.take().map(|buf| unsafe { assume_written(buf) });
-            return Some((unsafe { assume_written(output) }, full));
+            if handle_out > 0 {
+                return Some((Vec::new(), full, handle_out));
+            }
+            return Some((unsafe { assume_written(output) }, full, 0));
         }
     }
     let _ = (
-        layers, agg0, agg1, input, in_c, h, w, downsample, want_full, projection, input_tex,
+        layers, agg0, agg1, input, in_c, h, w, downsample, want_full, projection, input_tex, hold,
     );
     None
 }
@@ -1429,11 +1438,12 @@ pub fn backbone_block_gpu(
     w: usize,
     downsample: Option<&Conv2d>,
     input_tex: i32,
-) -> Option<Vec<f32>> {
+    hold: bool,
+) -> Option<(Vec<f32>, i32)> {
     backbone_block_gpu_inner(
-        layers, agg0, agg1, input, in_c, h, w, downsample, false, None, input_tex,
+        layers, agg0, agg1, input, in_c, h, w, downsample, false, None, input_tex, hold,
     )
-    .map(|(down, _)| down)
+    .map(|(down, _, handle)| (down, handle))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1447,7 +1457,9 @@ pub fn backbone_block_gpu_dual(
     w: usize,
     downsample: &Conv2d,
     projection: Option<&Conv2d>,
-) -> Option<(Vec<f32>, Vec<f32>)> {
+    input_tex: i32,
+    hold: bool,
+) -> Option<(Vec<f32>, Vec<f32>, i32)> {
     backbone_block_gpu_inner(
         layers,
         agg0,
@@ -1459,9 +1471,10 @@ pub fn backbone_block_gpu_dual(
         Some(downsample),
         true,
         projection,
-        0,
+        input_tex,
+        hold,
     )
-    .map(|(down, full)| (down, full.unwrap_or_default()))
+    .map(|(down, full, handle)| (down, full.unwrap_or_default(), handle))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1475,6 +1488,7 @@ pub fn backbone_dw_block_gpu(
     w: usize,
     residual: bool,
     projection: Option<&Conv2d>,
+    input_tex: i32,
 ) -> Option<Vec<f32>> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -1482,7 +1496,11 @@ pub fn backbone_dw_block_gpu(
             return None;
         }
         let spatial = h * w;
-        if spatial == 0 || in_c == 0 || in_c % 4 != 0 || input.len() != in_c * spatial {
+        if spatial == 0
+            || in_c == 0
+            || in_c % 4 != 0
+            || (input_tex <= 0 && input.len() != in_c * spatial)
+        {
             return None;
         }
         let layer_out = layers[0].0.out_channels();
@@ -1577,7 +1595,7 @@ pub fn backbone_dw_block_gpu(
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut params = [0usize; 55];
+        let mut params = [0usize; 56];
         params[0] = input.as_ptr() as usize;
         params[1] = in_c;
         params[2] = layer_out;
@@ -1607,6 +1625,9 @@ pub fn backbone_dw_block_gpu(
             params[53] = p.bias.as_ptr() as usize;
             params[54] = proj_out_c;
         }
+        if input_tex > 0 {
+            params[55] = input_tex as usize;
+        }
         let mut output = uninit_output(proj_out_c * spatial);
         params[50] = output.as_mut_ptr() as usize;
         let ok = unsafe { tl_webgl2_backbone_dw_block(params.as_ptr()) };
@@ -1614,7 +1635,9 @@ pub fn backbone_dw_block_gpu(
             return Some(unsafe { assume_written(output) });
         }
     }
-    let _ = (layers, agg0, agg1, input, in_c, h, w, residual, projection);
+    let _ = (
+        layers, agg0, agg1, input, in_c, h, w, residual, projection, input_tex,
+    );
     None
 }
 
@@ -1707,14 +1730,16 @@ pub fn backbone_dw_chain_gpu(
     downsample: Option<&Conv2d>,
     want_full: bool,
     projection: Option<&Conv2d>,
-) -> Option<(Vec<f32>, Option<Vec<f32>>)> {
+    input_tex: i32,
+    hold: bool,
+) -> Option<(Vec<f32>, Option<Vec<f32>>, i32)> {
     #[cfg(target_arch = "wasm32")]
     {
         let spatial = h * w;
         if blocks.is_empty() || blocks.len() > 8 || spatial == 0 || in_c == 0 {
             return None;
         }
-        if input.len() != in_c.saturating_mul(spatial) {
+        if input_tex <= 0 && input.len() != in_c.saturating_mul(spatial) {
             return None;
         }
         let mut layouts = Vec::with_capacity(blocks.len());
@@ -1803,7 +1828,8 @@ pub fn backbone_dw_chain_gpu(
         };
         let n = blocks.len();
         let extra_base = 2 + n * 51;
-        let mut flat = vec![0usize; extra_base + 8];
+        let mut flat = vec![0usize; extra_base + 11];
+        let mut handle_out = 0i32;
         flat[0] = n;
         flat[1] = output.as_mut_ptr() as usize;
         let mut expected = in_c;
@@ -1850,13 +1876,25 @@ pub fn backbone_dw_chain_gpu(
         if let Some(full) = full_output.as_mut() {
             flat[extra_base + 3] = full.as_mut_ptr() as usize;
         }
+        if input_tex > 0 {
+            flat[extra_base + 8] = input_tex as usize;
+        }
+        if hold {
+            flat[extra_base + 9] = 1;
+            flat[extra_base + 10] = &mut handle_out as *mut i32 as usize;
+        }
         let ok = unsafe { tl_webgl2_backbone_dw_chain(flat.as_ptr()) };
         if ok == 1 {
             let full = full_output.take().map(|buf| unsafe { assume_written(buf) });
-            return Some((unsafe { assume_written(output) }, full));
+            if handle_out > 0 {
+                return Some((Vec::new(), full, handle_out));
+            }
+            return Some((unsafe { assume_written(output) }, full, 0));
         }
     }
-    let _ = (blocks, input, in_c, h, w, downsample, want_full, projection);
+    let _ = (
+        blocks, input, in_c, h, w, downsample, want_full, projection, input_tex, hold,
+    );
     None
 }
 

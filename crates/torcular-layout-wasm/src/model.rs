@@ -423,30 +423,20 @@ impl LayoutModel {
 
     pub fn forward_model_sized(&self, input: &[f32], input_size: usize) -> ModelForward {
         debug_assert_eq!(input.len(), 3 * input_size * input_size);
-        let hold_stems = matches!(
-            self.backbone_stages.first(),
-            Some(stage)
-                if stage.downsample.is_none()
-                    && stage.blocks.len() == 1
-                    && !stage.blocks[0].residual
-                    && stage.blocks[0].layers.len() == 6
-                    && stage.blocks[0].layers.iter().all(|layer| layer.conv2.is_none())
-        );
-        let (s4, mut channels, mut height, mut width, mut pending_input) =
-            if let Some((out, handle)) = stems_gpu(
-                &self.stem1,
-                &self.stem2a,
-                &self.stem2b,
-                &self.stem3,
-                &self.stem4,
-                input,
-                input_size,
-                hold_stems,
-            ) {
-                let h3 = input_size / 4;
-                (out, self.stem4.out_channels(), h3, h3, handle)
-            } else {
-                let (s4, c, h, w) = stems_cpu(
+        let feature_maps = if let Some(fm) = self.backbone_chained(input, input_size) {
+            fm
+        } else {
+            let hold_stems = matches!(
+                self.backbone_stages.first(),
+                Some(stage)
+                    if stage.downsample.is_none()
+                        && stage.blocks.len() == 1
+                        && !stage.blocks[0].residual
+                        && stage.blocks[0].layers.len() == 6
+                        && stage.blocks[0].layers.iter().all(|layer| layer.conv2.is_none())
+            );
+            let (s4, mut channels, mut height, mut width, mut pending_input) =
+                if let Some((out, handle)) = stems_gpu(
                     &self.stem1,
                     &self.stem2a,
                     &self.stem2b,
@@ -454,118 +444,164 @@ impl LayoutModel {
                     &self.stem4,
                     input,
                     input_size,
-                );
-                (s4, c, h, w, 0)
-            };
-        let mut x = s4;
-        let mut feature_maps: Vec<(Vec<f32>, usize, usize, usize, bool)> = Vec::new();
-        let mut skip_downsample_stage: Option<usize> = None;
-        let mut stage_feature_override: Option<(Vec<f32>, usize, usize, usize, bool)> = None;
-        for (s, stage) in self.backbone_stages.iter().enumerate() {
-            if let Some(downsample) = &stage.downsample {
-                if skip_downsample_stage == Some(s) {
-                    skip_downsample_stage = None;
+                    hold_stems,
+                ) {
+                    let h3 = input_size / 4;
+                    (out, self.stem4.out_channels(), h3, h3, handle)
                 } else {
-                    x = downsample.forward(&x, channels, height, width);
-                    channels = downsample.out_channels();
-                    let (nh, nw) = downsample.out_size(height, width);
-                    height = nh;
-                    width = nw;
-                }
-            }
-            let mut dw_chained = false;
-            if stage.blocks.len() > 1
-                && stage
-                    .blocks
-                    .iter()
-                    .all(|b| b.layers.len() == 6 && b.layers.iter().all(|l| l.conv2.is_some()))
-            {
-                let mut refs = Vec::with_capacity(stage.blocks.len());
-                for block in &stage.blocks {
-                    let l = &block.layers;
-                    refs.push(DwBlockRef {
-                        layers: [
-                            (&l[0].conv1, l[0].conv2.as_ref().unwrap()),
-                            (&l[1].conv1, l[1].conv2.as_ref().unwrap()),
-                            (&l[2].conv1, l[2].conv2.as_ref().unwrap()),
-                            (&l[3].conv1, l[3].conv2.as_ref().unwrap()),
-                            (&l[4].conv1, l[4].conv2.as_ref().unwrap()),
-                            (&l[5].conv1, l[5].conv2.as_ref().unwrap()),
-                        ],
-                        agg0: &block.agg0,
-                        agg1: &block.agg1,
-                        residual: block.residual,
-                    });
-                }
-                let next_downsample = self
-                    .backbone_stages
-                    .get(s + 1)
-                    .and_then(|st| st.downsample.as_ref());
-                if let Some(ds) = next_downsample {
-                    let proj = if s >= 1 {
-                        Some(&self.encoder_input_proj[s - 1])
+                    let (s4, c, h, w) = stems_cpu(
+                        &self.stem1,
+                        &self.stem2a,
+                        &self.stem2b,
+                        &self.stem3,
+                        &self.stem4,
+                        input,
+                        input_size,
+                    );
+                    (s4, c, h, w, 0)
+                };
+            let mut x = s4;
+            let mut feature_maps: Vec<(Vec<f32>, usize, usize, usize, bool)> = Vec::new();
+            let mut skip_downsample_stage: Option<usize> = None;
+            let mut stage_feature_override: Option<(Vec<f32>, usize, usize, usize, bool)> = None;
+            for (s, stage) in self.backbone_stages.iter().enumerate() {
+                if let Some(downsample) = &stage.downsample {
+                    if skip_downsample_stage == Some(s) {
+                        skip_downsample_stage = None;
                     } else {
-                        None
-                    };
-                    if let Some((down, full)) = backbone_dw_chain_gpu(
-                        &refs,
-                        &x,
-                        channels,
-                        height,
-                        width,
-                        Some(ds),
-                        s >= 1,
-                        proj,
-                    ) {
-                        let fc = refs.last().unwrap().agg1.out_channels();
-                        let fh = height;
-                        let fw = width;
-                        let (nh, nw) = ds.out_size(height, width);
-                        x = down;
-                        channels = fc;
+                        x = downsample.forward(&x, channels, height, width);
+                        channels = downsample.out_channels();
+                        let (nh, nw) = downsample.out_size(height, width);
                         height = nh;
                         width = nw;
-                        skip_downsample_stage = Some(s + 1);
-                        if s >= 1 {
-                            let full_c = proj.map(|p| p.out_channels()).unwrap_or(fc);
-                            stage_feature_override =
-                                Some((full.unwrap_or_default(), full_c, fh, fw, proj.is_some()));
-                        }
-                        dw_chained = true;
                     }
-                } else if let Some((out, _)) =
-                    backbone_dw_chain_gpu(&refs, &x, channels, height, width, None, false, None)
-                {
-                    x = out;
-                    channels = refs.last().unwrap().agg1.out_channels();
-                    dw_chained = true;
                 }
-            }
-            if !dw_chained {
-                for (bi, block) in stage.blocks.iter().enumerate() {
-                    if !block.residual
-                        && block.layers.len() == 6
-                        && block.layers.iter().all(|layer| layer.conv2.is_none())
-                    {
-                        let layers = [
-                            &block.layers[0].conv1,
-                            &block.layers[1].conv1,
-                            &block.layers[2].conv1,
-                            &block.layers[3].conv1,
-                            &block.layers[4].conv1,
-                            &block.layers[5].conv1,
-                        ];
-                        let next_downsample = if stage.blocks.len() == 1 {
-                            self.backbone_stages
-                                .get(s + 1)
-                                .and_then(|st| st.downsample.as_ref())
+                let mut dw_chained = false;
+                if stage.blocks.len() > 1
+                    && stage
+                        .blocks
+                        .iter()
+                        .all(|b| b.layers.len() == 6 && b.layers.iter().all(|l| l.conv2.is_some()))
+                {
+                    let mut refs = Vec::with_capacity(stage.blocks.len());
+                    for block in &stage.blocks {
+                        let l = &block.layers;
+                        refs.push(DwBlockRef {
+                            layers: [
+                                (&l[0].conv1, l[0].conv2.as_ref().unwrap()),
+                                (&l[1].conv1, l[1].conv2.as_ref().unwrap()),
+                                (&l[2].conv1, l[2].conv2.as_ref().unwrap()),
+                                (&l[3].conv1, l[3].conv2.as_ref().unwrap()),
+                                (&l[4].conv1, l[4].conv2.as_ref().unwrap()),
+                                (&l[5].conv1, l[5].conv2.as_ref().unwrap()),
+                            ],
+                            agg0: &block.agg0,
+                            agg1: &block.agg1,
+                            residual: block.residual,
+                        });
+                    }
+                    let next_downsample = self
+                        .backbone_stages
+                        .get(s + 1)
+                        .and_then(|st| st.downsample.as_ref());
+                    if let Some(ds) = next_downsample {
+                        let proj = if s >= 1 {
+                            Some(&self.encoder_input_proj[s - 1])
                         } else {
                             None
                         };
-                        if let Some(ds) = next_downsample {
+                        if let Some((down, full, _)) = backbone_dw_chain_gpu(
+                            &refs,
+                            &x,
+                            channels,
+                            height,
+                            width,
+                            Some(ds),
+                            s >= 1,
+                            proj,
+                            0,
+                            false,
+                        ) {
+                            let fc = refs.last().unwrap().agg1.out_channels();
+                            let fh = height;
+                            let fw = width;
+                            let (nh, nw) = ds.out_size(height, width);
+                            x = down;
+                            channels = fc;
+                            height = nh;
+                            width = nw;
+                            skip_downsample_stage = Some(s + 1);
                             if s >= 1 {
-                                let proj = &self.encoder_input_proj[s - 1];
-                                if let Some((down, full)) = backbone_block_gpu_dual(
+                                let full_c = proj.map(|p| p.out_channels()).unwrap_or(fc);
+                                stage_feature_override = Some((
+                                    full.unwrap_or_default(),
+                                    full_c,
+                                    fh,
+                                    fw,
+                                    proj.is_some(),
+                                ));
+                            }
+                            dw_chained = true;
+                        }
+                    } else if let Some((out, _, _)) = backbone_dw_chain_gpu(
+                        &refs, &x, channels, height, width, None, false, None, 0, false,
+                    ) {
+                        x = out;
+                        channels = refs.last().unwrap().agg1.out_channels();
+                        dw_chained = true;
+                    }
+                }
+                if !dw_chained {
+                    for (bi, block) in stage.blocks.iter().enumerate() {
+                        if !block.residual
+                            && block.layers.len() == 6
+                            && block.layers.iter().all(|layer| layer.conv2.is_none())
+                        {
+                            let layers = [
+                                &block.layers[0].conv1,
+                                &block.layers[1].conv1,
+                                &block.layers[2].conv1,
+                                &block.layers[3].conv1,
+                                &block.layers[4].conv1,
+                                &block.layers[5].conv1,
+                            ];
+                            let next_downsample = if stage.blocks.len() == 1 {
+                                self.backbone_stages
+                                    .get(s + 1)
+                                    .and_then(|st| st.downsample.as_ref())
+                            } else {
+                                None
+                            };
+                            if let Some(ds) = next_downsample {
+                                if s >= 1 {
+                                    let proj = &self.encoder_input_proj[s - 1];
+                                    if let Some((down, full, _)) = backbone_block_gpu_dual(
+                                        &layers,
+                                        &block.agg0,
+                                        &block.agg1,
+                                        &x,
+                                        channels,
+                                        height,
+                                        width,
+                                        ds,
+                                        Some(proj),
+                                        0,
+                                        false,
+                                    ) {
+                                        let fc = block.agg1.out_channels();
+                                        let fh = height;
+                                        let fw = width;
+                                        let (nh, nw) = ds.out_size(height, width);
+                                        x = down;
+                                        channels = fc;
+                                        height = nh;
+                                        width = nw;
+                                        skip_downsample_stage = Some(s + 1);
+                                        stage_feature_override =
+                                            Some((full, proj.out_channels(), fh, fw, true));
+                                        continue;
+                                    }
+                                } else if let Some((out, _)) = backbone_block_gpu(
                                     &layers,
                                     &block.agg0,
                                     &block.agg1,
@@ -573,23 +609,41 @@ impl LayoutModel {
                                     channels,
                                     height,
                                     width,
-                                    ds,
-                                    Some(proj),
+                                    Some(ds),
+                                    pending_input,
+                                    false,
                                 ) {
-                                    let fc = block.agg1.out_channels();
-                                    let fh = height;
-                                    let fw = width;
+                                    if pending_input > 0 {
+                                        unpin_encoder_matrix(pending_input);
+                                        pending_input = 0;
+                                    }
+                                    x = out;
+                                    channels = block.agg1.out_channels();
                                     let (nh, nw) = ds.out_size(height, width);
-                                    x = down;
-                                    channels = fc;
                                     height = nh;
                                     width = nw;
                                     skip_downsample_stage = Some(s + 1);
-                                    stage_feature_override =
-                                        Some((full, proj.out_channels(), fh, fw, true));
                                     continue;
                                 }
-                            } else if let Some(out) = backbone_block_gpu(
+                            }
+                            if pending_input > 0 {
+                                unpin_encoder_matrix(pending_input);
+                                pending_input = 0;
+                                let (s4, c, h, w) = stems_cpu(
+                                    &self.stem1,
+                                    &self.stem2a,
+                                    &self.stem2b,
+                                    &self.stem3,
+                                    &self.stem4,
+                                    input,
+                                    input_size,
+                                );
+                                x = s4;
+                                channels = c;
+                                height = h;
+                                width = w;
+                            }
+                            if let Some((out, _)) = backbone_block_gpu(
                                 &layers,
                                 &block.agg0,
                                 &block.agg1,
@@ -597,161 +651,133 @@ impl LayoutModel {
                                 channels,
                                 height,
                                 width,
-                                Some(ds),
-                                pending_input,
+                                None,
+                                0,
+                                false,
                             ) {
-                                if pending_input > 0 {
-                                    unpin_encoder_matrix(pending_input);
-                                    pending_input = 0;
-                                }
                                 x = out;
                                 channels = block.agg1.out_channels();
-                                let (nh, nw) = ds.out_size(height, width);
-                                height = nh;
-                                width = nw;
-                                skip_downsample_stage = Some(s + 1);
                                 continue;
                             }
                         }
-                        if pending_input > 0 {
-                            unpin_encoder_matrix(pending_input);
-                            pending_input = 0;
-                            let (s4, c, h, w) = stems_cpu(
-                                &self.stem1,
-                                &self.stem2a,
-                                &self.stem2b,
-                                &self.stem3,
-                                &self.stem4,
-                                input,
-                                input_size,
-                            );
-                            x = s4;
-                            channels = c;
-                            height = h;
-                            width = w;
-                        }
-                        if let Some(out) = backbone_block_gpu(
-                            &layers,
-                            &block.agg0,
-                            &block.agg1,
-                            &x,
-                            channels,
-                            height,
-                            width,
-                            None,
-                            0,
-                        ) {
-                            x = out;
-                            channels = block.agg1.out_channels();
-                            continue;
-                        }
-                    }
-                    {
-                        if let [l0, l1, l2, l3, l4, l5] = &block.layers[..] {
-                            if let (Some(d0), Some(d1), Some(d2), Some(d3), Some(d4), Some(d5)) = (
-                                &l0.conv2, &l1.conv2, &l2.conv2, &l3.conv2, &l4.conv2, &l5.conv2,
-                            ) {
-                                let layers = [
-                                    (&l0.conv1, d0),
-                                    (&l1.conv1, d1),
-                                    (&l2.conv1, d2),
-                                    (&l3.conv1, d3),
-                                    (&l4.conv1, d4),
-                                    (&l5.conv1, d5),
-                                ];
-                                let proj = if s >= 1
-                                    && bi + 1 == stage.blocks.len()
-                                    && s + 1 == self.backbone_stages.len()
-                                {
-                                    Some(&self.encoder_input_proj[s - 1])
-                                } else {
-                                    None
-                                };
-                                if let Some(out) = backbone_dw_block_gpu(
-                                    &layers,
-                                    &block.agg0,
-                                    &block.agg1,
-                                    &x,
-                                    channels,
-                                    height,
-                                    width,
-                                    block.residual,
-                                    proj,
+                        {
+                            if let [l0, l1, l2, l3, l4, l5] = &block.layers[..] {
+                                if let (
+                                    Some(d0),
+                                    Some(d1),
+                                    Some(d2),
+                                    Some(d3),
+                                    Some(d4),
+                                    Some(d5),
+                                ) = (
+                                    &l0.conv2, &l1.conv2, &l2.conv2, &l3.conv2, &l4.conv2,
+                                    &l5.conv2,
                                 ) {
-                                    if let Some(p) = proj {
-                                        stage_feature_override =
-                                            Some((out, p.out_channels(), height, width, true));
+                                    let layers = [
+                                        (&l0.conv1, d0),
+                                        (&l1.conv1, d1),
+                                        (&l2.conv1, d2),
+                                        (&l3.conv1, d3),
+                                        (&l4.conv1, d4),
+                                        (&l5.conv1, d5),
+                                    ];
+                                    let proj = if s >= 1
+                                        && bi + 1 == stage.blocks.len()
+                                        && s + 1 == self.backbone_stages.len()
+                                    {
+                                        Some(&self.encoder_input_proj[s - 1])
                                     } else {
-                                        x = out;
-                                        channels = block.agg1.out_channels();
+                                        None
+                                    };
+                                    if let Some(out) = backbone_dw_block_gpu(
+                                        &layers,
+                                        &block.agg0,
+                                        &block.agg1,
+                                        &x,
+                                        channels,
+                                        height,
+                                        width,
+                                        block.residual,
+                                        proj,
+                                        0,
+                                    ) {
+                                        if let Some(p) = proj {
+                                            stage_feature_override =
+                                                Some((out, p.out_channels(), height, width, true));
+                                        } else {
+                                            x = out;
+                                            channels = block.agg1.out_channels();
+                                        }
+                                        continue;
                                     }
-                                    continue;
                                 }
                             }
                         }
-                    }
-                    let mut segments = vec![x];
-                    for layer in &block.layers {
-                        let out = {
-                            let src = segments.last().unwrap().as_slice();
-                            if let Some(conv2) = &layer.conv2 {
-                                let (out1, c1, _, _) =
-                                    conv_no_act(&layer.conv1, src, channels, height, width);
-                                let (out2, c2, _, _) = conv_relu(conv2, &out1, c1, height, width);
-                                channels = c2;
-                                out2
-                            } else {
-                                let (out, cout, _, _) =
-                                    conv_relu(&layer.conv1, src, channels, height, width);
-                                channels = cout;
-                                out
+                        let mut segments = vec![x];
+                        for layer in &block.layers {
+                            let out = {
+                                let src = segments.last().unwrap().as_slice();
+                                if let Some(conv2) = &layer.conv2 {
+                                    let (out1, c1, _, _) =
+                                        conv_no_act(&layer.conv1, src, channels, height, width);
+                                    let (out2, c2, _, _) =
+                                        conv_relu(conv2, &out1, c1, height, width);
+                                    channels = c2;
+                                    out2
+                                } else {
+                                    let (out, cout, _, _) =
+                                        conv_relu(&layer.conv1, src, channels, height, width);
+                                    channels = cout;
+                                    out
+                                }
+                            };
+                            segments.push(out);
+                        }
+                        let seg_channels: Vec<usize> = segments
+                            .iter()
+                            .map(|s| s.len() / (height * width))
+                            .collect();
+                        let seg_refs: Vec<&[f32]> = segments.iter().map(|s| s.as_slice()).collect();
+                        let concatenated = concat_channels(&seg_refs, &seg_channels, height, width);
+                        let total_channels: usize = seg_channels.iter().sum();
+                        let (mut a1, c1) = match conv1x1_pair_relu(
+                            &block.agg0,
+                            &block.agg1,
+                            &concatenated,
+                            total_channels,
+                            height,
+                            width,
+                        ) {
+                            Some(out) => (out, block.agg1.out_channels()),
+                            None => {
+                                let (a0, c0, _, _) = conv_relu(
+                                    &block.agg0,
+                                    &concatenated,
+                                    total_channels,
+                                    height,
+                                    width,
+                                );
+                                let (a1, c1, _, _) = conv_relu(&block.agg1, &a0, c0, height, width);
+                                (a1, c1)
                             }
                         };
-                        segments.push(out);
-                    }
-                    let seg_channels: Vec<usize> = segments
-                        .iter()
-                        .map(|s| s.len() / (height * width))
-                        .collect();
-                    let seg_refs: Vec<&[f32]> = segments.iter().map(|s| s.as_slice()).collect();
-                    let concatenated = concat_channels(&seg_refs, &seg_channels, height, width);
-                    let total_channels: usize = seg_channels.iter().sum();
-                    let (mut a1, c1) = match conv1x1_pair_relu(
-                        &block.agg0,
-                        &block.agg1,
-                        &concatenated,
-                        total_channels,
-                        height,
-                        width,
-                    ) {
-                        Some(out) => (out, block.agg1.out_channels()),
-                        None => {
-                            let (a0, c0, _, _) = conv_relu(
-                                &block.agg0,
-                                &concatenated,
-                                total_channels,
-                                height,
-                                width,
-                            );
-                            let (a1, c1, _, _) = conv_relu(&block.agg1, &a0, c0, height, width);
-                            (a1, c1)
+                        if block.residual {
+                            add_assign(&mut a1, &segments[0]);
                         }
-                    };
-                    if block.residual {
-                        add_assign(&mut a1, &segments[0]);
+                        x = a1;
+                        channels = c1;
                     }
-                    x = a1;
-                    channels = c1;
+                }
+                if s >= 1 {
+                    if let Some((full, fc, fh, fw, projected)) = stage_feature_override.take() {
+                        feature_maps.push((full, fc, fh, fw, projected));
+                    } else {
+                        feature_maps.push((x.clone(), channels, height, width, false));
+                    }
                 }
             }
-            if s >= 1 {
-                if let Some((full, fc, fh, fw, projected)) = stage_feature_override.take() {
-                    feature_maps.push((full, fc, fh, fw, projected));
-                } else {
-                    feature_maps.push((x.clone(), channels, height, width, false));
-                }
-            }
-        }
+            feature_maps
+        };
         debug_assert_eq!(feature_maps.len(), 3);
 
         let mut maps: Vec<(Vec<f32>, usize, usize, usize)> = Vec::new();
@@ -953,6 +979,203 @@ impl LayoutModel {
             successor_order_logits,
             warp,
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn backbone_chained(
+        &self,
+        input: &[f32],
+        input_size: usize,
+    ) -> Option<Vec<(Vec<f32>, usize, usize, usize, bool)>> {
+        if self.backbone_stages.len() != 4 {
+            return None;
+        }
+        let s0 = &self.backbone_stages[0];
+        let s1 = &self.backbone_stages[1];
+        let s2 = &self.backbone_stages[2];
+        let s3 = &self.backbone_stages[3];
+        if s0.downsample.is_some()
+            || s0.blocks.len() != 1
+            || s1.blocks.len() != 1
+            || s2.blocks.len() != 3
+            || s3.blocks.len() != 1
+        {
+            return None;
+        }
+        let s0b = &s0.blocks[0];
+        let s1b = &s1.blocks[0];
+        if s0b.residual
+            || s0b.layers.len() != 6
+            || !s0b.layers.iter().all(|l| l.conv2.is_none())
+            || s1b.residual
+            || s1b.layers.len() != 6
+            || !s1b.layers.iter().all(|l| l.conv2.is_none())
+        {
+            return None;
+        }
+        for stage in [s2, s3] {
+            for block in &stage.blocks {
+                if block.layers.len() != 6 || !block.layers.iter().all(|l| l.conv2.is_some()) {
+                    return None;
+                }
+            }
+        }
+        let d01 = s1.downsample.as_ref()?;
+        let d12 = s2.downsample.as_ref()?;
+        let d23 = s3.downsample.as_ref()?;
+        let mut pending = 0i32;
+        let result = (|| -> Option<Vec<(Vec<f32>, usize, usize, usize, bool)>> {
+            let (_, h) = stems_gpu(
+                &self.stem1,
+                &self.stem2a,
+                &self.stem2b,
+                &self.stem3,
+                &self.stem4,
+                input,
+                input_size,
+                true,
+            )?;
+            if h <= 0 {
+                return None;
+            }
+            pending = h;
+            let mut channels = self.stem4.out_channels();
+            let mut height = input_size / 4;
+            let mut width = height;
+            let s0_layers: Vec<&Conv2d> = s0b.layers.iter().map(|l| &l.conv1).collect();
+            let (_down, h0) = backbone_block_gpu(
+                &s0_layers,
+                &s0b.agg0,
+                &s0b.agg1,
+                &[],
+                channels,
+                height,
+                width,
+                Some(d01),
+                pending,
+                true,
+            )?;
+            unpin_encoder_matrix(pending);
+            pending = 0;
+            if h0 <= 0 {
+                return None;
+            }
+            pending = h0;
+            channels = s0b.agg1.out_channels();
+            let (nh, nw) = d01.out_size(height, width);
+            height = nh;
+            width = nw;
+            let s1_layers: Vec<&Conv2d> = s1b.layers.iter().map(|l| &l.conv1).collect();
+            let proj0 = &self.encoder_input_proj[0];
+            let fh1 = height;
+            let fw1 = width;
+            let (_down1, full1, h1) = backbone_block_gpu_dual(
+                &s1_layers,
+                &s1b.agg0,
+                &s1b.agg1,
+                &[],
+                channels,
+                height,
+                width,
+                d12,
+                Some(proj0),
+                pending,
+                true,
+            )?;
+            unpin_encoder_matrix(pending);
+            pending = 0;
+            if h1 <= 0 || full1.len() != proj0.out_channels().saturating_mul(fh1 * fw1) {
+                return None;
+            }
+            pending = h1;
+            channels = s1b.agg1.out_channels();
+            let (nh, nw) = d12.out_size(height, width);
+            height = nh;
+            width = nw;
+            let mut feature_maps: Vec<(Vec<f32>, usize, usize, usize, bool)> =
+                Vec::with_capacity(3);
+            feature_maps.push((full1, proj0.out_channels(), fh1, fw1, true));
+            let mut refs2 = Vec::with_capacity(3);
+            for block in &s2.blocks {
+                let l = &block.layers;
+                refs2.push(DwBlockRef {
+                    layers: [
+                        (&l[0].conv1, l[0].conv2.as_ref()?),
+                        (&l[1].conv1, l[1].conv2.as_ref()?),
+                        (&l[2].conv1, l[2].conv2.as_ref()?),
+                        (&l[3].conv1, l[3].conv2.as_ref()?),
+                        (&l[4].conv1, l[4].conv2.as_ref()?),
+                        (&l[5].conv1, l[5].conv2.as_ref()?),
+                    ],
+                    agg0: &block.agg0,
+                    agg1: &block.agg1,
+                    residual: block.residual,
+                });
+            }
+            let proj1 = &self.encoder_input_proj[1];
+            let fh2 = height;
+            let fw2 = width;
+            let (_down2, full2, h2) = backbone_dw_chain_gpu(
+                &refs2,
+                &[],
+                channels,
+                height,
+                width,
+                Some(d23),
+                true,
+                Some(proj1),
+                pending,
+                true,
+            )?;
+            unpin_encoder_matrix(pending);
+            pending = 0;
+            let full2 = full2?;
+            if h2 <= 0 || full2.len() != proj1.out_channels().saturating_mul(fh2 * fw2) {
+                return None;
+            }
+            pending = h2;
+            channels = refs2.last().unwrap().agg1.out_channels();
+            let (nh, nw) = d23.out_size(height, width);
+            height = nh;
+            width = nw;
+            feature_maps.push((full2, proj1.out_channels(), fh2, fw2, true));
+            let b3 = &s3.blocks[0];
+            let l3 = &b3.layers;
+            let layers3 = [
+                (&l3[0].conv1, l3[0].conv2.as_ref()?),
+                (&l3[1].conv1, l3[1].conv2.as_ref()?),
+                (&l3[2].conv1, l3[2].conv2.as_ref()?),
+                (&l3[3].conv1, l3[3].conv2.as_ref()?),
+                (&l3[4].conv1, l3[4].conv2.as_ref()?),
+                (&l3[5].conv1, l3[5].conv2.as_ref()?),
+            ];
+            let proj2 = &self.encoder_input_proj[2];
+            let fh3 = height;
+            let fw3 = width;
+            let out3 = backbone_dw_block_gpu(
+                &layers3,
+                &b3.agg0,
+                &b3.agg1,
+                &[],
+                channels,
+                height,
+                width,
+                b3.residual,
+                Some(proj2),
+                pending,
+            )?;
+            unpin_encoder_matrix(pending);
+            pending = 0;
+            if out3.len() != proj2.out_channels().saturating_mul(fh3 * fw3) {
+                return None;
+            }
+            feature_maps.push((out3, proj2.out_channels(), fh3, fw3, true));
+            Some(feature_maps)
+        })();
+        if result.is_none() && pending > 0 {
+            unpin_encoder_matrix(pending);
+        }
+        result
     }
 }
 
