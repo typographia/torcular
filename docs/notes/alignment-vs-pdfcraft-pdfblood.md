@@ -52,7 +52,7 @@
 - [x] Ghostscript 差分、fuzz、bounded runtime modulo 变体与 64-bit bitshift 语义。
 - [x] Type-4 shading deadline/budget、bounded memory、渲染取消与 cache 优化。
 - [x] 按用户决策退出 ORT-Web / 发行版原生 ORT 通道目标，OCR 与版面模型由宿主按需直连。
-- [x] PP-DocLayoutV4 纯 wasm 独立推理模块：int8/q4 `.tlm` 权重、SIMD/relaxed-SIMD、Winograd 与 1x1 GEMM 加速，单 JSON 请求响应。
+- [x] PP-DocLayoutV4 纯 wasm 独立推理模块：仅 int8 `.tlm`（q4 已废弃）、SIMD/relaxed-SIMD、F(4,3)/F(2,3) Winograd、分块 1x1/stride-2 GEMM 与向量化 attention/Linear，单 JSON 请求响应；warp roll 已对齐。
 
 ## 剩余缺口（未完成）
 ### 渲染、GPU 与 DisplayList

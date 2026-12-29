@@ -71,7 +71,7 @@
 - [x] 完成 PP-DocLayoutV3/native layout-head、DocLayNet 覆盖门禁与 `LayoutAnalysis` 契约。
 - [x] 完成 OCR 外部 provider 接口、GLM-OCR 部署记录与版面/表格/文档结构抽取能力。
 - [x] 按用户决策退出 ORT-Web / 发行版原生 ORT 通道目标，并保留外部 OCR provider 的宿主直连边界。
-- [x] 完成 PP-DocLayoutV4 纯 wasm 推理 crate `torcular-layout-wasm`：int8/q4(group32) `.tlm` 量化格式与导出器、SIMD128/relaxed-SIMD/scalar 后端、Winograd 3x3 与 1x1 GEMM 卷积、单 JSON/协议帧请求（analyze/capabilities/analyze_frame）、JS 客户端与 `detectPage`；800×800 约 12s、320×320 约 2.2s（wasm relaxed-SIMD）。
+- [x] 完成 PP-DocLayoutV4 纯 wasm 推理 crate `torcular-layout-wasm`：仅 int8 `.tlm`（q4 已废弃）与导出器、SIMD128/relaxed-SIMD/scalar 后端、F(4,3)/F(2,3) Winograd 与 1x1 分块 GEMM、stride-2 im2col GEMM、向量化注意力/Linear、单 JSON/协议帧请求（analyze/capabilities/analyze_frame）、JS 客户端与 `detectPage`；warp roll 范围已与参考对齐；800×800 约 10.4s、320×320 约 2.2s（wasm relaxed-SIMD），native AVX2 约 7.3s，单线程 SIMD128 为主要剩余瓶颈。
 
 ### 浏览器、wasm、查看器与 GPU
 - [x] 完成 `torcular-web` 常驻句柄、wasm 绑定、SDK 类型、tile 渲染、缓存/damage API 与 release bundle 门禁。

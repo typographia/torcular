@@ -9,7 +9,7 @@ import numpy as np
 
 DTYPE_F32 = 0
 DTYPE_INT8 = 1
-DTYPE_Q4 = 2
+DTYPE_Q4_DEPRECATED = 2
 
 
 class SafeTensors:
@@ -213,26 +213,13 @@ def quantize(arr, dtype):
     arr = np.asarray(arr, dtype=np.float32)
     if arr.ndim != 2:
         raise ValueError(f"quantized tensor must be 2D, got {arr.shape}")
-    if dtype == DTYPE_INT8:
-        scales = np.max(np.abs(arr), axis=1) / np.float32(127)
-        scales = np.where(scales > 0, scales, np.float32(1.0)).astype(np.float32)
-        q = np.clip(np.rint(arr / scales[:, None]), -127, 127).astype(np.int8)
-        payload = q.tobytes()
-        return payload, scales.tobytes(), q.shape
-    rows, cols = arr.shape
-    groups = (cols + 31) // 32
-    padded_cols = groups * 32
-    padded = np.zeros((rows, padded_cols), dtype=np.float32)
-    padded[:, :cols] = arr
-    grouped = padded.reshape(rows, groups, 32)
-    scales = np.max(np.abs(grouped), axis=2) / np.float32(7)
+    if dtype != DTYPE_INT8:
+        raise ValueError("q4 quantization is deprecated; export with --dtype int8")
+    scales = np.max(np.abs(arr), axis=1) / np.float32(127)
     scales = np.where(scales > 0, scales, np.float32(1.0)).astype(np.float32)
-    q = np.clip(np.rint(grouped / scales[:, :, None]), -7, 7).astype(np.int8)
-    q = q.reshape(rows, padded_cols)
-    low = (q[:, 0::2] & 0x0F).astype(np.uint8)
-    high = (q[:, 1::2] & 0x0F).astype(np.uint8)
-    payload = (low | (high << 4)).tobytes()
-    return payload, scales.tobytes(), (rows, cols)
+    q = np.clip(np.rint(arr / scales[:, None]), -127, 127).astype(np.int8)
+    payload = q.tobytes()
+    return payload, scales.tobytes(), q.shape
 
 
 def write_model(tensors, dst, dtype):
@@ -285,11 +272,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("safetensors")
     ap.add_argument("out")
-    ap.add_argument("--dtype", choices=["int8", "q4"], default="int8")
+    ap.add_argument("--dtype", choices=["int8"], default="int8", help="weight quantization (q4 is deprecated)")
     args = ap.parse_args()
     safe = SafeTensors(args.safetensors)
     ex = build(safe)
-    dtype = DTYPE_INT8 if args.dtype == "int8" else DTYPE_Q4
+    dtype = DTYPE_INT8
     header_len, data_len, count = write_model(ex.tensors, args.out, dtype)
     quant_weights = sum(1 for n, v in ex.tensors.items() if n.endswith(".weight") and np.asarray(v).ndim == 2)
     print(f"wrote {args.out}: {header_len + data_len} bytes ({count} tensors, {quant_weights} quantized {args.dtype})")

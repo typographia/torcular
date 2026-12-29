@@ -1,4 +1,5 @@
 use crate::quant::*;
+use crate::simd::Vec8;
 
 pub const MODEL_SIZE: usize = 800;
 pub const NUM_QUERIES: usize = 300;
@@ -686,7 +687,7 @@ impl DeformHead {
             .map(|x| x.0)
             .unwrap_or(0) as f32;
         let roll = 90.0 * quadrant + 45.0 * pooled[4];
-        let roll = roll.rem_euclid(360.0) - 180.0;
+        let roll = (roll + 180.0).rem_euclid(360.0) - 180.0;
         let conf = quadrants.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         let shear = 45.0 * pooled[5];
         let mut kx_logits = pooled[6..47].to_vec();
@@ -1205,19 +1206,49 @@ fn multihead_attention(
     let hd = dim / heads;
     let scale = 1.0 / libm::sqrtf(hd as f32);
     let mut out = vec![0.0f32; q_seq * dim];
-    let mut scores = vec![0.0f32; k_seq];
+    let mut kt = vec![0.0f32; heads * hd * k_seq];
+    let mut vt = vec![0.0f32; heads * hd * k_seq];
     for h in 0..heads {
+        for j in 0..k_seq {
+            let src = j * dim + h * hd;
+            for d in 0..hd {
+                kt[(h * hd + d) * k_seq + j] = k[src + d];
+                vt[(h * hd + d) * k_seq + j] = v[src + d];
+            }
+        }
+    }
+    let mut scores = vec![0.0f32; k_seq];
+    let scale_v = Vec8::splat(scale);
+    let zero = Vec8::splat(0.0);
+    for h in 0..heads {
+        let k_head = &kt[h * hd * k_seq..];
+        let v_head = &vt[h * hd * k_seq..];
         for i in 0..q_seq {
-            let mut max = f32::NEG_INFINITY;
-            for j in 0..k_seq {
-                let mut dot = 0.0f32;
+            let qrow = &q[i * dim + h * hd..i * dim + h * hd + hd];
+            let qp = qrow.as_ptr();
+            let mut j = 0usize;
+            while j + 8 <= k_seq {
+                let mut acc = zero;
                 for d in 0..hd {
-                    dot += q[i * dim + h * hd + d] * k[j * dim + h * hd + d];
+                    acc =
+                        unsafe { acc.scaled_add_ptr(qp.add(d), Vec8::load(k_head, d * k_seq + j)) };
                 }
-                let value = dot * scale;
-                scores[j] = value;
-                if value > max {
-                    max = value;
+                let scaled = zero.mul_add(acc, scale_v);
+                scaled.store(&mut scores, j);
+                j += 8;
+            }
+            while j < k_seq {
+                let mut acc = 0.0f32;
+                for d in 0..hd {
+                    acc += qrow[d] * k_head[d * k_seq + j];
+                }
+                scores[j] = acc * scale;
+                j += 1;
+            }
+            let mut max = f32::NEG_INFINITY;
+            for value in scores.iter() {
+                if *value > max {
+                    max = *value;
                 }
             }
             let mut sum = 0.0f32;
@@ -1227,11 +1258,22 @@ fn multihead_attention(
                 sum += e;
             }
             let inv = 1.0 / sum;
-            for j in 0..k_seq {
-                let w = scores[j] * inv;
-                for d in 0..hd {
-                    out[i * dim + h * hd + d] += w * v[j * dim + h * hd + d];
+            for value in scores.iter_mut() {
+                *value *= inv;
+            }
+            for d in 0..hd {
+                let mut acc = zero;
+                let mut j = 0usize;
+                while j + 8 <= k_seq {
+                    acc = acc.mul_add(Vec8::load(&scores, j), Vec8::load(v_head, d * k_seq + j));
+                    j += 8;
                 }
+                let mut value = acc.sum_lanes();
+                while j < k_seq {
+                    value += scores[j] * v_head[d * k_seq + j];
+                    j += 1;
+                }
+                out[i * dim + h * hd + d] = value;
             }
         }
     }

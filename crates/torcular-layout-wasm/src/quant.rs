@@ -2,7 +2,7 @@ use crate::simd::Vec8;
 use std::collections::HashMap;
 
 pub const DTYPE_INT8: u8 = 1;
-pub const DTYPE_Q4: u8 = 2;
+pub const DTYPE_Q4_DEPRECATED: u8 = 2;
 
 struct Entry {
     kind: u8,
@@ -15,8 +15,6 @@ struct Entry {
 
 pub struct ModelFile {
     bytes: Vec<u8>,
-    data_start: usize,
-    dtype: u8,
     entries: HashMap<String, Entry>,
 }
 
@@ -30,7 +28,12 @@ impl ModelFile {
             return Err(format!("unsupported layout model version {version}"));
         }
         let dtype = read_u32(&bytes, 8)? as u8;
-        if dtype != DTYPE_INT8 && dtype != DTYPE_Q4 {
+        if dtype == DTYPE_Q4_DEPRECATED {
+            return Err(
+                "layout model q4 quantization is deprecated; export with --dtype int8".to_string(),
+            );
+        }
+        if dtype != DTYPE_INT8 {
             return Err(format!("unsupported layout model dtype {dtype}"));
         }
         let count = read_u32(&bytes, 12)? as usize;
@@ -99,16 +102,7 @@ impl ModelFile {
             }
             entries.insert(name, entry);
         }
-        Ok(Self {
-            bytes,
-            data_start,
-            dtype,
-            entries,
-        })
-    }
-
-    pub fn has(&self, name: &str) -> bool {
-        self.entries.contains_key(name)
+        Ok(Self { bytes, entries })
     }
 
     pub fn f32_vec(&self, name: &str) -> Result<Vec<f32>, String> {
@@ -147,26 +141,14 @@ impl ModelFile {
         let cols = entry.dims[1];
         let data = &self.bytes[entry.data_offset..entry.data_offset + entry.data_len];
         let scale_bytes = &self.bytes[entry.scale_offset..entry.scale_offset + entry.scale_len];
-        let q4 = self.dtype == DTYPE_Q4;
-        let group_size = 32usize;
-        let groups = if q4 {
-            (cols + group_size - 1) / group_size
-        } else {
-            1
-        };
-        let scale_count = rows * groups;
-        if scale_bytes.len() != scale_count * 4 {
+        if scale_bytes.len() != rows * 4 {
             return Err(format!("tensor {name} has wrong scale count"));
         }
-        let mut scales = Vec::with_capacity(scale_count);
+        let mut scales = Vec::with_capacity(rows);
         for chunk in scale_bytes.chunks_exact(4) {
             scales.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
         }
-        let expected = if q4 {
-            rows * groups * (group_size / 2)
-        } else {
-            rows * cols
-        };
+        let expected = rows * cols;
         if data.len() != expected {
             return Err(format!(
                 "tensor {name} has {} data bytes, expected {expected}",
@@ -178,7 +160,6 @@ impl ModelFile {
             cols,
             data: data.to_vec(),
             scales,
-            q4,
         })
     }
 
@@ -282,49 +263,16 @@ pub struct QMatrix {
     pub cols: usize,
     data: Vec<u8>,
     scales: Vec<f32>,
-    q4: bool,
 }
 
 impl QMatrix {
-    pub fn data_bytes(&self) -> usize {
-        self.data.len()
-    }
-
     pub fn dequant_row(&self, row: usize, out: &mut [f32]) {
         let scale = self.scales[row];
-        if self.q4 {
-            let group_size = 32usize;
-            let groups = (self.cols + group_size - 1) / group_size;
-            let row_bytes = groups * (group_size / 2);
-            let row_start = row * row_bytes;
-            for (i, slot) in out.iter_mut().take(self.cols).enumerate() {
-                let g = i / group_size;
-                let within = i % group_size;
-                let byte = self.data[row_start + g * (group_size / 2) + within / 2];
-                let nibble = if within % 2 == 0 {
-                    byte & 0x0F
-                } else {
-                    byte >> 4
-                };
-                let value = if nibble < 8 {
-                    nibble as i8
-                } else {
-                    nibble as i8 - 16
-                };
-                *slot = f32::from(value) * self.scales[row * groups + g];
-            }
-        } else {
-            let start = row * self.cols;
-            let bytes = &self.data[start..start + self.cols];
-            for (i, slot) in out.iter_mut().take(self.cols).enumerate() {
-                *slot = f32::from(bytes[i] as i8) * scale;
-            }
+        let start = row * self.cols;
+        let bytes = &self.data[start..start + self.cols];
+        for (i, slot) in out.iter_mut().take(self.cols).enumerate() {
+            *slot = f32::from(bytes[i] as i8) * scale;
         }
-    }
-
-    pub fn row_scale(&self, row: usize) -> f32 {
-        let groups = if self.q4 { (self.cols + 31) / 32 } else { 1 };
-        self.scales[row * groups]
     }
 }
 
@@ -339,23 +287,85 @@ impl Linear {
         self.weight.rows
     }
 
-    pub fn in_features(&self) -> usize {
-        self.weight.cols
-    }
-
     pub fn forward(&self, input: &[f32], tokens: usize) -> Vec<f32> {
         let rows = self.weight.rows;
         let cols = self.weight.cols;
         debug_assert_eq!(input.len(), tokens * cols);
         let mut output = vec![0.0f32; tokens * rows];
-        let mut row = vec![0.0f32; cols];
-        for oc in 0..rows {
-            self.weight.dequant_row(oc, &mut row);
-            let bias = self.bias[oc];
-            for t in 0..tokens {
-                let x = &input[t * cols..(t + 1) * cols];
-                output[t * rows + oc] = bias + dot(x, &row);
+        let m_block = 64usize.min(rows.max(1));
+        let n_block = 64usize.min(tokens.max(1));
+        let mut weight_tile = vec![0.0f32; m_block * cols];
+        let unrolled = cols / 8 * 8;
+        let mut m0 = 0usize;
+        while m0 < rows {
+            let m_len = (rows - m0).min(m_block);
+            for r in 0..m_len {
+                let dst = &mut weight_tile[r * cols..(r + 1) * cols];
+                self.weight.dequant_row(m0 + r, dst);
             }
+            let mut t0 = 0usize;
+            while t0 < tokens {
+                let t_len = (tokens - t0).min(n_block);
+                let mut ms = 0usize;
+                while ms + 4 <= m_len {
+                    let r0 = &weight_tile[ms * cols..(ms + 1) * cols];
+                    let r1 = &weight_tile[(ms + 1) * cols..(ms + 2) * cols];
+                    let r2 = &weight_tile[(ms + 2) * cols..(ms + 3) * cols];
+                    let r3 = &weight_tile[(ms + 3) * cols..(ms + 4) * cols];
+                    let oc = m0 + ms;
+                    let b0 = self.bias[oc];
+                    let b1 = self.bias[oc + 1];
+                    let b2 = self.bias[oc + 2];
+                    let b3 = self.bias[oc + 3];
+                    for tt in 0..t_len {
+                        let t = t0 + tt;
+                        let x = &input[t * cols..(t + 1) * cols];
+                        let mut a0 = Vec8::splat(0.0);
+                        let mut a1 = Vec8::splat(0.0);
+                        let mut a2 = Vec8::splat(0.0);
+                        let mut a3 = Vec8::splat(0.0);
+                        let mut k = 0usize;
+                        while k < unrolled {
+                            let xv = Vec8::load(x, k);
+                            a0 = a0.mul_add(xv, Vec8::load(r0, k));
+                            a1 = a1.mul_add(xv, Vec8::load(r1, k));
+                            a2 = a2.mul_add(xv, Vec8::load(r2, k));
+                            a3 = a3.mul_add(xv, Vec8::load(r3, k));
+                            k += 8;
+                        }
+                        let mut s0 = a0.sum_lanes();
+                        let mut s1 = a1.sum_lanes();
+                        let mut s2 = a2.sum_lanes();
+                        let mut s3 = a3.sum_lanes();
+                        while k < cols {
+                            let xv = x[k];
+                            s0 += xv * r0[k];
+                            s1 += xv * r1[k];
+                            s2 += xv * r2[k];
+                            s3 += xv * r3[k];
+                            k += 1;
+                        }
+                        output[t * rows + oc] = b0 + s0;
+                        output[t * rows + oc + 1] = b1 + s1;
+                        output[t * rows + oc + 2] = b2 + s2;
+                        output[t * rows + oc + 3] = b3 + s3;
+                    }
+                    ms += 4;
+                }
+                while ms < m_len {
+                    let row = &weight_tile[ms * cols..(ms + 1) * cols];
+                    let oc = m0 + ms;
+                    let bias = self.bias[oc];
+                    for tt in 0..t_len {
+                        let t = t0 + tt;
+                        let x = &input[t * cols..(t + 1) * cols];
+                        output[t * rows + oc] = bias + dot(x, row);
+                    }
+                    ms += 1;
+                }
+                t0 += t_len;
+            }
+            m0 += m_len;
         }
         output
     }
@@ -405,6 +415,44 @@ impl Conv2d {
             && self.pad_w == 0
         {
             return self.forward_1x1(input, channels, h, w);
+        }
+        if self.groups == 1
+            && self.stride_h == 2
+            && self.stride_w == 2
+            && self.kh == 3
+            && self.kw == 3
+            && self.pad_h == 1
+            && self.pad_w == 1
+            && self.dil_h == 1
+            && self.dil_w == 1
+        {
+            let (oh, ow) = self.out_size(h, w);
+            let spatial = oh * ow;
+            let in_c = self.weight.cols / 9;
+            let mut xcol = vec![0.0f32; self.weight.cols * spatial];
+            for ic in 0..in_c {
+                let base_in = ic * h * w;
+                for ky in 0..3usize {
+                    for kx in 0..3usize {
+                        let dst_plane = (ic * 9 + ky * 3 + kx) * spatial;
+                        for oy in 0..oh {
+                            let iy = oy as isize * 2 + ky as isize - 1;
+                            if iy < 0 || iy >= h as isize {
+                                continue;
+                            }
+                            let src_row = base_in + iy as usize * w;
+                            let dst_row = dst_plane + oy * ow;
+                            for ox in 0..ow {
+                                let ix = ox as isize * 2 + kx as isize - 1;
+                                if ix >= 0 && ix < w as isize {
+                                    xcol[dst_row + ox] = input[src_row + ix as usize];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return self.gemm_flat(&xcol, spatial);
         }
         if self.groups == 1
             && self.stride_h == 1
@@ -721,95 +769,399 @@ impl Conv2d {
         }
         output
     }
-    fn forward_1x1(&self, input: &[f32], in_c: usize, h: usize, w: usize) -> Vec<f32> {
+    fn forward_1x1(&self, input: &[f32], _in_c: usize, h: usize, w: usize) -> Vec<f32> {
+        self.gemm_flat(input, h * w)
+    }
+
+    fn gemm_flat(&self, input: &[f32], spatial: usize) -> Vec<f32> {
         let out_c = self.out_channels();
-        let spatial = h * w;
+        let in_c = self.weight.cols;
+        debug_assert_eq!(input.len(), in_c * spatial);
         let mut output = vec![0.0f32; out_c * spatial];
-        let mut rows = [
-            vec![0.0f32; in_c],
-            vec![0.0f32; in_c],
-            vec![0.0f32; in_c],
-            vec![0.0f32; in_c],
-        ];
-        let mut oc = 0usize;
-        while oc + 4 <= out_c {
-            for j in 0..4 {
-                self.weight.dequant_row(oc + j, &mut rows[j]);
+        let m_block = 64usize;
+        let n_block = 64usize;
+        let mut weight_tile = vec![0.0f32; m_block * in_c];
+        let mut oc_base = 0usize;
+        while oc_base < out_c {
+            let m_len = (out_c - oc_base).min(m_block);
+            for r in 0..m_len {
+                let dst = &mut weight_tile[r * in_c..(r + 1) * in_c];
+                self.weight.dequant_row(oc_base + r, dst);
             }
-            let r0 = &rows[0];
-            let r1 = &rows[1];
-            let r2 = &rows[2];
-            let r3 = &rows[3];
-            let b0 = self.bias[oc];
-            let b1 = self.bias[oc + 1];
-            let b2 = self.bias[oc + 2];
-            let b3 = self.bias[oc + 3];
-            let mut s = 0usize;
-            while s + 8 <= spatial {
-                let mut a0 = Vec8::splat(b0);
-                let mut a1 = Vec8::splat(b1);
-                let mut a2 = Vec8::splat(b2);
-                let mut a3 = Vec8::splat(b3);
-                for ic in 0..in_c {
-                    let x = Vec8::load(input, ic * spatial + s);
-                    a0 = a0.scaled_add(r0[ic], x);
-                    a1 = a1.scaled_add(r1[ic], x);
-                    a2 = a2.scaled_add(r2[ic], x);
-                    a3 = a3.scaled_add(r3[ic], x);
+            let mut n0 = 0usize;
+            while n0 < spatial {
+                let n_len = (spatial - n0).min(n_block);
+                let mut m_sub = 0usize;
+                while m_sub + 4 <= m_len {
+                    let r0 = &weight_tile[m_sub * in_c..(m_sub + 1) * in_c];
+                    let r1 = &weight_tile[(m_sub + 1) * in_c..(m_sub + 2) * in_c];
+                    let r2 = &weight_tile[(m_sub + 2) * in_c..(m_sub + 3) * in_c];
+                    let r3 = &weight_tile[(m_sub + 3) * in_c..(m_sub + 4) * in_c];
+                    let oc = oc_base + m_sub;
+                    let b0 = self.bias[oc];
+                    let b1 = self.bias[oc + 1];
+                    let b2 = self.bias[oc + 2];
+                    let b3 = self.bias[oc + 3];
+                    let mut s = 0usize;
+                    while s + 8 <= n_len {
+                        let at = n0 + s;
+                        let mut a0 = Vec8::splat(b0);
+                        let mut a1 = Vec8::splat(b1);
+                        let mut a2 = Vec8::splat(b2);
+                        let mut a3 = Vec8::splat(b3);
+                        let rp0 = r0.as_ptr();
+                        let rp1 = r1.as_ptr();
+                        let rp2 = r2.as_ptr();
+                        let rp3 = r3.as_ptr();
+                        let mut ic = 0usize;
+                        while ic + 2 <= in_c {
+                            let x0 = Vec8::load(input, ic * spatial + at);
+                            let x1 = Vec8::load(input, (ic + 1) * spatial + at);
+                            unsafe {
+                                a0 = a0
+                                    .scaled_add_ptr(rp0.add(ic), x0)
+                                    .scaled_add_ptr(rp0.add(ic + 1), x1);
+                                a1 = a1
+                                    .scaled_add_ptr(rp1.add(ic), x0)
+                                    .scaled_add_ptr(rp1.add(ic + 1), x1);
+                                a2 = a2
+                                    .scaled_add_ptr(rp2.add(ic), x0)
+                                    .scaled_add_ptr(rp2.add(ic + 1), x1);
+                                a3 = a3
+                                    .scaled_add_ptr(rp3.add(ic), x0)
+                                    .scaled_add_ptr(rp3.add(ic + 1), x1);
+                            }
+                            ic += 2;
+                        }
+                        if ic < in_c {
+                            let x = Vec8::load(input, ic * spatial + at);
+                            unsafe {
+                                a0 = a0.scaled_add_ptr(rp0.add(ic), x);
+                                a1 = a1.scaled_add_ptr(rp1.add(ic), x);
+                                a2 = a2.scaled_add_ptr(rp2.add(ic), x);
+                                a3 = a3.scaled_add_ptr(rp3.add(ic), x);
+                            }
+                        }
+                        a0.store(&mut output, oc * spatial + at);
+                        a1.store(&mut output, (oc + 1) * spatial + at);
+                        a2.store(&mut output, (oc + 2) * spatial + at);
+                        a3.store(&mut output, (oc + 3) * spatial + at);
+                        s += 8;
+                    }
+                    while s < n_len {
+                        let at = n0 + s;
+                        let mut a0 = b0;
+                        let mut a1 = b1;
+                        let mut a2 = b2;
+                        let mut a3 = b3;
+                        for ic in 0..in_c {
+                            let x = input[ic * spatial + at];
+                            a0 += r0[ic] * x;
+                            a1 += r1[ic] * x;
+                            a2 += r2[ic] * x;
+                            a3 += r3[ic] * x;
+                        }
+                        output[oc * spatial + at] = a0;
+                        output[(oc + 1) * spatial + at] = a1;
+                        output[(oc + 2) * spatial + at] = a2;
+                        output[(oc + 3) * spatial + at] = a3;
+                        s += 1;
+                    }
+                    m_sub += 4;
                 }
-                a0.store(&mut output, oc * spatial + s);
-                a1.store(&mut output, (oc + 1) * spatial + s);
-                a2.store(&mut output, (oc + 2) * spatial + s);
-                a3.store(&mut output, (oc + 3) * spatial + s);
-                s += 8;
-            }
-            while s < spatial {
-                let mut a0 = b0;
-                let mut a1 = b1;
-                let mut a2 = b2;
-                let mut a3 = b3;
-                for ic in 0..in_c {
-                    let x = input[ic * spatial + s];
-                    a0 += r0[ic] * x;
-                    a1 += r1[ic] * x;
-                    a2 += r2[ic] * x;
-                    a3 += r3[ic] * x;
+                while m_sub < m_len {
+                    let row = &weight_tile[m_sub * in_c..(m_sub + 1) * in_c];
+                    let oc = oc_base + m_sub;
+                    let bias = self.bias[oc];
+                    let mut s = 0usize;
+                    while s + 8 <= n_len {
+                        let at = n0 + s;
+                        let mut a = Vec8::splat(bias);
+                        for ic in 0..in_c {
+                            unsafe {
+                                a = a.scaled_add(
+                                    *row.get_unchecked(ic),
+                                    Vec8::load(input, ic * spatial + at),
+                                );
+                            }
+                        }
+                        a.store(&mut output, oc * spatial + at);
+                        s += 8;
+                    }
+                    while s < n_len {
+                        let at = n0 + s;
+                        let mut a = bias;
+                        for ic in 0..in_c {
+                            a += row[ic] * input[ic * spatial + at];
+                        }
+                        output[oc * spatial + at] = a;
+                        s += 1;
+                    }
+                    m_sub += 1;
                 }
-                output[oc * spatial + s] = a0;
-                output[(oc + 1) * spatial + s] = a1;
-                output[(oc + 2) * spatial + s] = a2;
-                output[(oc + 3) * spatial + s] = a3;
-                s += 1;
+                n0 += n_len;
             }
-            oc += 4;
-        }
-        let mut single = vec![0.0f32; in_c];
-        while oc < out_c {
-            self.weight.dequant_row(oc, &mut single);
-            let bias = self.bias[oc];
-            let mut s = 0usize;
-            while s + 8 <= spatial {
-                let mut a = Vec8::splat(bias);
-                for ic in 0..in_c {
-                    a = a.scaled_add(single[ic], Vec8::load(input, ic * spatial + s));
-                }
-                a.store(&mut output, oc * spatial + s);
-                s += 8;
-            }
-            while s < spatial {
-                let mut a = bias;
-                for ic in 0..in_c {
-                    a += single[ic] * input[ic * spatial + s];
-                }
-                output[oc * spatial + s] = a;
-                s += 1;
-            }
-            oc += 1;
+            oc_base += m_len;
         }
         output
     }
 
     fn forward_winograd(&self, input: &[f32], channels: usize, h: usize, w: usize) -> Vec<f32> {
+        if h >= 4 && w >= 4 && h * w >= 2500 {
+            return self.forward_winograd4(input, h, w);
+        }
+        self.forward_winograd2(input, channels, h, w)
+    }
+
+    fn forward_winograd4(&self, input: &[f32], h: usize, w: usize) -> Vec<f32> {
+        let in_c = self.in_per_group;
+        let out_c = self.out_channels();
+        let tiles_h = (h + 3) / 4;
+        let tiles_w = (w + 3) / 4;
+        let tiles = tiles_h * tiles_w;
+        let ph = tiles_h * 4 + 2;
+        let pw = tiles_w * 4 + 2;
+        let mut padded = vec![0.0f32; in_c * ph * pw];
+        for ic in 0..in_c {
+            for y in 0..h {
+                let src = (ic * h + y) * w;
+                let dst = (ic * ph + y + 1) * pw + 1;
+                padded[dst..dst + w].copy_from_slice(&input[src..src + w]);
+            }
+        }
+        let mut row = vec![0.0f32; self.weight.cols];
+        let stride = out_c * in_c;
+        let mut u = vec![0.0f32; 36 * stride];
+        for oc in 0..out_c {
+            self.weight.dequant_row(oc, &mut row);
+            for ic in 0..in_c {
+                let g = &row[ic * 9..ic * 9 + 9];
+                let mut t = [[0.0f32; 3]; 6];
+                for kx in 0..3 {
+                    let g0 = g[kx];
+                    let g1 = g[3 + kx];
+                    let g2 = g[6 + kx];
+                    t[0][kx] = 0.25 * g0;
+                    t[1][kx] = -(g0 + g1 + g2) / 6.0;
+                    t[2][kx] = (-g0 + g1 - g2) / 6.0;
+                    t[3][kx] = (g0 + 2.0 * g1 + 4.0 * g2) / 24.0;
+                    t[4][kx] = (g0 - 2.0 * g1 + 4.0 * g2) / 24.0;
+                    t[5][kx] = g2;
+                }
+                let base = oc * in_c + ic;
+                for a in 0..6 {
+                    let x0 = t[a][0];
+                    let x1 = t[a][1];
+                    let x2 = t[a][2];
+                    let vals = [
+                        0.25 * x0,
+                        -(x0 + x1 + x2) / 6.0,
+                        (-x0 + x1 - x2) / 6.0,
+                        (x0 + 2.0 * x1 + 4.0 * x2) / 24.0,
+                        (x0 - 2.0 * x1 + 4.0 * x2) / 24.0,
+                        x2,
+                    ];
+                    for b in 0..6 {
+                        u[(a * 6 + b) * stride + base] = vals[b];
+                    }
+                }
+            }
+        }
+        let mut output = vec![0.0f32; out_c * h * w];
+        let tb = 32usize.min(tiles.max(1));
+        let mut v = vec![0.0f32; 36 * in_c * tb];
+        let mut m = vec![0.0f32; 36 * out_c * tb];
+        let mut block_start = 0usize;
+        while block_start < tiles {
+            let block_len = (tiles - block_start).min(tb);
+            for local in 0..block_len {
+                let tile = block_start + local;
+                let ty = tile / tiles_w;
+                let tx = tile % tiles_w;
+                let start_y = ty * 4;
+                let start_x = tx * 4;
+                for ic in 0..in_c {
+                    let plane = ic * ph * pw;
+                    let mut d = [[0.0f32; 6]; 6];
+                    for j in 0..6 {
+                        let rowp = plane + (start_y + j) * pw + start_x;
+                        d[j].copy_from_slice(&padded[rowp..rowp + 6]);
+                    }
+                    let mut tmp = [[0.0f32; 6]; 6];
+                    for k in 0..6 {
+                        let z0 = d[0][k];
+                        let z1 = d[1][k];
+                        let z2 = d[2][k];
+                        let z3 = d[3][k];
+                        let z4 = d[4][k];
+                        let z5 = d[5][k];
+                        tmp[0][k] = 4.0 * z0 - 5.0 * z2 + z4;
+                        tmp[1][k] = -4.0 * z1 - 4.0 * z2 + z3 + z4;
+                        tmp[2][k] = 4.0 * z1 - 4.0 * z2 - z3 + z4;
+                        tmp[3][k] = -2.0 * z1 - z2 + 2.0 * z3 + z4;
+                        tmp[4][k] = 2.0 * z1 - z2 - 2.0 * z3 + z4;
+                        tmp[5][k] = 4.0 * z1 - 5.0 * z3 + z5;
+                    }
+                    let v_ic = ic * tb + local;
+                    let v_stride = in_c * tb;
+                    for a in 0..6 {
+                        let z = tmp[a];
+                        let at = [
+                            4.0 * z[0] - 5.0 * z[2] + z[4],
+                            -4.0 * z[1] - 4.0 * z[2] + z[3] + z[4],
+                            4.0 * z[1] - 4.0 * z[2] - z[3] + z[4],
+                            -2.0 * z[1] - z[2] + 2.0 * z[3] + z[4],
+                            2.0 * z[1] - z[2] - 2.0 * z[3] + z[4],
+                            4.0 * z[1] - 5.0 * z[3] + z[5],
+                        ];
+                        for b in 0..6 {
+                            v[(a * 6 + b) * v_stride + v_ic] = at[b];
+                        }
+                    }
+                }
+            }
+            for ab in 0..36 {
+                let u_base = ab * out_c * in_c;
+                let v_base = ab * in_c * tb;
+                let m_base = ab * out_c * tb;
+                let mut oc = 0usize;
+                while oc + 4 <= out_c {
+                    let w0 = &u[u_base + oc * in_c..u_base + (oc + 1) * in_c];
+                    let w1 = &u[u_base + (oc + 1) * in_c..u_base + (oc + 2) * in_c];
+                    let w2 = &u[u_base + (oc + 2) * in_c..u_base + (oc + 3) * in_c];
+                    let w3 = &u[u_base + (oc + 3) * in_c..u_base + (oc + 4) * in_c];
+                    let wp0 = w0.as_ptr();
+                    let wp1 = w1.as_ptr();
+                    let wp2 = w2.as_ptr();
+                    let wp3 = w3.as_ptr();
+                    let mut t = 0usize;
+                    while t + 8 <= block_len {
+                        let mut a0 = Vec8::splat(0.0);
+                        let mut a1 = Vec8::splat(0.0);
+                        let mut a2 = Vec8::splat(0.0);
+                        let mut a3 = Vec8::splat(0.0);
+                        let mut ic = 0usize;
+                        while ic + 2 <= in_c {
+                            let x0 = Vec8::load(&v, v_base + ic * tb + t);
+                            let x1 = Vec8::load(&v, v_base + (ic + 1) * tb + t);
+                            unsafe {
+                                a0 = a0
+                                    .scaled_add_ptr(wp0.add(ic), x0)
+                                    .scaled_add_ptr(wp0.add(ic + 1), x1);
+                                a1 = a1
+                                    .scaled_add_ptr(wp1.add(ic), x0)
+                                    .scaled_add_ptr(wp1.add(ic + 1), x1);
+                                a2 = a2
+                                    .scaled_add_ptr(wp2.add(ic), x0)
+                                    .scaled_add_ptr(wp2.add(ic + 1), x1);
+                                a3 = a3
+                                    .scaled_add_ptr(wp3.add(ic), x0)
+                                    .scaled_add_ptr(wp3.add(ic + 1), x1);
+                            }
+                            ic += 2;
+                        }
+                        if ic < in_c {
+                            let x = Vec8::load(&v, v_base + ic * tb + t);
+                            unsafe {
+                                a0 = a0.scaled_add_ptr(wp0.add(ic), x);
+                                a1 = a1.scaled_add_ptr(wp1.add(ic), x);
+                                a2 = a2.scaled_add_ptr(wp2.add(ic), x);
+                                a3 = a3.scaled_add_ptr(wp3.add(ic), x);
+                            }
+                        }
+                        a0.store(&mut m, m_base + oc * tb + t);
+                        a1.store(&mut m, m_base + (oc + 1) * tb + t);
+                        a2.store(&mut m, m_base + (oc + 2) * tb + t);
+                        a3.store(&mut m, m_base + (oc + 3) * tb + t);
+                        t += 8;
+                    }
+                    while t < block_len {
+                        let mut a0 = 0.0f32;
+                        let mut a1 = 0.0f32;
+                        let mut a2 = 0.0f32;
+                        let mut a3 = 0.0f32;
+                        for ic in 0..in_c {
+                            let x = v[v_base + ic * tb + t];
+                            a0 += w0[ic] * x;
+                            a1 += w1[ic] * x;
+                            a2 += w2[ic] * x;
+                            a3 += w3[ic] * x;
+                        }
+                        m[m_base + oc * tb + t] = a0;
+                        m[m_base + (oc + 1) * tb + t] = a1;
+                        m[m_base + (oc + 2) * tb + t] = a2;
+                        m[m_base + (oc + 3) * tb + t] = a3;
+                        t += 1;
+                    }
+                    oc += 4;
+                }
+                while oc < out_c {
+                    let w = &u[u_base + oc * in_c..u_base + (oc + 1) * in_c];
+                    for t in 0..block_len {
+                        let mut acc = 0.0f32;
+                        for ic in 0..in_c {
+                            acc += w[ic] * v[v_base + ic * tb + t];
+                        }
+                        m[m_base + oc * tb + t] = acc;
+                    }
+                    oc += 1;
+                }
+            }
+            for oc in 0..out_c {
+                let bias = self.bias[oc];
+                let out_plane = oc * h * w;
+                let m_base_oc = oc * tb;
+                for local in 0..block_len {
+                    let tile = block_start + local;
+                    let ty = tile / tiles_w;
+                    let tx = tile % tiles_w;
+                    let mb = m_base_oc + local;
+                    let mut t = [[0.0f32; 6]; 4];
+                    for b in 0..6 {
+                        let z0 = m[(0 * 6 + b) * out_c * tb + mb];
+                        let z1 = m[(1 * 6 + b) * out_c * tb + mb];
+                        let z2 = m[(2 * 6 + b) * out_c * tb + mb];
+                        let z3 = m[(3 * 6 + b) * out_c * tb + mb];
+                        let z4 = m[(4 * 6 + b) * out_c * tb + mb];
+                        let z5 = m[(5 * 6 + b) * out_c * tb + mb];
+                        t[0][b] = z0 + z1 + z2 + z3 + z4;
+                        t[1][b] = z1 - z2 + 2.0 * z3 - 2.0 * z4;
+                        t[2][b] = z1 + z2 + 4.0 * z3 + 4.0 * z4;
+                        t[3][b] = z1 - z2 + 8.0 * z3 - 8.0 * z4 + z5;
+                    }
+                    let y = ty * 4;
+                    let x = tx * 4;
+                    for r in 0..4 {
+                        let z = t[r];
+                        let v0 = (z[0] + z[1] + z[2] + z[3] + z[4] + bias) as f32;
+                        let v1 = (z[1] - z[2] + 2.0 * z[3] - 2.0 * z[4] + bias) as f32;
+                        let v2 = (z[1] + z[2] + 4.0 * z[3] + 4.0 * z[4] + bias) as f32;
+                        let v3 = (z[1] - z[2] + 8.0 * z[3] - 8.0 * z[4] + z[5] + bias) as f32;
+                        let yy = y + r;
+                        if yy < h {
+                            let dst = out_plane + yy * w + x;
+                            if x < w {
+                                output[dst] = v0;
+                            }
+                            if x + 1 < w {
+                                output[dst + 1] = v1;
+                            }
+                            if x + 2 < w {
+                                output[dst + 2] = v2;
+                            }
+                            if x + 3 < w {
+                                output[dst + 3] = v3;
+                            }
+                        }
+                    }
+                }
+            }
+            block_start += block_len;
+        }
+        output
+    }
+
+    fn forward_winograd2(&self, input: &[f32], _channels: usize, h: usize, w: usize) -> Vec<f32> {
         let in_c = self.in_per_group;
         let out_c = self.out_channels();
         let tiles_h = (h + 1) / 2;
@@ -911,12 +1263,38 @@ impl Conv2d {
                         let mut a1 = Vec8::splat(0.0);
                         let mut a2 = Vec8::splat(0.0);
                         let mut a3 = Vec8::splat(0.0);
-                        for ic in 0..in_c {
+                        let wp0 = w0.as_ptr();
+                        let wp1 = w1.as_ptr();
+                        let wp2 = w2.as_ptr();
+                        let wp3 = w3.as_ptr();
+                        let mut ic = 0usize;
+                        while ic + 2 <= in_c {
+                            let x0 = Vec8::load(&v, v_base + ic * tb + t);
+                            let x1 = Vec8::load(&v, v_base + (ic + 1) * tb + t);
+                            unsafe {
+                                a0 = a0
+                                    .scaled_add_ptr(wp0.add(ic), x0)
+                                    .scaled_add_ptr(wp0.add(ic + 1), x1);
+                                a1 = a1
+                                    .scaled_add_ptr(wp1.add(ic), x0)
+                                    .scaled_add_ptr(wp1.add(ic + 1), x1);
+                                a2 = a2
+                                    .scaled_add_ptr(wp2.add(ic), x0)
+                                    .scaled_add_ptr(wp2.add(ic + 1), x1);
+                                a3 = a3
+                                    .scaled_add_ptr(wp3.add(ic), x0)
+                                    .scaled_add_ptr(wp3.add(ic + 1), x1);
+                            }
+                            ic += 2;
+                        }
+                        if ic < in_c {
                             let x = Vec8::load(&v, v_base + ic * tb + t);
-                            a0 = a0.scaled_add(w0[ic], x);
-                            a1 = a1.scaled_add(w1[ic], x);
-                            a2 = a2.scaled_add(w2[ic], x);
-                            a3 = a3.scaled_add(w3[ic], x);
+                            unsafe {
+                                a0 = a0.scaled_add_ptr(wp0.add(ic), x);
+                                a1 = a1.scaled_add_ptr(wp1.add(ic), x);
+                                a2 = a2.scaled_add_ptr(wp2.add(ic), x);
+                                a3 = a3.scaled_add_ptr(wp3.add(ic), x);
+                            }
                         }
                         a0.store(&mut m, m_base + oc * tb + t);
                         a1.store(&mut m, m_base + (oc + 1) * tb + t);

@@ -16,6 +16,15 @@ mod imp {
         }
 
         #[inline(always)]
+        pub unsafe fn scaled_add_ptr(self, scale: *const f32, other: Self) -> Self {
+            let s = v128_load32_splat(scale as *const u32);
+            Self {
+                lo: f32x4_relaxed_madd(other.lo, s, self.lo),
+                hi: f32x4_relaxed_madd(other.hi, s, self.hi),
+            }
+        }
+
+        #[inline(always)]
         pub fn load(data: &[f32], offset: usize) -> Self {
             unsafe {
                 let ptr = data.as_ptr().add(offset) as *const v128;
@@ -100,6 +109,15 @@ mod imp {
         }
 
         #[inline(always)]
+        pub unsafe fn scaled_add_ptr(self, scale: *const f32, other: Self) -> Self {
+            let s = v128_load32_splat(scale as *const u32);
+            Self {
+                lo: f32x4_add(self.lo, f32x4_mul(other.lo, s)),
+                hi: f32x4_add(self.hi, f32x4_mul(other.hi, s)),
+            }
+        }
+
+        #[inline(always)]
         pub fn load(data: &[f32], offset: usize) -> Self {
             unsafe {
                 let ptr = data.as_ptr().add(offset) as *const v128;
@@ -180,6 +198,15 @@ mod imp {
         }
 
         #[inline(always)]
+        pub unsafe fn scaled_add_ptr(self, scale: *const f32, other: Self) -> Self {
+            let s = _mm_set1_ps(*scale);
+            Self {
+                lo: _mm_add_ps(self.lo, _mm_mul_ps(other.lo, s)),
+                hi: _mm_add_ps(self.hi, _mm_mul_ps(other.hi, s)),
+            }
+        }
+
+        #[inline(always)]
         pub fn load(data: &[f32], offset: usize) -> Self {
             unsafe {
                 let ptr = data.as_ptr().add(offset);
@@ -252,6 +279,11 @@ mod imp {
         #[inline(always)]
         pub fn splat(value: f32) -> Self {
             Self([value; 8])
+        }
+
+        #[inline(always)]
+        pub unsafe fn scaled_add_ptr(self, scale: *const f32, other: Self) -> Self {
+            self.scaled_add(*scale, other)
         }
 
         #[inline(always)]
