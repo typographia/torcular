@@ -622,6 +622,10 @@ impl CspBlock {
     fn forward(&self, input: &[f32], in_channels: usize, h: usize, w: usize) -> Vec<f32> {
         let (mut x1, c1, _, _) = conv_silu(&self.conv1, input, in_channels, h, w);
         for block in &self.bottlenecks {
+            if let Some(sum) = bottleneck_sum_silu(&block.conv1, &block.conv2, &x1, c1, h, w) {
+                x1 = sum;
+                continue;
+            }
             let (a, _, _, _) = conv_no_act(&block.conv1, &x1, c1, h, w);
             let (b, _, _, _) = conv_no_act(&block.conv2, &x1, c1, h, w);
             let mut sum = a;
@@ -1290,15 +1294,34 @@ fn multihead_attention(
                     max = *value;
                 }
             }
-            let mut sum = 0.0f32;
-            for value in scores.iter_mut() {
-                let e = fast_exp_neg(*value - max);
-                *value = e;
+            let neg_max = Vec8::splat(-max);
+            let mut sumv = Vec8::splat(0.0);
+            let mut sj = 0usize;
+            while sj + 8 <= k_seq {
+                let e = Vec8::load(&scores, sj).add(neg_max).exp_neg();
+                e.store(&mut scores, sj);
+                sumv = sumv.add(e);
+                sj += 8;
+            }
+            let mut sum = sumv.sum_lanes();
+            while sj < k_seq {
+                let e = fast_exp_neg(scores[sj] - max);
+                scores[sj] = e;
                 sum += e;
+                sj += 1;
             }
             let inv = 1.0 / sum;
-            for value in scores.iter_mut() {
-                *value *= inv;
+            let invv = Vec8::splat(inv);
+            let zero = Vec8::splat(0.0);
+            let mut vj = 0usize;
+            while vj + 8 <= k_seq {
+                let scaled = zero.mul_add(Vec8::load(&scores, vj), invv);
+                scaled.store(&mut scores, vj);
+                vj += 8;
+            }
+            while vj < k_seq {
+                scores[vj] *= inv;
+                vj += 1;
             }
             for d in 0..hd {
                 let mut acc = zero;

@@ -31,6 +31,42 @@ extern "C" {
         output: *mut f32,
         activation: usize,
     ) -> i32;
+    fn tl_webgl2_convgen(
+        input: *const f32,
+        in_c: usize,
+        in_h: usize,
+        in_w: usize,
+        weights: *const u8,
+        scales: *const f32,
+        bias: *const f32,
+        out_c: usize,
+        kh: usize,
+        kw: usize,
+        stride_h: usize,
+        stride_w: usize,
+        pad_h: usize,
+        pad_w: usize,
+        dil_h: usize,
+        dil_w: usize,
+        out_h: usize,
+        out_w: usize,
+        output: *mut f32,
+        activation: usize,
+    ) -> i32;
+    fn tl_webgl2_bottleneck(
+        input: *const f32,
+        in_c: usize,
+        in_h: usize,
+        in_w: usize,
+        w3: *const u8,
+        s3: *const f32,
+        b3: *const f32,
+        w1: *const u8,
+        s1: *const f32,
+        b1: *const f32,
+        out_c: usize,
+        output: *mut f32,
+    ) -> i32;
     fn tl_webgl2_linear(
         input: *const f32,
         tokens: usize,
@@ -722,6 +758,93 @@ fn int8_linear_forward(weight: &QMatrix, bias: &[f32], input: &[f32], tokens: us
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn bottleneck_sum_silu(
+    conv1: &Conv2d,
+    conv2: &Conv2d,
+    input: &[f32],
+    channels: usize,
+    h: usize,
+    w: usize,
+) -> Option<Vec<f32>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if conv1.groups != 1 || conv2.groups != 1 {
+            return None;
+        }
+        if conv1.kh != 3
+            || conv1.kw != 3
+            || conv1.stride_h != 1
+            || conv1.stride_w != 1
+            || conv1.pad_h != 1
+            || conv1.pad_w != 1
+            || conv1.dil_h != 1
+            || conv1.dil_w != 1
+        {
+            return None;
+        }
+        if conv2.kh != 1
+            || conv2.kw != 1
+            || conv2.stride_h != 1
+            || conv2.stride_w != 1
+            || conv2.pad_h != 0
+            || conv2.pad_w != 0
+            || conv2.dil_h != 1
+            || conv2.dil_w != 1
+        {
+            return None;
+        }
+        let out_c = conv1.out_channels();
+        if conv2.out_channels() != out_c {
+            return None;
+        }
+        if channels == 0 || out_c == 0 || channels % 4 != 0 || out_c % 4 != 0 {
+            return None;
+        }
+        let in_c = conv1.in_per_group;
+        let in_c2 = conv2.in_per_group;
+        if in_c != channels || in_c2 != channels {
+            return None;
+        }
+        let spatial = h * w;
+        if spatial == 0 || spatial > 65_536 {
+            return None;
+        }
+        let mac = channels
+            .saturating_mul(out_c)
+            .saturating_mul(9)
+            .saturating_mul(spatial);
+        if mac < 8_000_000 {
+            return None;
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        let mut output = vec![0.0f32; out_c * spatial];
+        let ok = unsafe {
+            tl_webgl2_bottleneck(
+                input.as_ptr(),
+                channels,
+                h,
+                w,
+                conv1.weight.raw_data().as_ptr(),
+                conv1.weight.scales_slice().as_ptr(),
+                conv1.bias.as_ptr(),
+                conv2.weight.raw_data().as_ptr(),
+                conv2.weight.scales_slice().as_ptr(),
+                conv2.bias.as_ptr(),
+                out_c,
+                output.as_mut_ptr(),
+            )
+        };
+        if ok == 1 {
+            return Some(output);
+        }
+    }
+    let _ = (conv1, conv2, input, channels, h, w);
+    None
+}
+
 #[derive(Clone)]
 pub struct Linear {
     pub weight: QMatrix,
@@ -1302,12 +1425,12 @@ impl Conv2d {
         w: usize,
         activation: usize,
     ) -> Option<Vec<f32>> {
-        if !self.allow_int8 || self.groups != 1 || self.dil_h != 1 || self.dil_w != 1 {
+        if self.groups != 1 {
             return None;
         }
         let in_c = self.in_per_group;
         let out_c = self.out_channels();
-        if in_c == 0 || out_c == 0 || in_c % 4 != 0 || out_c % 4 != 0 {
+        if in_c == 0 || out_c == 0 {
             return None;
         }
         let (oh, ow) = self.out_size(h, w);
@@ -1318,16 +1441,21 @@ impl Conv2d {
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
+        let mac = in_c
+            .saturating_mul(out_c)
+            .saturating_mul(self.kh)
+            .saturating_mul(self.kw)
+            .saturating_mul(spatial);
+        let aligned = in_c % 4 == 0 && out_c % 4 == 0;
         if self.kh == 1
             && self.kw == 1
             && self.stride_h == 1
             && self.stride_w == 1
             && self.pad_h == 0
             && self.pad_w == 0
+            && aligned
+            && mac >= 16_000_000
         {
-            if in_c * out_c * spatial < 16_000_000 {
-                return None;
-            }
             let mut output = vec![0.0f32; out_c * spatial];
             let ok = unsafe {
                 tl_webgl2_conv1x1(
@@ -1350,7 +1478,10 @@ impl Conv2d {
             && self.pad_w == 1
             && self.stride_h == self.stride_w
             && (self.stride_h == 1 || self.stride_h == 2)
-            && in_c * out_c * 9 * spatial >= 16_000_000
+            && self.dil_h == 1
+            && self.dil_w == 1
+            && aligned
+            && mac >= 16_000_000
         {
             let mut output = vec![0.0f32; out_c * spatial];
             let ok = unsafe {
@@ -1364,6 +1495,34 @@ impl Conv2d {
                     self.bias.as_ptr(),
                     out_c,
                     self.stride_h,
+                    oh,
+                    ow,
+                    output.as_mut_ptr(),
+                    activation,
+                )
+            };
+            return if ok == 1 { Some(output) } else { None };
+        }
+        if mac >= 8_000_000 {
+            let mut output = vec![0.0f32; out_c * spatial];
+            let ok = unsafe {
+                tl_webgl2_convgen(
+                    input.as_ptr(),
+                    in_c,
+                    h,
+                    w,
+                    self.weight.raw_data().as_ptr(),
+                    self.weight.scales_slice().as_ptr(),
+                    self.bias.as_ptr(),
+                    out_c,
+                    self.kh,
+                    self.kw,
+                    self.stride_h,
+                    self.stride_w,
+                    self.pad_h,
+                    self.pad_w,
+                    self.dil_h,
+                    self.dil_w,
                     oh,
                     ow,
                     output.as_mut_ptr(),

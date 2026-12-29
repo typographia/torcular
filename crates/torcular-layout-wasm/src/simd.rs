@@ -106,6 +106,33 @@ mod imp {
         }
 
         #[inline(always)]
+        pub fn exp_neg(self) -> Self {
+            fn exp4(x: v128) -> v128 {
+                let x = f32x4_max(x, f32x4_splat(-87.0));
+                let y = f32x4_mul(x, f32x4_splat(1.4426950408889634));
+                let magic = f32x4_splat(12582912.0);
+                let t = f32x4_add(y, magic);
+                let nf = f32x4_sub(t, magic);
+                let f = f32x4_sub(y, nf);
+                let p = f32x4_add(
+                    f32x4_splat(0.0013333558146428443),
+                    f32x4_mul(f, f32x4_splat(0.009618129107628477)),
+                );
+                let p = f32x4_add(f32x4_splat(0.05550410866482158), f32x4_mul(f, p));
+                let p = f32x4_add(f32x4_splat(0.2402265069591007), f32x4_mul(f, p));
+                let p = f32x4_add(f32x4_splat(0.6931471805599453), f32x4_mul(f, p));
+                let poly = f32x4_add(f32x4_splat(1.0), f32x4_mul(f, p));
+                let low = v128_and(t, i32x4_splat(0x007fffff));
+                let ebits = i32x4_shl(i32x4_sub(low, i32x4_splat(0x003fff81)), 23);
+                f32x4_mul(poly, ebits)
+            }
+            Self {
+                lo: exp4(self.lo),
+                hi: exp4(self.hi),
+            }
+        }
+
+        #[inline(always)]
         pub fn sum_lanes(self) -> f32 {
             let lo = self.lo;
             let hi = self.hi;
@@ -231,6 +258,33 @@ mod imp {
             Self {
                 lo: f32x4_nearest(self.lo),
                 hi: f32x4_nearest(self.hi),
+            }
+        }
+
+        #[inline(always)]
+        pub fn exp_neg(self) -> Self {
+            fn exp4(x: v128) -> v128 {
+                let x = f32x4_max(x, f32x4_splat(-87.0));
+                let y = f32x4_mul(x, f32x4_splat(1.4426950408889634));
+                let magic = f32x4_splat(12582912.0);
+                let t = f32x4_add(y, magic);
+                let nf = f32x4_sub(t, magic);
+                let f = f32x4_sub(y, nf);
+                let p = f32x4_add(
+                    f32x4_splat(0.0013333558146428443),
+                    f32x4_mul(f, f32x4_splat(0.009618129107628477)),
+                );
+                let p = f32x4_add(f32x4_splat(0.05550410866482158), f32x4_mul(f, p));
+                let p = f32x4_add(f32x4_splat(0.2402265069591007), f32x4_mul(f, p));
+                let p = f32x4_add(f32x4_splat(0.6931471805599453), f32x4_mul(f, p));
+                let poly = f32x4_add(f32x4_splat(1.0), f32x4_mul(f, p));
+                let low = v128_and(t, i32x4_splat(0x007fffff));
+                let ebits = i32x4_shl(i32x4_sub(low, i32x4_splat(0x003fff81)), 23);
+                f32x4_mul(poly, ebits)
+            }
+            Self {
+                lo: exp4(self.lo),
+                hi: exp4(self.hi),
             }
         }
 
@@ -375,6 +429,17 @@ mod imp {
         }
 
         #[inline(always)]
+        pub fn exp_neg(self) -> Self {
+            let this = self;
+            let mut lanes = [0.0f32; 8];
+            this.store(&mut lanes, 0);
+            for v in lanes.iter_mut() {
+                *v = crate::quant::fast_exp_neg(*v);
+            }
+            Self::load(&lanes, 0)
+        }
+
+        #[inline(always)]
         pub fn sum_lanes(self) -> f32 {
             unsafe {
                 let mut lanes = [0.0f32; 8];
@@ -488,6 +553,17 @@ mod imp {
                 out[i] = out[i].round();
             }
             Self(out)
+        }
+
+        #[inline(always)]
+        pub fn exp_neg(self) -> Self {
+            let this = self;
+            let mut lanes = [0.0f32; 8];
+            this.store(&mut lanes, 0);
+            for v in lanes.iter_mut() {
+                *v = crate::quant::fast_exp_neg(*v);
+            }
+            Self::load(&lanes, 0)
         }
 
         #[inline(always)]

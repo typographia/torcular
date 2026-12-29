@@ -185,6 +185,145 @@ void main() {
   o3 = a3 * sb3.x + sb3.y;
 }`;
 
+
+
+// Sum two conv outputs (A + B) and apply silu in one pass:
+// A/B are the 4 MRT sets of two 4oc x 4px conv outputs for the same input.
+const PACK_SUM_SILU_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uA0;
+uniform sampler2D uA1;
+uniform sampler2D uA2;
+uniform sampler2D uA3;
+uniform sampler2D uB0;
+uniform sampler2D uB1;
+uniform sampler2D uB2;
+uniform sampler2D uB3;
+out vec4 o;
+void main() {
+  ivec2 fc = ivec2(gl_FragCoord.xy);
+  int mg = fc.y >> 2;
+  int j = fc.y & 3;
+  vec4 a;
+  vec4 b;
+  if (j == 0) {
+    a = texelFetch(uA0, ivec2(fc.x, mg), 0);
+    b = texelFetch(uB0, ivec2(fc.x, mg), 0);
+  } else if (j == 1) {
+    a = texelFetch(uA1, ivec2(fc.x, mg), 0);
+    b = texelFetch(uB1, ivec2(fc.x, mg), 0);
+  } else if (j == 2) {
+    a = texelFetch(uA2, ivec2(fc.x, mg), 0);
+    b = texelFetch(uB2, ivec2(fc.x, mg), 0);
+  } else {
+    a = texelFetch(uA3, ivec2(fc.x, mg), 0);
+    b = texelFetch(uB3, ivec2(fc.x, mg), 0);
+  }
+  vec4 v = a + b;
+  vec4 e = exp(clamp(-v, vec4(-80.0), vec4(80.0)));
+  o = v / (vec4(1.0) + e);
+}`;
+
+// General direct convolution (arbitrary kernel, stride, padding, dilation,
+// channel counts not divisible by 4): same 4oc x 4px MRT layout and NHWC4
+// atlas as CONV3_SRC, weights int8 tap-major RGBA8I [ceil(inC/4), taps*ceil(outC/4)].
+const CONV_GEN_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp isampler2D;
+precision highp sampler2D;
+uniform isampler2D uWeights;
+uniform sampler2D uInput;
+uniform sampler2D uScaleBias;
+uniform int uInW;
+uniform int uInH;
+uniform int uOutW;
+uniform int uOutStart;
+uniform int uStrideH;
+uniform int uStrideW;
+uniform int uPadH;
+uniform int uPadW;
+uniform int uDilH;
+uniform int uDilW;
+uniform int uTaps;
+uniform int uKw;
+uniform int uCG;
+uniform int uM;
+uniform int uPixRows;
+layout(location = 0) out vec4 o0;
+layout(location = 1) out vec4 o1;
+layout(location = 2) out vec4 o2;
+layout(location = 3) out vec4 o3;
+vec4 fetchX(int cg, int ix, int iy) {
+  int p = iy * uInW + ix;
+  int tx = p & 2047;
+  int ty = p >> 11;
+  return texelFetch(uInput, ivec2(tx, cg * uPixRows + ty), 0);
+}
+void main() {
+  ivec2 fc = ivec2(gl_FragCoord.xy);
+  int ng = fc.x;
+  int m0 = fc.y * 4;
+  int n0 = ng * 4 + uOutStart;
+  int oxs[4];
+  int oys[4];
+  for (int t = 0; t < 4; ++t) {
+    int n = n0 + t;
+    int oy = n / uOutW;
+    oxs[t] = n - oy * uOutW;
+    oys[t] = oy;
+  }
+  vec4 a0 = vec4(0.0);
+  vec4 a1 = vec4(0.0);
+  vec4 a2 = vec4(0.0);
+  vec4 a3 = vec4(0.0);
+  for (int tap = 0; tap < uTaps; ++tap) {
+    int ky = tap / uKw;
+    int kx = tap - ky * uKw;
+    int ix0 = oxs[0] * uStrideW + kx * uDilW - uPadW;
+    int iy0 = oys[0] * uStrideH + ky * uDilH - uPadH;
+    int ix1 = oxs[1] * uStrideW + kx * uDilW - uPadW;
+    int iy1 = oys[1] * uStrideH + ky * uDilH - uPadH;
+    int ix2 = oxs[2] * uStrideW + kx * uDilW - uPadW;
+    int iy2 = oys[2] * uStrideH + ky * uDilH - uPadH;
+    int ix3 = oxs[3] * uStrideW + kx * uDilW - uPadW;
+    int iy3 = oys[3] * uStrideH + ky * uDilH - uPadH;
+    bool ok0 = ix0 >= 0 && ix0 < uInW && iy0 >= 0 && iy0 < uInH;
+    bool ok1 = ix1 >= 0 && ix1 < uInW && iy1 >= 0 && iy1 < uInH;
+    bool ok2 = ix2 >= 0 && ix2 < uInW && iy2 >= 0 && iy2 < uInH;
+    bool ok3 = ix3 >= 0 && ix3 < uInW && iy3 >= 0 && iy3 < uInH;
+    int wrow = tap * uM + m0;
+    for (int cg = 0; cg < uCG; ++cg) {
+      vec4 x0 = ok0 ? fetchX(cg, ix0, iy0) : vec4(0.0);
+      vec4 x1 = ok1 ? fetchX(cg, ix1, iy1) : vec4(0.0);
+      vec4 x2 = ok2 ? fetchX(cg, ix2, iy2) : vec4(0.0);
+      vec4 x3 = ok3 ? fetchX(cg, ix3, iy3) : vec4(0.0);
+      vec4 c0 = vec4(x0.x, x1.x, x2.x, x3.x);
+      vec4 c1 = vec4(x0.y, x1.y, x2.y, x3.y);
+      vec4 c2 = vec4(x0.z, x1.z, x2.z, x3.z);
+      vec4 c3 = vec4(x0.w, x1.w, x2.w, x3.w);
+      vec4 w0 = vec4(texelFetch(uWeights, ivec2(cg, wrow), 0));
+      vec4 w1 = vec4(texelFetch(uWeights, ivec2(cg, wrow + 1), 0));
+      vec4 w2 = vec4(texelFetch(uWeights, ivec2(cg, wrow + 2), 0));
+      vec4 w3 = vec4(texelFetch(uWeights, ivec2(cg, wrow + 3), 0));
+      a0 += w0.x * c0 + w0.y * c1 + w0.z * c2 + w0.w * c3;
+      a1 += w1.x * c0 + w1.y * c1 + w1.z * c2 + w1.w * c3;
+      a2 += w2.x * c0 + w2.y * c1 + w2.z * c2 + w2.w * c3;
+      a3 += w3.x * c0 + w3.y * c1 + w3.z * c2 + w3.w * c3;
+    }
+  }
+  vec2 sb0 = texelFetch(uScaleBias, ivec2(m0, 0), 0).rg;
+  vec2 sb1 = texelFetch(uScaleBias, ivec2(m0 + 1, 0), 0).rg;
+  vec2 sb2 = texelFetch(uScaleBias, ivec2(m0 + 2, 0), 0).rg;
+  vec2 sb3 = texelFetch(uScaleBias, ivec2(m0 + 3, 0), 0).rg;
+  o0 = a0 * sb0.x + sb0.y;
+  o1 = a1 * sb1.x + sb1.y;
+  o2 = a2 * sb2.x + sb2.y;
+  o3 = a3 * sb3.x + sb3.y;
+}`;
+
 // Linear (token-major NHWC4 atlas input): 4 output rows x 4 tokens per fragment.
 const GEMM_SRC = `#version 300 es
 precision highp float;
@@ -333,12 +472,14 @@ export function createWebGL2Backend(options = {}) {
     weightCache: new Map(),
     conv: null,
     conv3: null,
+    convGen: null,
     gemm: null,
     packLinear: null,
     pack: null,
+    packSumSilu: null,
     vao: null,
     glInfo: null,
-    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, ok1: 0, ok3: 0, okL: 0 },
+    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, msG: 0, msB: 0, ok1: 0, ok3: 0, okL: 0, okG: 0, okB: 0 },
     lastError: null,
     texPool: new Map(),
     inputPool: new Map(),
@@ -394,8 +535,10 @@ export function createWebGL2Backend(options = {}) {
       if (gl.getError() !== gl.NO_ERROR) throw new Error('RGBA8I texture unsupported');
       const conv = link(gl, VERT_SRC, CONV_SRC);
       const conv3 = link(gl, VERT_SRC, CONV3_SRC);
+      const convGen = link(gl, VERT_SRC, CONV_GEN_SRC);
       const gemm = link(gl, VERT_SRC, GEMM_SRC);
       const pack = link(gl, VERT_SRC, PACK_SRC);
+      const packSumSilu = link(gl, VERT_SRC, PACK_SUM_SILU_SRC);
       const packLinear = link(gl, VERT_SRC, PACK_LINEAR_SRC);
       gl.useProgram(conv);
       gl.uniform1i(gl.getUniformLocation(conv, 'uWeights'), 0);
@@ -405,10 +548,19 @@ export function createWebGL2Backend(options = {}) {
       gl.uniform1i(gl.getUniformLocation(conv3, 'uWeights'), 0);
       gl.uniform1i(gl.getUniformLocation(conv3, 'uInput'), 1);
       gl.uniform1i(gl.getUniformLocation(conv3, 'uScaleBias'), 2);
+      gl.useProgram(convGen);
+      gl.uniform1i(gl.getUniformLocation(convGen, 'uWeights'), 0);
+      gl.uniform1i(gl.getUniformLocation(convGen, 'uInput'), 1);
+      gl.uniform1i(gl.getUniformLocation(convGen, 'uScaleBias'), 2);
       gl.useProgram(gemm);
       gl.uniform1i(gl.getUniformLocation(gemm, 'uWeights'), 0);
       gl.uniform1i(gl.getUniformLocation(gemm, 'uInput'), 1);
       gl.uniform1i(gl.getUniformLocation(gemm, 'uScaleBias'), 2);
+      gl.useProgram(packSumSilu);
+      for (let i = 0; i < 4; i += 1) {
+        gl.uniform1i(gl.getUniformLocation(packSumSilu, `uA${i}`), i);
+        gl.uniform1i(gl.getUniformLocation(packSumSilu, `uB${i}`), i + 4);
+      }
       gl.useProgram(pack);
       gl.uniform1i(gl.getUniformLocation(pack, 'uA0'), 0);
       gl.uniform1i(gl.getUniformLocation(pack, 'uA1'), 1);
@@ -421,9 +573,11 @@ export function createWebGL2Backend(options = {}) {
       gl.uniform1i(gl.getUniformLocation(packLinear, 'uA3'), 3);
       state.conv = conv;
       state.conv3 = conv3;
+      state.convGen = convGen;
       state.gemm = gemm;
       state.pack = pack;
       state.packLinear = packLinear;
+      state.packSumSilu = packSumSilu;
       state.vao = gl.createVertexArray();
       state.fb1 = gl.createFramebuffer();
       state.fb2 = gl.createFramebuffer();
@@ -605,6 +759,540 @@ export function createWebGL2Backend(options = {}) {
     entry = { wTex, sbTex };
     state.weightCache.set(key, entry);
     return entry;
+  }
+
+
+  function getWeightsGen(key, weightsPtr, scalesPtr, biasPtr, inC, outC, kh, kw) {
+    let entry = state.weightCache.get(key);
+    if (entry) return entry;
+    const gl = state.gl;
+    const memory = state.memory;
+    const taps = kh * kw;
+    const inC4 = (inC + 3) & ~3;
+    const outC4 = (outC + 3) & ~3;
+    const src = new Int8Array(memory.buffer, weightsPtr, outC * inC * taps);
+    const packed = new Int8Array(taps * outC4 * inC4);
+    for (let oc = 0; oc < outC; oc += 1) {
+      const rowBase = oc * inC * taps;
+      for (let ic = 0; ic < inC; ic += 1) {
+        const tapBase = rowBase + ic * taps;
+        for (let tap = 0; tap < taps; tap += 1) {
+          packed[(tap * outC4 + oc) * inC4 + ic] = src[tapBase + tap];
+        }
+      }
+    }
+    const wTex = makeTexture(
+      gl,
+      gl.RGBA8I,
+      inC4 / 4,
+      taps * outC4,
+      gl.RGBA_INTEGER,
+      gl.BYTE,
+      packed,
+    );
+    const scales = new Float32Array(memory.buffer, scalesPtr, outC);
+    const bias = new Float32Array(memory.buffer, biasPtr, outC);
+    const sb = new Float32Array(outC4 * 2);
+    for (let i = 0; i < outC; i += 1) {
+      sb[i * 2] = scales[i];
+      sb[i * 2 + 1] = bias[i];
+    }
+    const sbTex = makeTexture(gl, gl.RG32F, outC4, 1, gl.RG, gl.FLOAT, sb);
+    entry = { wTex, sbTex };
+    state.weightCache.set(key, entry);
+    return entry;
+  }
+
+  function runConvGen(
+    inputPtr,
+    inC,
+    inH,
+    inW,
+    weightsPtr,
+    scalesPtr,
+    biasPtr,
+    outC,
+    kh,
+    kw,
+    strideH,
+    strideW,
+    padH,
+    padW,
+    dilH,
+    dilW,
+    outH,
+    outW,
+    outPtr,
+    act,
+  ) {
+    state.stats.calls += 1;
+    const t0 = performance.now();
+    if (!state.enabled && !init()) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (!state.memory) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const inPix = inH * inW;
+    const outPix = outH * outW;
+    if (inC <= 0 || outC <= 0 || inPix <= 0 || outPix <= 0 || kh <= 0 || kw <= 0) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (state.maxTex < 2048) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const gl = state.gl;
+    const inC4 = (inC + 3) & ~3;
+    const outC4 = (outC + 3) & ~3;
+    const inCG = inC4 / 4;
+    const taps = kh * kw;
+    const pixW = 2048;
+    const pixRows = Math.ceil(inPix / pixW);
+    const atlasH = pixRows * inCG;
+    if (outC4 > state.maxTex || atlasH > state.maxTex || taps * outC4 > state.maxTex) {
+      state.stats.fallback += 1;
+      state.lastError = `texture-limit-gen atlasH=${atlasH} outC=${outC4}`;
+      return 0;
+    }
+    const key = `kg:${weightsPtr}:${scalesPtr}:${biasPtr}:${inC}:${outC}:${kh}:${kw}`;
+    let inputTex = null;
+    let att = null;
+    let outTex = null;
+    let fb1 = null;
+    let fb2 = null;
+    let tileW = 0;
+    let tileOG = 0;
+    try {
+      const source = getWeightsGen(key, weightsPtr, scalesPtr, biasPtr, inC, outC, kh, kw);
+      const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * inPix);
+      const atlasLen = pixW * atlasH * 4;
+      let atlas = state.atlasPool.get(atlasLen);
+      if (!atlas) {
+        atlas = new Float32Array(atlasLen);
+        state.atlasPool.set(atlasLen, atlas);
+      }
+      for (let cg = 0; cg < inCG; cg += 1) {
+        const c0 = cg * 4;
+        const base = cg * pixRows * pixW * 4;
+        if (c0 + 3 < inC) {
+          const p0 = c0 * inPix;
+          const p1 = p0 + inPix;
+          const p2 = p1 + inPix;
+          const p3 = p2 + inPix;
+          for (let p = 0; p < inPix; p += 1) {
+            const o = base + p * 4;
+            atlas[o] = inputView[p0 + p];
+            atlas[o + 1] = inputView[p1 + p];
+            atlas[o + 2] = inputView[p2 + p];
+            atlas[o + 3] = inputView[p3 + p];
+          }
+        } else {
+          for (let p = 0; p < inPix; p += 1) {
+            const o = base + p * 4;
+            atlas[o] = c0 < inC ? inputView[c0 * inPix + p] : 0;
+            atlas[o + 1] = c0 + 1 < inC ? inputView[(c0 + 1) * inPix + p] : 0;
+            atlas[o + 2] = c0 + 2 < inC ? inputView[(c0 + 2) * inPix + p] : 0;
+            atlas[o + 3] = c0 + 3 < inC ? inputView[(c0 + 3) * inPix + p] : 0;
+          }
+        }
+      }
+      inputTex = acquireInput(pixW, atlasH, atlas);
+      const outView = new Float32Array(state.memory.buffer, outPtr, outC * outPix);
+      const tilePix = state.maxTex * 4;
+      for (let start = 0; start < outPix; start += tilePix) {
+        const remaining = outPix - start;
+        const tileReal = Math.min(tilePix, remaining);
+        const wNtile = Math.ceil(tileReal / 4);
+        const tilePadded = wNtile * 4;
+        tileW = wNtile;
+        tileOG = outC4 / 4;
+        att = [
+          acquireTarget(wNtile, outC4 / 4),
+          acquireTarget(wNtile, outC4 / 4),
+          acquireTarget(wNtile, outC4 / 4),
+          acquireTarget(wNtile, outC4 / 4),
+        ];
+        outTex = acquireTarget(wNtile, outC4);
+        fb1 = state.fb1;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb1);
+        for (let i = 0; i < 4; i += 1) {
+          gl.framebufferTexture2D(
+            gl.FRAMEBUFFER,
+            gl.COLOR_ATTACHMENT0 + i,
+            gl.TEXTURE_2D,
+            att[i],
+            0,
+          );
+        }
+        gl.drawBuffers([
+          gl.COLOR_ATTACHMENT0,
+          gl.COLOR_ATTACHMENT1,
+          gl.COLOR_ATTACHMENT2,
+          gl.COLOR_ATTACHMENT3,
+        ]);
+        if (
+          !state.fboChecked &&
+          gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE
+        ) {
+          state.stats.fallback += 1;
+          state.lastError = 'framebuffer-incomplete-gen-a';
+          return 0;
+        }
+        gl.disable(gl.BLEND);
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.disable(gl.CULL_FACE);
+        gl.colorMask(true, true, true, true);
+        gl.useProgram(state.convGen);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInW'), inW);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInH'), inH);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutW'), outW);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutStart'), start);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideH'), strideH);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideW'), strideW);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadH'), padH);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadW'), padW);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilH'), dilH);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilW'), dilW);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uTaps'), taps);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uKw'), kw);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCG'), inCG);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uM'), outC4);
+        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPixRows'), pixRows);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, source.wTex);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, inputTex);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, source.sbTex);
+        gl.bindVertexArray(state.vao);
+        gl.viewport(0, 0, wNtile, outC4 / 4);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        fb2 = state.fb2;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb2);
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_2D,
+          outTex,
+          0,
+        );
+        gl.readBuffer(gl.COLOR_ATTACHMENT0);
+        if (
+          !state.fboChecked &&
+          gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE
+        ) {
+          state.stats.fallback += 1;
+          state.lastError = 'framebuffer-incomplete-gen-b';
+          return 0;
+        }
+        state.fboChecked = true;
+        gl.useProgram(state.pack);
+        gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), act || 0);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, att[0]);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, att[1]);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, att[2]);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, att[3]);
+        gl.viewport(0, 0, wNtile, outC4);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb2);
+        gl.readBuffer(gl.COLOR_ATTACHMENT0);
+        if (start === 0 && tilePadded === outPix && outC4 === outC) {
+          gl.readPixels(0, 0, wNtile, outC, gl.RGBA, gl.FLOAT, outView);
+        } else {
+          const tmp = acquireTmp(outC4 * tilePadded);
+          gl.readPixels(0, 0, wNtile, outC4, gl.RGBA, gl.FLOAT, tmp);
+          for (let oc = 0; oc < outC; oc += 1) {
+            outView.set(
+              tmp.subarray(oc * tilePadded, oc * tilePadded + tileReal),
+              oc * outPix + start,
+            );
+          }
+        }
+        for (const tex of att) releaseTarget(wNtile, outC4 / 4, tex);
+        releaseTarget(wNtile, outC4, outTex);
+        att = null;
+        outTex = null;
+      }
+      state.stats.ok += 1;
+      state.stats.okG += 1;
+      state.stats.msG += performance.now() - t0;
+      return 1;
+    } catch (error) {
+      state.enabled = false;
+      state.stats.fallback += 1;
+      state.stats.errors += 1;
+      state.reason = String(error && error.message ? error.message : error);
+      return 0;
+    } finally {
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      releaseInput(pixW, atlasH, inputTex);
+      if (att) {
+        for (const tex of att) releaseTarget(tileW, tileOG, tex);
+      }
+      if (outTex) releaseTarget(tileW, outC4, outTex);
+    }
+  }
+
+
+  function runBottleneck(
+    inputPtr,
+    inC,
+    inH,
+    inW,
+    w3Ptr,
+    s3Ptr,
+    b3Ptr,
+    w1Ptr,
+    s1Ptr,
+    b1Ptr,
+    outC,
+    outPtr,
+  ) {
+    state.stats.calls += 1;
+    const t0 = performance.now();
+    if (!state.enabled && !init()) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (!state.memory) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const inPix = inH * inW;
+    const outPix = inPix;
+    if (inC % 4 !== 0 || outC % 4 !== 0 || inC <= 0 || outC <= 0 || inPix <= 0) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (state.maxTex < 2048) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const gl = state.gl;
+    const inCG = inC / 4;
+    const pixW = 2048;
+    const pixRows = Math.ceil(inPix / pixW);
+    const atlasH = pixRows * inCG;
+    const wN = Math.ceil(outPix / 4);
+    const outPadded = wN * 4;
+    if (
+      wN > state.maxTex ||
+      outC > state.maxTex ||
+      atlasH > state.maxTex ||
+      9 * outC > state.maxTex ||
+      outC > state.maxTex
+    ) {
+      state.stats.fallback += 1;
+      state.lastError = `texture-limit-b atlasH=${atlasH} wN=${wN}`;
+      return 0;
+    }
+    const k3 = `k3:${w3Ptr}:${s3Ptr}:${b3Ptr}:${inC}:${outC}`;
+    const k1 = `kg:${w1Ptr}:${s1Ptr}:${b1Ptr}:${inC}:${outC}:1:1`;
+    let inputTex = null;
+    let attA = null;
+    let attB = null;
+    let outTex = null;
+    try {
+      const src3 = getWeights3(k3, w3Ptr, s3Ptr, b3Ptr, inC, outC);
+      const src1 = getWeightsGen(k1, w1Ptr, s1Ptr, b1Ptr, inC, outC, 1, 1);
+      const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * inPix);
+      const atlasLen = pixW * atlasH * 4;
+      let atlas = state.atlasPool.get(atlasLen);
+      if (!atlas) {
+        atlas = new Float32Array(atlasLen);
+        state.atlasPool.set(atlasLen, atlas);
+      }
+      for (let cg = 0; cg < inCG; cg += 1) {
+        const c0 = cg * 4 * inPix;
+        const c1 = c0 + inPix;
+        const c2 = c1 + inPix;
+        const c3 = c2 + inPix;
+        const base = cg * pixRows * pixW * 4;
+        for (let p = 0; p < inPix; p += 1) {
+          const o = base + p * 4;
+          atlas[o] = inputView[c0 + p];
+          atlas[o + 1] = inputView[c1 + p];
+          atlas[o + 2] = inputView[c2 + p];
+          atlas[o + 3] = inputView[c3 + p];
+        }
+      }
+      inputTex = acquireInput(pixW, atlasH, atlas);
+      attA = [
+        acquireTarget(wN, outC / 4),
+        acquireTarget(wN, outC / 4),
+        acquireTarget(wN, outC / 4),
+        acquireTarget(wN, outC / 4),
+      ];
+      attB = [
+        acquireTarget(wN, outC / 4),
+        acquireTarget(wN, outC / 4),
+        acquireTarget(wN, outC / 4),
+        acquireTarget(wN, outC / 4),
+      ];
+      outTex = acquireTarget(wN, outC);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(true, true, true, true);
+      gl.useProgram(state.conv3);
+      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uInW'), inW);
+      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uInH'), inH);
+      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uOutW'), inW);
+      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uStride'), 1);
+      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uCG'), inCG);
+      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uM'), outC);
+      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uPixRows'), pixRows);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb1);
+      for (let i = 0; i < 4; i += 1) {
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0 + i,
+          gl.TEXTURE_2D,
+          attA[i],
+          0,
+        );
+      }
+      gl.drawBuffers([
+        gl.COLOR_ATTACHMENT0,
+        gl.COLOR_ATTACHMENT1,
+        gl.COLOR_ATTACHMENT2,
+        gl.COLOR_ATTACHMENT3,
+      ]);
+      if (
+        !state.fboChecked &&
+        gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE
+      ) {
+        state.stats.fallback += 1;
+        state.lastError = 'framebuffer-incomplete-b-a';
+        return 0;
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, src3.wTex);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, inputTex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, src3.sbTex);
+      gl.bindVertexArray(state.vao);
+      gl.viewport(0, 0, wN, outC / 4);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      for (let i = 0; i < 4; i += 1) {
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0 + i,
+          gl.TEXTURE_2D,
+          attB[i],
+          0,
+        );
+      }
+      gl.useProgram(state.convGen);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInW'), inW);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInH'), inH);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutW'), inW);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutStart'), 0);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideH'), 1);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideW'), 1);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadH'), 0);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadW'), 0);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilH'), 1);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilW'), 1);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uTaps'), 1);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uKw'), 1);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCG'), inCG);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uM'), outC);
+      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPixRows'), pixRows);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, src1.wTex);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, inputTex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, src1.sbTex);
+      gl.viewport(0, 0, wN, outC / 4);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        outTex,
+        0,
+      );
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      if (
+        !state.fboChecked &&
+        gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE
+      ) {
+        state.stats.fallback += 1;
+        state.lastError = 'framebuffer-incomplete-b-b';
+        return 0;
+      }
+      state.fboChecked = true;
+      gl.useProgram(state.packSumSilu);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, attA[0]);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, attA[1]);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, attA[2]);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, attA[3]);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, attB[0]);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, attB[1]);
+      gl.activeTexture(gl.TEXTURE6);
+      gl.bindTexture(gl.TEXTURE_2D, attB[2]);
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, attB[3]);
+      gl.viewport(0, 0, wN, outC);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      const outView = new Float32Array(state.memory.buffer, outPtr, outC * outPix);
+      if (outPadded === outPix) {
+        gl.readPixels(0, 0, wN, outC, gl.RGBA, gl.FLOAT, outView);
+      } else {
+        const tmp = acquireTmp(outC * outPadded);
+        gl.readPixels(0, 0, wN, outC, gl.RGBA, gl.FLOAT, tmp);
+        for (let oc = 0; oc < outC; oc += 1) {
+          outView.set(tmp.subarray(oc * outPadded, oc * outPadded + outPix), oc * outPix);
+        }
+      }
+      state.stats.ok += 1;
+      state.stats.okB += 1;
+      state.stats.msB += performance.now() - t0;
+      return 1;
+    } catch (error) {
+      state.enabled = false;
+      state.stats.fallback += 1;
+      state.stats.errors += 1;
+      state.reason = String(error && error.message ? error.message : error);
+      return 0;
+    } finally {
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      releaseInput(pixW, atlasH, inputTex);
+      if (attA) {
+        for (const tex of attA) releaseTarget(wN, outC / 4, tex);
+      }
+      if (attB) {
+        for (const tex of attB) releaseTarget(wN, outC / 4, tex);
+      }
+      if (outTex) releaseTarget(wN, outC, outTex);
+    }
   }
 
   // The conv hook needs to read back before deleting outTex/fb2, so expose
@@ -1221,6 +1909,80 @@ export function createWebGL2Backend(options = {}) {
         outW,
         outPtr,
         act || 0,
+      );
+    },
+    convgen(
+      inputPtr,
+      inC,
+      inH,
+      inW,
+      weightsPtr,
+      scalesPtr,
+      biasPtr,
+      outC,
+      kh,
+      kw,
+      strideH,
+      strideW,
+      padH,
+      padW,
+      dilH,
+      dilW,
+      outH,
+      outW,
+      outPtr,
+      act,
+    ) {
+      return runConvGen(
+        inputPtr,
+        inC,
+        inH,
+        inW,
+        weightsPtr,
+        scalesPtr,
+        biasPtr,
+        outC,
+        kh,
+        kw,
+        strideH,
+        strideW,
+        padH,
+        padW,
+        dilH,
+        dilW,
+        outH,
+        outW,
+        outPtr,
+        act || 0,
+      );
+    },
+    bottleneck(
+      inputPtr,
+      inC,
+      inH,
+      inW,
+      w3Ptr,
+      s3Ptr,
+      b3Ptr,
+      w1Ptr,
+      s1Ptr,
+      b1Ptr,
+      outC,
+      outPtr,
+    ) {
+      return runBottleneck(
+        inputPtr,
+        inC,
+        inH,
+        inW,
+        w3Ptr,
+        s3Ptr,
+        b3Ptr,
+        w1Ptr,
+        s1Ptr,
+        b1Ptr,
+        outC,
+        outPtr,
       );
     },
     linear(inputPtr, tokens, weightsPtr, scalesPtr, biasPtr, rows, cols, outPtr) {
