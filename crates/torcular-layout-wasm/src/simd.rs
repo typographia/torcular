@@ -62,6 +62,22 @@ mod imp {
         }
 
         #[inline(always)]
+        pub fn sub(self, other: Self) -> Self {
+            Self {
+                lo: f32x4_sub(self.lo, other.lo),
+                hi: f32x4_sub(self.hi, other.hi),
+            }
+        }
+
+        #[inline(always)]
+        pub fn mul(self, other: Self) -> Self {
+            Self {
+                lo: f32x4_mul(self.lo, other.lo),
+                hi: f32x4_mul(self.hi, other.hi),
+            }
+        }
+
+        #[inline(always)]
         pub fn mul_add(self, a: Self, b: Self) -> Self {
             Self {
                 lo: f32x4_relaxed_madd(a.lo, b.lo, self.lo),
@@ -214,6 +230,22 @@ mod imp {
             Self {
                 lo: f32x4_add(self.lo, other.lo),
                 hi: f32x4_add(self.hi, other.hi),
+            }
+        }
+
+        #[inline(always)]
+        pub fn sub(self, other: Self) -> Self {
+            Self {
+                lo: f32x4_sub(self.lo, other.lo),
+                hi: f32x4_sub(self.hi, other.hi),
+            }
+        }
+
+        #[inline(always)]
+        pub fn mul(self, other: Self) -> Self {
+            Self {
+                lo: f32x4_mul(self.lo, other.lo),
+                hi: f32x4_mul(self.hi, other.hi),
             }
         }
 
@@ -374,6 +406,26 @@ mod imp {
         }
 
         #[inline(always)]
+        pub fn sub(self, other: Self) -> Self {
+            unsafe {
+                Self {
+                    lo: _mm_sub_ps(self.lo, other.lo),
+                    hi: _mm_sub_ps(self.hi, other.hi),
+                }
+            }
+        }
+
+        #[inline(always)]
+        pub fn mul(self, other: Self) -> Self {
+            unsafe {
+                Self {
+                    lo: _mm_mul_ps(self.lo, other.lo),
+                    hi: _mm_mul_ps(self.hi, other.hi),
+                }
+            }
+        }
+
+        #[inline(always)]
         pub fn mul_add(self, a: Self, b: Self) -> Self {
             unsafe {
                 Self {
@@ -498,6 +550,24 @@ mod imp {
             let mut out = self.0;
             for i in 0..8 {
                 out[i] += other.0[i];
+            }
+            Self(out)
+        }
+
+        #[inline(always)]
+        pub fn sub(self, other: Self) -> Self {
+            let mut out = self.0;
+            for i in 0..8 {
+                out[i] -= other.0[i];
+            }
+            Self(out)
+        }
+
+        #[inline(always)]
+        pub fn mul(self, other: Self) -> Self {
+            let mut out = self.0;
+            for i in 0..8 {
+                out[i] *= other.0[i];
             }
             Self(out)
         }

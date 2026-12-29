@@ -503,7 +503,19 @@ uniform sampler2D uIn;
 uniform isampler2D uWeights;
 uniform sampler2D uScaleBias;
 uniform int uInCG;
+uniform int uAct;
 out vec4 o;
+float geluF(float x) {
+  float ax = abs(x);
+  float t = 1.0 / (1.0 + 0.3275911 * ax);
+  float poly = 1.061405429 * t - 1.453152027;
+  poly = poly * t + 1.421413741;
+  poly = poly * t - 0.284496736;
+  poly = poly * t + 0.254829592;
+  float y = 1.0 - poly * t * exp(-ax * ax);
+  float e = x < 0.0 ? -y : y;
+  return 0.5 * x * (1.0 + e);
+}
 void main() {
   ivec2 fc = ivec2(gl_FragCoord.xy);
   int ocg = fc.x;
@@ -528,12 +540,18 @@ void main() {
   vec2 sb1 = texelFetch(uScaleBias, ivec2(oc0 + 1, 0), 0).rg;
   vec2 sb2 = texelFetch(uScaleBias, ivec2(oc0 + 2, 0), 0).rg;
   vec2 sb3 = texelFetch(uScaleBias, ivec2(oc0 + 3, 0), 0).rg;
-  o = vec4(
+  vec4 r = vec4(
     a0 * sb0.x + sb0.y,
     a1 * sb1.x + sb1.y,
     a2 * sb2.x + sb2.y,
     a3 * sb3.x + sb3.y
   );
+  if (uAct == 1) {
+    r = max(r, vec4(0.0));
+  } else if (uAct == 2) {
+    r = vec4(geluF(r.x), geluF(r.y), geluF(r.z), geluF(r.w));
+  }
+  o = r;
 }`;
 
 // Q/K^T scaled scores: output texture [ceil(tokens/4), tokens*8] holding 4
@@ -1015,6 +1033,22 @@ function createContext() {
   }
 }
 
+const uniformLocations = new WeakMap();
+
+function uniformLocation(gl, program, name) {
+  let map = uniformLocations.get(program);
+  if (!map) {
+    map = new Map();
+    uniformLocations.set(program, map);
+  }
+  let loc = map.get(name);
+  if (loc === undefined) {
+    loc = gl.getUniformLocation(program, name);
+    map.set(name, loc);
+  }
+  return loc;
+}
+
 function compile(gl, type, src) {
   const sh = gl.createShader(type);
   gl.shaderSource(sh, src);
@@ -1050,6 +1084,8 @@ export function createWebGL2Backend(options = {}) {
   const state = {
     memory: null,
     gl: null,
+    fp32: false,
+    texFmt: new WeakMap(),
     enabled: false,
     disabled: false,
     reason: 'not-initialized',
@@ -1078,7 +1114,7 @@ export function createWebGL2Backend(options = {}) {
     pinSeq: 0,
     vao: null,
     glInfo: null,
-    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, msG: 0, msB: 0, msP: 0, msC: 0, msH: 0, msD2: 0, msD: 0, msV: 0, msS: 0, ok1: 0, ok3: 0, okL: 0, okG: 0, okB: 0, okP: 0, okC: 0, okH: 0, okD2: 0, okD: 0, okV: 0, okS: 0 },
+    stats: { calls: 0, ok: 0, fallback: 0, errors: 0, ms1: 0, ms3: 0, msL: 0, msG: 0, msB: 0, msP: 0, msC: 0, msH: 0, msD2: 0, msD: 0, msV: 0, msS: 0, msM: 0, ok1: 0, ok3: 0, okL: 0, okG: 0, okB: 0, okP: 0, okC: 0, okH: 0, okD2: 0, okD: 0, okV: 0, okS: 0, okM: 0 },
     lastError: null,
     texPool: new Map(),
     inputPool: new Map(),
@@ -1152,84 +1188,84 @@ export function createWebGL2Backend(options = {}) {
       const attValue = link(gl, VERT_SRC, ATT_VALUE_SRC);
       const packLinear = link(gl, VERT_SRC, PACK_LINEAR_SRC);
       gl.useProgram(conv);
-      gl.uniform1i(gl.getUniformLocation(conv, 'uWeights'), 0);
-      gl.uniform1i(gl.getUniformLocation(conv, 'uInput'), 1);
-      gl.uniform1i(gl.getUniformLocation(conv, 'uScaleBias'), 2);
+      gl.uniform1i(uniformLocation(gl, conv, 'uWeights'), 0);
+      gl.uniform1i(uniformLocation(gl, conv, 'uInput'), 1);
+      gl.uniform1i(uniformLocation(gl, conv, 'uScaleBias'), 2);
       gl.useProgram(conv3);
-      gl.uniform1i(gl.getUniformLocation(conv3, 'uWeights'), 0);
-      gl.uniform1i(gl.getUniformLocation(conv3, 'uInput'), 1);
-      gl.uniform1i(gl.getUniformLocation(conv3, 'uScaleBias'), 2);
+      gl.uniform1i(uniformLocation(gl, conv3, 'uWeights'), 0);
+      gl.uniform1i(uniformLocation(gl, conv3, 'uInput'), 1);
+      gl.uniform1i(uniformLocation(gl, conv3, 'uScaleBias'), 2);
       gl.useProgram(convGen);
-      gl.uniform1i(gl.getUniformLocation(convGen, 'uWeights'), 0);
-      gl.uniform1i(gl.getUniformLocation(convGen, 'uInput'), 1);
-      gl.uniform1i(gl.getUniformLocation(convGen, 'uScaleBias'), 2);
+      gl.uniform1i(uniformLocation(gl, convGen, 'uWeights'), 0);
+      gl.uniform1i(uniformLocation(gl, convGen, 'uInput'), 1);
+      gl.uniform1i(uniformLocation(gl, convGen, 'uScaleBias'), 2);
       gl.useProgram(gemm);
-      gl.uniform1i(gl.getUniformLocation(gemm, 'uWeights'), 0);
-      gl.uniform1i(gl.getUniformLocation(gemm, 'uInput'), 1);
-      gl.uniform1i(gl.getUniformLocation(gemm, 'uScaleBias'), 2);
+      gl.uniform1i(uniformLocation(gl, gemm, 'uWeights'), 0);
+      gl.uniform1i(uniformLocation(gl, gemm, 'uInput'), 1);
+      gl.uniform1i(uniformLocation(gl, gemm, 'uScaleBias'), 2);
       gl.useProgram(packSumSilu);
       for (let i = 0; i < 4; i += 1) {
-        gl.uniform1i(gl.getUniformLocation(packSumSilu, `uA${i}`), i);
-        gl.uniform1i(gl.getUniformLocation(packSumSilu, `uB${i}`), i + 4);
+        gl.uniform1i(uniformLocation(gl, packSumSilu, `uA${i}`), i);
+        gl.uniform1i(uniformLocation(gl, packSumSilu, `uB${i}`), i + 4);
       }
       gl.useProgram(matrixToAtlas);
-      gl.uniform1i(gl.getUniformLocation(matrixToAtlas, 'uIn'), 0);
+      gl.uniform1i(uniformLocation(gl, matrixToAtlas, 'uIn'), 0);
       gl.useProgram(packSumAtlas);
       for (let i = 0; i < 4; i += 1) {
-        gl.uniform1i(gl.getUniformLocation(packSumAtlas, `uA${i}`), i);
-        gl.uniform1i(gl.getUniformLocation(packSumAtlas, `uB${i}`), i + 4);
+        gl.uniform1i(uniformLocation(gl, packSumAtlas, `uA${i}`), i);
+        gl.uniform1i(uniformLocation(gl, packSumAtlas, `uB${i}`), i + 4);
       }
       gl.useProgram(packSumAdd);
       for (let i = 0; i < 4; i += 1) {
-        gl.uniform1i(gl.getUniformLocation(packSumAdd, `uA${i}`), i);
-        gl.uniform1i(gl.getUniformLocation(packSumAdd, `uB${i}`), i + 4);
+        gl.uniform1i(uniformLocation(gl, packSumAdd, `uA${i}`), i);
+        gl.uniform1i(uniformLocation(gl, packSumAdd, `uB${i}`), i + 4);
       }
-      gl.uniform1i(gl.getUniformLocation(packSumAdd, 'uAdd'), 8);
+      gl.uniform1i(uniformLocation(gl, packSumAdd, 'uAdd'), 8);
       gl.useProgram(packAtlasAct);
       for (let i = 0; i < 4; i += 1) {
-        gl.uniform1i(gl.getUniformLocation(packAtlasAct, `uA${i}`), i);
+        gl.uniform1i(uniformLocation(gl, packAtlasAct, `uA${i}`), i);
       }
       gl.useProgram(convDw);
-      gl.uniform1i(gl.getUniformLocation(convDw, 'uWeights'), 0);
-      gl.uniform1i(gl.getUniformLocation(convDw, 'uInput'), 1);
-      gl.uniform1i(gl.getUniformLocation(convDw, 'uScaleBias'), 2);
+      gl.uniform1i(uniformLocation(gl, convDw, 'uWeights'), 0);
+      gl.uniform1i(uniformLocation(gl, convDw, 'uInput'), 1);
+      gl.uniform1i(uniformLocation(gl, convDw, 'uScaleBias'), 2);
       gl.useProgram(packReluAdd);
       for (let i = 0; i < 4; i += 1) {
-        gl.uniform1i(gl.getUniformLocation(packReluAdd, `uA${i}`), i);
+        gl.uniform1i(uniformLocation(gl, packReluAdd, `uA${i}`), i);
       }
-      gl.uniform1i(gl.getUniformLocation(packReluAdd, 'uAdd'), 4);
+      gl.uniform1i(uniformLocation(gl, packReluAdd, 'uAdd'), 4);
       gl.useProgram(valueSample);
-      gl.uniform1i(gl.getUniformLocation(valueSample, 'uEnc'), 0);
-      gl.uniform1i(gl.getUniformLocation(valueSample, 'uRects'), 1);
-      gl.uniform1i(gl.getUniformLocation(valueSample, 'uOffsets'), 2);
-      gl.uniform1i(gl.getUniformLocation(valueSample, 'uWeights'), 3);
+      gl.uniform1i(uniformLocation(gl, valueSample, 'uEnc'), 0);
+      gl.uniform1i(uniformLocation(gl, valueSample, 'uRects'), 1);
+      gl.uniform1i(uniformLocation(gl, valueSample, 'uOffsets'), 2);
+      gl.uniform1i(uniformLocation(gl, valueSample, 'uWeights'), 3);
       gl.useProgram(valueProject);
-      gl.uniform1i(gl.getUniformLocation(valueProject, 'uS'), 0);
-      gl.uniform1i(gl.getUniformLocation(valueProject, 'uWeights'), 1);
-      gl.uniform1i(gl.getUniformLocation(valueProject, 'uScaleBias'), 2);
+      gl.uniform1i(uniformLocation(gl, valueProject, 'uS'), 0);
+      gl.uniform1i(uniformLocation(gl, valueProject, 'uWeights'), 1);
+      gl.uniform1i(uniformLocation(gl, valueProject, 'uScaleBias'), 2);
       gl.useProgram(attProj);
-      gl.uniform1i(gl.getUniformLocation(attProj, 'uIn'), 0);
-      gl.uniform1i(gl.getUniformLocation(attProj, 'uWeights'), 1);
-      gl.uniform1i(gl.getUniformLocation(attProj, 'uScaleBias'), 2);
+      gl.uniform1i(uniformLocation(gl, attProj, 'uIn'), 0);
+      gl.uniform1i(uniformLocation(gl, attProj, 'uWeights'), 1);
+      gl.uniform1i(uniformLocation(gl, attProj, 'uScaleBias'), 2);
       gl.useProgram(attScore);
-      gl.uniform1i(gl.getUniformLocation(attScore, 'uQ'), 0);
-      gl.uniform1i(gl.getUniformLocation(attScore, 'uK'), 1);
+      gl.uniform1i(uniformLocation(gl, attScore, 'uQ'), 0);
+      gl.uniform1i(uniformLocation(gl, attScore, 'uK'), 1);
       gl.useProgram(attSoftmax);
-      gl.uniform1i(gl.getUniformLocation(attSoftmax, 'uScore'), 0);
+      gl.uniform1i(uniformLocation(gl, attSoftmax, 'uScore'), 0);
       gl.useProgram(attValue);
-      gl.uniform1i(gl.getUniformLocation(attValue, 'uScore'), 0);
-      gl.uniform1i(gl.getUniformLocation(attValue, 'uStats'), 1);
-      gl.uniform1i(gl.getUniformLocation(attValue, 'uV'), 2);
+      gl.uniform1i(uniformLocation(gl, attValue, 'uScore'), 0);
+      gl.uniform1i(uniformLocation(gl, attValue, 'uStats'), 1);
+      gl.uniform1i(uniformLocation(gl, attValue, 'uV'), 2);
       gl.useProgram(pack);
-      gl.uniform1i(gl.getUniformLocation(pack, 'uA0'), 0);
-      gl.uniform1i(gl.getUniformLocation(pack, 'uA1'), 1);
-      gl.uniform1i(gl.getUniformLocation(pack, 'uA2'), 2);
-      gl.uniform1i(gl.getUniformLocation(pack, 'uA3'), 3);
+      gl.uniform1i(uniformLocation(gl, pack, 'uA0'), 0);
+      gl.uniform1i(uniformLocation(gl, pack, 'uA1'), 1);
+      gl.uniform1i(uniformLocation(gl, pack, 'uA2'), 2);
+      gl.uniform1i(uniformLocation(gl, pack, 'uA3'), 3);
       gl.useProgram(packLinear);
-      gl.uniform1i(gl.getUniformLocation(packLinear, 'uA0'), 0);
-      gl.uniform1i(gl.getUniformLocation(packLinear, 'uA1'), 1);
-      gl.uniform1i(gl.getUniformLocation(packLinear, 'uA2'), 2);
-      gl.uniform1i(gl.getUniformLocation(packLinear, 'uA3'), 3);
+      gl.uniform1i(uniformLocation(gl, packLinear, 'uA0'), 0);
+      gl.uniform1i(uniformLocation(gl, packLinear, 'uA1'), 1);
+      gl.uniform1i(uniformLocation(gl, packLinear, 'uA2'), 2);
+      gl.uniform1i(uniformLocation(gl, packLinear, 'uA3'), 3);
       state.conv = conv;
       state.conv3 = conv3;
       state.convGen = convGen;
@@ -1292,26 +1328,37 @@ export function createWebGL2Backend(options = {}) {
     return tex;
   }
 
-  function makeTarget(gl, width, height) {
-    const tex = makeTexture(gl, gl.RGBA32F, width, height, gl.RGBA, gl.FLOAT, null);
+  function makeTarget(gl, width, height, fp32) {
+    const tex = makeTexture(
+      gl,
+      fp32 ? gl.RGBA32F : gl.RGBA16F,
+      width,
+      height,
+      gl.RGBA,
+      gl.FLOAT,
+      null,
+    );
+    state.texFmt.set(tex, fp32 === true);
     return tex;
   }
 
   function acquireTarget(w, h) {
     const gl = state.gl;
-    const key = `${w}x${h}`;
+    const fp32 = state.fp32 === true;
+    const key = `${fp32 ? 'f32' : 'f16'}:${w}x${h}`;
     let list = state.texPool.get(key);
     if (!list) {
       list = [];
       state.texPool.set(key, list);
     }
     if (list.length) return list.pop();
-    return makeTarget(gl, w, h);
+    return makeTarget(gl, w, h, fp32);
   }
 
   function releaseTarget(w, h, tex) {
     if (!tex) return;
-    const key = `${w}x${h}`;
+    const fp32 = state.texFmt.get(tex) === true;
+    const key = `${fp32 ? 'f32' : 'f16'}:${w}x${h}`;
     let list = state.texPool.get(key);
     if (!list) {
       list = [];
@@ -1326,7 +1373,8 @@ export function createWebGL2Backend(options = {}) {
 
   function acquireInput(w, h, data) {
     const gl = state.gl;
-    const key = `${w}x${h}`;
+    const fp32 = state.fp32 === true;
+    const key = `${fp32 ? 'f32' : 'f16'}:${w}x${h}`;
     let list = state.inputPool.get(key);
     if (!list) {
       list = [];
@@ -1334,7 +1382,17 @@ export function createWebGL2Backend(options = {}) {
     }
     let tex = list.pop();
     if (!tex) {
-      return makeTexture(gl, gl.RGBA32F, w, h, gl.RGBA, gl.FLOAT, data);
+      tex = makeTexture(
+        gl,
+        fp32 ? gl.RGBA32F : gl.RGBA16F,
+        w,
+        h,
+        gl.RGBA,
+        gl.FLOAT,
+        data,
+      );
+      state.texFmt.set(tex, fp32);
+      return tex;
     }
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -1344,7 +1402,8 @@ export function createWebGL2Backend(options = {}) {
 
   function releaseInput(w, h, tex) {
     if (!tex) return;
-    const key = `${w}x${h}`;
+    const fp32 = state.texFmt.get(tex) === true;
+    const key = `${fp32 ? 'f32' : 'f16'}:${w}x${h}`;
     let list = state.inputPool.get(key);
     if (!list) {
       list = [];
@@ -1399,14 +1458,23 @@ export function createWebGL2Backend(options = {}) {
     if (entry) return entry;
     const gl = state.gl;
     const memory = state.memory;
-    const src = new Int8Array(memory.buffer, weightsPtr, inC * outC * 9);
-    const packed = new Int8Array(9 * outC * inC);
-    for (let oc = 0; oc < outC; oc += 1) {
-      const rowBase = oc * inC * 9;
-      for (let ic = 0; ic < inC; ic += 1) {
-        const tapBase = rowBase + ic * 9;
-        for (let tap = 0; tap < 9; tap += 1) {
-          packed[(tap * outC + oc) * inC + ic] = src[tapBase + tap];
+    let packed;
+    if (state.exports && state.exports.tl_pack_w3) {
+      const ptr = state.exports.tl_pack_w3(weightsPtr, outC, inC);
+      packed = new Int8Array(memory.buffer, ptr, 9 * outC * inC);
+    } else {
+      const src = new Int8Array(memory.buffer, weightsPtr, inC * outC * 9);
+      packed = new Int8Array(9 * outC * inC);
+      const plane = outC * inC;
+      for (let oc = 0; oc < outC; oc += 1) {
+        const rowBase = oc * inC * 9;
+        const dstRow = oc * inC;
+        for (let ic = 0; ic < inC; ic += 1) {
+          const s = rowBase + ic * 9;
+          const d = dstRow + ic;
+          for (let tap = 0; tap < 9; tap += 1) {
+            packed[d + tap * plane] = src[s + tap];
+          }
         }
       }
     }
@@ -1439,21 +1507,27 @@ export function createWebGL2Backend(options = {}) {
     const gl = state.gl;
     const memory = state.memory;
     const taps = kh * kw;
-    const src = new Int8Array(memory.buffer, weightsPtr, channels * taps);
-    const packed = new Int8Array(channels * taps);
-    const cgCount = channels / 4;
-    for (let oc = 0; oc < channels; oc += 1) {
-      const cg = oc >> 2;
-      const r = oc & 3;
-      const row = oc * taps;
-      for (let tap = 0; tap < taps; tap += 1) {
-        packed[(tap * cgCount + cg) * 4 + r] = src[row + tap];
+    let packed;
+    if (state.exports && state.exports.tl_pack_wdw) {
+      const ptr = state.exports.tl_pack_wdw(weightsPtr, channels, taps);
+      packed = new Int8Array(memory.buffer, ptr, channels * taps);
+    } else {
+      const src = new Int8Array(memory.buffer, weightsPtr, channels * taps);
+      packed = new Int8Array(channels * taps);
+      const cgCount = channels / 4;
+      for (let oc = 0; oc < channels; oc += 1) {
+        const cg = oc >> 2;
+        const r = oc & 3;
+        const row = oc * taps;
+        for (let tap = 0; tap < taps; tap += 1) {
+          packed[(tap * cgCount + cg) * 4 + r] = src[row + tap];
+        }
       }
     }
     const wTex = makeTexture(
       gl,
       gl.RGBA8I,
-      cgCount,
+      channels / 4,
       taps,
       gl.RGBA_INTEGER,
       gl.BYTE,
@@ -1483,6 +1557,16 @@ export function createWebGL2Backend(options = {}) {
     let data;
     if (taps === 1 && inC === inC4 && outC === outC4) {
       data = new Int8Array(memory.buffer, weightsPtr, outC * inC);
+    } else if (state.exports && state.exports.tl_pack_wgen) {
+      const ptr = state.exports.tl_pack_wgen(
+        weightsPtr,
+        outC,
+        inC,
+        taps,
+        outC4,
+        inC4,
+      );
+      data = new Int8Array(memory.buffer, ptr, taps * outC4 * inC4);
     } else {
       const src = new Int8Array(memory.buffer, weightsPtr, outC * inC * taps);
       const packed = new Int8Array(taps * outC4 * inC4);
@@ -1562,6 +1646,8 @@ export function createWebGL2Backend(options = {}) {
       return 0;
     }
     const gl = state.gl;
+    const fp32Input = (act & 16) !== 0;
+    const actVal = act & 15;
     const inC4 = (inC + 3) & ~3;
     const outC4 = (outC + 3) & ~3;
     const inCG = inC4 / 4;
@@ -1582,37 +1668,48 @@ export function createWebGL2Backend(options = {}) {
     let fb2 = null;
     let tileW = 0;
     let tileOG = 0;
+    const prevFp32 = state.fp32;
+    if (fp32Input) state.fp32 = true;
     try {
       const source = getWeightsGen(key, weightsPtr, scalesPtr, biasPtr, inC, outC, kh, kw);
-      const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * inPix);
       const atlasLen = pixW * atlasH * 4;
-      let atlas = state.atlasPool.get(atlasLen);
-      if (!atlas) {
-        atlas = new Float32Array(atlasLen);
-        state.atlasPool.set(atlasLen, atlas);
-      }
-      for (let cg = 0; cg < inCG; cg += 1) {
-        const c0 = cg * 4;
-        const base = cg * pixRows * pixW * 4;
-        if (c0 + 3 < inC) {
-          const p0 = c0 * inPix;
-          const p1 = p0 + inPix;
-          const p2 = p1 + inPix;
-          const p3 = p2 + inPix;
-          for (let p = 0; p < inPix; p += 1) {
-            const o = base + p * 4;
-            atlas[o] = inputView[p0 + p];
-            atlas[o + 1] = inputView[p1 + p];
-            atlas[o + 2] = inputView[p2 + p];
-            atlas[o + 3] = inputView[p3 + p];
-          }
-        } else {
-          for (let p = 0; p < inPix; p += 1) {
-            const o = base + p * 4;
-            atlas[o] = c0 < inC ? inputView[c0 * inPix + p] : 0;
-            atlas[o + 1] = c0 + 1 < inC ? inputView[(c0 + 1) * inPix + p] : 0;
-            atlas[o + 2] = c0 + 2 < inC ? inputView[(c0 + 2) * inPix + p] : 0;
-            atlas[o + 3] = c0 + 3 < inC ? inputView[(c0 + 3) * inPix + p] : 0;
+      let atlas;
+      const atlasPtr =
+        state.exports && state.exports.tl_pack_atlas_nchw
+          ? state.exports.tl_pack_atlas_nchw(inputPtr, inC, inPix, pixW, pixRows, inCG)
+          : 0;
+      if (atlasPtr) {
+        atlas = new Float32Array(state.memory.buffer, atlasPtr, atlasLen);
+      } else {
+        const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * inPix);
+        atlas = state.atlasPool.get(atlasLen);
+        if (!atlas) {
+          atlas = new Float32Array(atlasLen);
+          state.atlasPool.set(atlasLen, atlas);
+        }
+        for (let cg = 0; cg < inCG; cg += 1) {
+          const c0 = cg * 4;
+          const base = cg * pixRows * pixW * 4;
+          if (c0 + 3 < inC) {
+            const p0 = c0 * inPix;
+            const p1 = p0 + inPix;
+            const p2 = p1 + inPix;
+            const p3 = p2 + inPix;
+            for (let p = 0; p < inPix; p += 1) {
+              const o = base + p * 4;
+              atlas[o] = inputView[p0 + p];
+              atlas[o + 1] = inputView[p1 + p];
+              atlas[o + 2] = inputView[p2 + p];
+              atlas[o + 3] = inputView[p3 + p];
+            }
+          } else {
+            for (let p = 0; p < inPix; p += 1) {
+              const o = base + p * 4;
+              atlas[o] = c0 < inC ? inputView[c0 * inPix + p] : 0;
+              atlas[o + 1] = c0 + 1 < inC ? inputView[(c0 + 1) * inPix + p] : 0;
+              atlas[o + 2] = c0 + 2 < inC ? inputView[(c0 + 2) * inPix + p] : 0;
+              atlas[o + 3] = c0 + 3 < inC ? inputView[(c0 + 3) * inPix + p] : 0;
+            }
           }
         }
       }
@@ -1664,22 +1761,22 @@ export function createWebGL2Backend(options = {}) {
         gl.disable(gl.CULL_FACE);
         gl.colorMask(true, true, true, true);
         gl.useProgram(state.convGen);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInW'), inW);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInH'), inH);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutW'), outW);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutStart'), start);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideH'), strideH);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideW'), strideW);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadH'), padH);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadW'), padW);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilH'), dilH);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilW'), dilW);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uTaps'), taps);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uKw'), kw);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCG'), inCG);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uM'), outC4);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCGOffset'), 0);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uInW'), inW);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uInH'), inH);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutW'), outW);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutStart'), start);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideH'), strideH);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideW'), strideW);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadH'), padH);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadW'), padW);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilH'), dilH);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilW'), dilW);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uTaps'), taps);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uKw'), kw);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uCG'), inCG);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uM'), outC4);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uCGOffset'), 0);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, source.wTex);
         gl.activeTexture(gl.TEXTURE1);
@@ -1710,7 +1807,7 @@ export function createWebGL2Backend(options = {}) {
         }
         state.fboChecked = true;
         gl.useProgram(state.pack);
-        gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), act || 0);
+        gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), actVal || 0);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, att[0]);
         gl.activeTexture(gl.TEXTURE1);
@@ -1751,6 +1848,7 @@ export function createWebGL2Backend(options = {}) {
       state.reason = String(error && error.message ? error.message : error);
       return 0;
     } finally {
+      state.fp32 = prevFp32;
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       releaseInput(pixW, atlasH, inputTex);
@@ -1823,25 +1921,34 @@ export function createWebGL2Backend(options = {}) {
     try {
       const src3 = getWeights3(k3, w3Ptr, s3Ptr, b3Ptr, inC, outC);
       const src1 = getWeightsGen(k1, w1Ptr, s1Ptr, b1Ptr, inC, outC, 1, 1);
-      const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * inPix);
       const atlasLen = pixW * atlasH * 4;
-      let atlas = state.atlasPool.get(atlasLen);
-      if (!atlas) {
-        atlas = new Float32Array(atlasLen);
-        state.atlasPool.set(atlasLen, atlas);
-      }
-      for (let cg = 0; cg < inCG; cg += 1) {
-        const c0 = cg * 4 * inPix;
-        const c1 = c0 + inPix;
-        const c2 = c1 + inPix;
-        const c3 = c2 + inPix;
-        const base = cg * pixRows * pixW * 4;
-        for (let p = 0; p < inPix; p += 1) {
-          const o = base + p * 4;
-          atlas[o] = inputView[c0 + p];
-          atlas[o + 1] = inputView[c1 + p];
-          atlas[o + 2] = inputView[c2 + p];
-          atlas[o + 3] = inputView[c3 + p];
+      let atlas;
+      const atlasPtr =
+        state.exports && state.exports.tl_pack_atlas_nchw
+          ? state.exports.tl_pack_atlas_nchw(inputPtr, inC, inPix, pixW, pixRows, inCG)
+          : 0;
+      if (atlasPtr) {
+        atlas = new Float32Array(state.memory.buffer, atlasPtr, atlasLen);
+      } else {
+        const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * inPix);
+        atlas = state.atlasPool.get(atlasLen);
+        if (!atlas) {
+          atlas = new Float32Array(atlasLen);
+          state.atlasPool.set(atlasLen, atlas);
+        }
+        for (let cg = 0; cg < inCG; cg += 1) {
+          const c0 = cg * 4 * inPix;
+          const c1 = c0 + inPix;
+          const c2 = c1 + inPix;
+          const c3 = c2 + inPix;
+          const base = cg * pixRows * pixW * 4;
+          for (let p = 0; p < inPix; p += 1) {
+            const o = base + p * 4;
+            atlas[o] = inputView[c0 + p];
+            atlas[o + 1] = inputView[c1 + p];
+            atlas[o + 2] = inputView[c2 + p];
+            atlas[o + 3] = inputView[c3 + p];
+          }
         }
       }
       inputTex = acquireInput(pixW, atlasH, atlas);
@@ -1864,14 +1971,14 @@ export function createWebGL2Backend(options = {}) {
       gl.disable(gl.CULL_FACE);
       gl.colorMask(true, true, true, true);
       gl.useProgram(state.conv3);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uInW'), inW);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uInH'), inH);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uOutW'), inW);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uStride'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uCG'), inCG);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uM'), outC);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uCGOffset'), 0);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uInW'), inW);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uInH'), inH);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uOutW'), inW);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uStride'), 1);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uCG'), inCG);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uM'), outC);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uCGOffset'), 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb1);
       for (let i = 0; i < 4; i += 1) {
         gl.framebufferTexture2D(
@@ -1916,22 +2023,22 @@ export function createWebGL2Backend(options = {}) {
         );
       }
       gl.useProgram(state.convGen);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInW'), inW);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInH'), inH);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutW'), inW);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutStart'), 0);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideH'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideW'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadH'), 0);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadW'), 0);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilH'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilW'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uTaps'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uKw'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCG'), inCG);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uM'), outC);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCGOffset'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uInW'), inW);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uInH'), inH);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutW'), inW);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutStart'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideH'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideW'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadH'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadW'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilH'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilW'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uTaps'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uKw'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uCG'), inCG);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uM'), outC);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uCGOffset'), 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, src1.wTex);
       gl.activeTexture(gl.TEXTURE1);
@@ -2127,25 +2234,41 @@ export function createWebGL2Backend(options = {}) {
     let outTex = null;
     try {
       const source = getWeightsDepthwise(key, weightsPtr, scalesPtr, biasPtr, channels, kh, kw);
-      const inputView = new Float32Array(state.memory.buffer, inputPtr, channels * inPix);
       const atlasLen = pixW * atlasH * 4;
-      let atlas = state.atlasPool.get(atlasLen);
-      if (!atlas) {
-        atlas = new Float32Array(atlasLen);
-        state.atlasPool.set(atlasLen, atlas);
-      }
-      for (let cg = 0; cg < inCG; cg += 1) {
-        const c0 = cg * 4 * inPix;
-        const c1 = c0 + inPix;
-        const c2 = c1 + inPix;
-        const c3 = c2 + inPix;
-        const base = cg * pixRows * pixW * 4;
-        for (let p = 0; p < inPix; p += 1) {
-          const o = base + p * 4;
-          atlas[o] = inputView[c0 + p];
-          atlas[o + 1] = inputView[c1 + p];
-          atlas[o + 2] = inputView[c2 + p];
-          atlas[o + 3] = inputView[c3 + p];
+      let atlas;
+      const atlasPtr =
+        state.exports && state.exports.tl_pack_atlas_nchw
+          ? state.exports.tl_pack_atlas_nchw(
+              inputPtr,
+              channels,
+              inPix,
+              pixW,
+              pixRows,
+              inCG,
+            )
+          : 0;
+      if (atlasPtr) {
+        atlas = new Float32Array(state.memory.buffer, atlasPtr, atlasLen);
+      } else {
+        const inputView = new Float32Array(state.memory.buffer, inputPtr, channels * inPix);
+        atlas = state.atlasPool.get(atlasLen);
+        if (!atlas) {
+          atlas = new Float32Array(atlasLen);
+          state.atlasPool.set(atlasLen, atlas);
+        }
+        for (let cg = 0; cg < inCG; cg += 1) {
+          const c0 = cg * 4 * inPix;
+          const c1 = c0 + inPix;
+          const c2 = c1 + inPix;
+          const c3 = c2 + inPix;
+          const base = cg * pixRows * pixW * 4;
+          for (let p = 0; p < inPix; p += 1) {
+            const o = base + p * 4;
+            atlas[o] = inputView[c0 + p];
+            atlas[o + 1] = inputView[c1 + p];
+            atlas[o + 2] = inputView[c2 + p];
+            atlas[o + 3] = inputView[c3 + p];
+          }
         }
       }
       inputTex = acquireInput(pixW, atlasH, atlas);
@@ -2186,18 +2309,18 @@ export function createWebGL2Backend(options = {}) {
       gl.disable(gl.CULL_FACE);
       gl.colorMask(true, true, true, true);
       gl.useProgram(state.convDw);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uInW'), inW);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uInH'), inH);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uOutW'), outW);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uStrideH'), strideH);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uStrideW'), strideW);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uPadH'), padH);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uPadW'), padW);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uDilH'), dilH);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uDilW'), dilW);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uTaps'), taps);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uKw'), kw);
-      gl.uniform1i(gl.getUniformLocation(state.convDw, 'uPixRows'), pixRows);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uInW'), inW);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uInH'), inH);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uOutW'), outW);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uStrideH'), strideH);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uStrideW'), strideW);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uPadH'), padH);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uPadW'), padW);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uDilH'), dilH);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uDilW'), dilW);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uTaps'), taps);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uKw'), kw);
+      gl.uniform1i(uniformLocation(gl, state.convDw, 'uPixRows'), pixRows);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, source.wTex);
       gl.activeTexture(gl.TEXTURE1);
@@ -2227,7 +2350,7 @@ export function createWebGL2Backend(options = {}) {
       }
       state.fboChecked = true;
       gl.useProgram(state.pack);
-      gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), act || 0);
+      gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), act || 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, att[0]);
       gl.activeTexture(gl.TEXTURE1);
@@ -2326,6 +2449,8 @@ export function createWebGL2Backend(options = {}) {
     let outTex = null;
     let scoreTex = null;
     let statsTex = null;
+    const prevFp32 = state.fp32;
+    state.fp32 = true;
     try {
       const srcQ = getWeights(`${qw}:${qs}:${qb}:${dim}:${dim}`, qw, qs, qb, dim, dim);
       const srcK = getWeights(`${kw}:${ks}:${kb}:${dim}:${dim}`, kw, ks, kb, dim, dim);
@@ -2370,7 +2495,8 @@ export function createWebGL2Backend(options = {}) {
       function project(inTex, src, dst) {
         bindOut(dst);
         gl.useProgram(state.attProj);
-        gl.uniform1i(gl.getUniformLocation(state.attProj, 'uInCG'), 64);
+        gl.uniform1i(uniformLocation(gl, state.attProj, 'uInCG'), 64);
+        gl.uniform1i(uniformLocation(gl, state.attProj, 'uAct'), 0);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, inTex);
         gl.activeTexture(gl.TEXTURE1);
@@ -2394,7 +2520,7 @@ export function createWebGL2Backend(options = {}) {
 
       bindOut(scoreTex);
       gl.useProgram(state.attScore);
-      gl.uniform1i(gl.getUniformLocation(state.attScore, 'uTokens'), tokens);
+      gl.uniform1i(uniformLocation(gl, state.attScore, 'uTokens'), tokens);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, qTex);
       gl.activeTexture(gl.TEXTURE1);
@@ -2404,8 +2530,8 @@ export function createWebGL2Backend(options = {}) {
 
       bindOut(statsTex);
       gl.useProgram(state.attSoftmax);
-      gl.uniform1i(gl.getUniformLocation(state.attSoftmax, 'uTokens'), tokens);
-      gl.uniform1i(gl.getUniformLocation(state.attSoftmax, 'uKeyGroups'), keyGroups);
+      gl.uniform1i(uniformLocation(gl, state.attSoftmax, 'uTokens'), tokens);
+      gl.uniform1i(uniformLocation(gl, state.attSoftmax, 'uKeyGroups'), keyGroups);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, scoreTex);
       gl.viewport(0, 0, 1, rowCount);
@@ -2413,8 +2539,8 @@ export function createWebGL2Backend(options = {}) {
 
       bindOut(ctxTex);
       gl.useProgram(state.attValue);
-      gl.uniform1i(gl.getUniformLocation(state.attValue, 'uTokens'), tokens);
-      gl.uniform1i(gl.getUniformLocation(state.attValue, 'uKeyGroups'), keyGroups);
+      gl.uniform1i(uniformLocation(gl, state.attValue, 'uTokens'), tokens);
+      gl.uniform1i(uniformLocation(gl, state.attValue, 'uKeyGroups'), keyGroups);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, scoreTex);
       gl.activeTexture(gl.TEXTURE1);
@@ -2439,6 +2565,7 @@ export function createWebGL2Backend(options = {}) {
       state.reason = String(error && error.message ? error.message : error);
       return 0;
     } finally {
+      state.fp32 = prevFp32;
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       releaseInput(64, tokens, qkTex);
@@ -2509,6 +2636,8 @@ export function createWebGL2Backend(options = {}) {
     let wtsTex = null;
     let sTex = null;
     let outTex = null;
+    const prevFp32 = state.fp32;
+    state.fp32 = true;
     try {
       const source = getWeights(key, wPtr, sPtr, bPtr, dim, dim);
       const rectView = new Float32Array(state.memory.buffer, rectsPtr, queries * 4);
@@ -2546,16 +2675,16 @@ export function createWebGL2Backend(options = {}) {
 
       bindOut(sTex);
       gl.useProgram(state.valueSample);
-      gl.uniform1i(gl.getUniformLocation(state.valueSample, 'uCG'), inCG);
-      gl.uniform1i(gl.getUniformLocation(state.valueSample, 'uH0'), P[8]);
-      gl.uniform1i(gl.getUniformLocation(state.valueSample, 'uW0'), P[9]);
-      gl.uniform1i(gl.getUniformLocation(state.valueSample, 'uS0'), P[10]);
-      gl.uniform1i(gl.getUniformLocation(state.valueSample, 'uH1'), P[11]);
-      gl.uniform1i(gl.getUniformLocation(state.valueSample, 'uW1'), P[12]);
-      gl.uniform1i(gl.getUniformLocation(state.valueSample, 'uS1'), P[13]);
-      gl.uniform1i(gl.getUniformLocation(state.valueSample, 'uH2'), P[14]);
-      gl.uniform1i(gl.getUniformLocation(state.valueSample, 'uW2'), P[15]);
-      gl.uniform1i(gl.getUniformLocation(state.valueSample, 'uS2'), P[16]);
+      gl.uniform1i(uniformLocation(gl, state.valueSample, 'uCG'), inCG);
+      gl.uniform1i(uniformLocation(gl, state.valueSample, 'uH0'), P[8]);
+      gl.uniform1i(uniformLocation(gl, state.valueSample, 'uW0'), P[9]);
+      gl.uniform1i(uniformLocation(gl, state.valueSample, 'uS0'), P[10]);
+      gl.uniform1i(uniformLocation(gl, state.valueSample, 'uH1'), P[11]);
+      gl.uniform1i(uniformLocation(gl, state.valueSample, 'uW1'), P[12]);
+      gl.uniform1i(uniformLocation(gl, state.valueSample, 'uS1'), P[13]);
+      gl.uniform1i(uniformLocation(gl, state.valueSample, 'uH2'), P[14]);
+      gl.uniform1i(uniformLocation(gl, state.valueSample, 'uW2'), P[15]);
+      gl.uniform1i(uniformLocation(gl, state.valueSample, 'uS2'), P[16]);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, entry.tex);
       gl.activeTexture(gl.TEXTURE1);
@@ -2569,7 +2698,7 @@ export function createWebGL2Backend(options = {}) {
 
       bindOut(outTex);
       gl.useProgram(state.valueProject);
-      gl.uniform1i(gl.getUniformLocation(state.valueProject, 'uInCG'), inCG);
+      gl.uniform1i(uniformLocation(gl, state.valueProject, 'uInCG'), inCG);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sTex);
       gl.activeTexture(gl.TEXTURE1);
@@ -2592,6 +2721,7 @@ export function createWebGL2Backend(options = {}) {
       state.reason = String(error && error.message ? error.message : error);
       return 0;
     } finally {
+      state.fp32 = prevFp32;
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       releaseInput(1, queries, rectTex);
@@ -2778,7 +2908,7 @@ export function createWebGL2Backend(options = {}) {
 
       bindFb2(concatAtlas);
       gl.useProgram(state.matrixToAtlas);
-      gl.uniform1i(gl.getUniformLocation(state.matrixToAtlas, 'uPixRows'), pixRows);
+      gl.uniform1i(uniformLocation(gl, state.matrixToAtlas, 'uPixRows'), pixRows);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, inputTex);
       gl.viewport(0, 0, pixW, inAtlasH);
@@ -2806,31 +2936,31 @@ export function createWebGL2Backend(options = {}) {
         );
         bindFb1(attLayers);
         gl.useProgram(state.convGen);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInW'), inW);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInH'), inH);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutW'), inW);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutStart'), 0);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideH'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideW'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadH'), 0);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadW'), 0);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilH'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilW'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uTaps'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uKw'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCG'), layerInC / 4);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uM'), layerOut);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCGOffset'), inOffCG);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uInW'), inW);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uInH'), inH);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutW'), inW);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutStart'), 0);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideH'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideW'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadH'), 0);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadW'), 0);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilH'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilW'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uTaps'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uKw'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uCG'), layerInC / 4);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uM'), layerOut);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uCGOffset'), inOffCG);
         bindUnits([srcC1.wTex, concatAtlas, srcC1.sbTex]);
         gl.viewport(0, 0, wN, layerCG);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
         bindFb2(midAtlas);
         gl.useProgram(state.packAtlasAct);
-        gl.uniform1i(gl.getUniformLocation(state.packAtlasAct, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.packAtlasAct, 'uCGOffset'), 0);
-        gl.uniform1i(gl.getUniformLocation(state.packAtlasAct, 'uAct'), 0);
+        gl.uniform1i(uniformLocation(gl, state.packAtlasAct, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.packAtlasAct, 'uCGOffset'), 0);
+        gl.uniform1i(uniformLocation(gl, state.packAtlasAct, 'uAct'), 0);
         bindUnits(attLayers);
         gl.viewport(0, 0, pixW, layerAtlasH);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2846,18 +2976,18 @@ export function createWebGL2Backend(options = {}) {
         );
         bindFb1(attLayers);
         gl.useProgram(state.convDw);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uInW'), inW);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uInH'), inH);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uOutW'), inW);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uStrideH'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uStrideW'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uPadH'), 2);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uPadW'), 2);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uDilH'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uDilW'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uTaps'), 25);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uKw'), 5);
-        gl.uniform1i(gl.getUniformLocation(state.convDw, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uInW'), inW);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uInH'), inH);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uOutW'), inW);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uStrideH'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uStrideW'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uPadH'), 2);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uPadW'), 2);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uDilH'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uDilW'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uTaps'), 25);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uKw'), 5);
+        gl.uniform1i(uniformLocation(gl, state.convDw, 'uPixRows'), pixRows);
         bindUnits([srcDw.wTex, midAtlas, srcDw.sbTex]);
         gl.viewport(0, 0, wN, layerCG);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2865,9 +2995,9 @@ export function createWebGL2Backend(options = {}) {
         const outOffCG = inCG + i * layerCG;
         bindFb2(concatAtlas);
         gl.useProgram(state.packAtlasAct);
-        gl.uniform1i(gl.getUniformLocation(state.packAtlasAct, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.packAtlasAct, 'uCGOffset'), outOffCG);
-        gl.uniform1i(gl.getUniformLocation(state.packAtlasAct, 'uAct'), 1);
+        gl.uniform1i(uniformLocation(gl, state.packAtlasAct, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.packAtlasAct, 'uCGOffset'), outOffCG);
+        gl.uniform1i(uniformLocation(gl, state.packAtlasAct, 'uAct'), 1);
         bindUnits(attLayers);
         gl.viewport(0, outOffCG * pixRows, pixW, layerAtlasH);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2888,29 +3018,29 @@ export function createWebGL2Backend(options = {}) {
       );
       bindFb1(attAgg0);
       gl.useProgram(state.convGen);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInW'), inW);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInH'), inH);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutW'), inW);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutStart'), 0);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideH'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideW'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadH'), 0);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadW'), 0);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilH'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilW'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uTaps'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uKw'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCG'), concatCG);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uM'), midC);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPixRows'), pixRows);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCGOffset'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uInW'), inW);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uInH'), inH);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutW'), inW);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutStart'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideH'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideW'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadH'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadW'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilH'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilW'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uTaps'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uKw'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uCG'), concatCG);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uM'), midC);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uPixRows'), pixRows);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uCGOffset'), 0);
       bindUnits([srcAgg0.wTex, concatAtlas, srcAgg0.sbTex]);
       gl.viewport(0, 0, wN, midCG);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
       bindFb2(midMat);
       gl.useProgram(state.pack);
-      gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), 1);
+      gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), 1);
       bindUnits(attAgg0);
       gl.viewport(0, 0, wN, midC);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2928,7 +3058,7 @@ export function createWebGL2Backend(options = {}) {
       );
       bindFb1(attAgg1);
       gl.useProgram(state.conv);
-      gl.uniform1i(gl.getUniformLocation(state.conv, 'uK'), midC);
+      gl.uniform1i(uniformLocation(gl, state.conv, 'uK'), midC);
       bindUnits([srcAgg1.wTex, midMat, srcAgg1.sbTex]);
       gl.viewport(0, 0, wN, outCG);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2939,7 +3069,7 @@ export function createWebGL2Backend(options = {}) {
         bindUnits([attAgg1[0], attAgg1[1], attAgg1[2], attAgg1[3], inputTex]);
       } else {
         gl.useProgram(state.pack);
-        gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), 1);
+        gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), 1);
         bindUnits(attAgg1);
       }
       gl.viewport(0, 0, wN, outC);
@@ -3150,7 +3280,7 @@ export function createWebGL2Backend(options = {}) {
 
       bindFb2(concatAtlas);
       gl.useProgram(state.matrixToAtlas);
-      gl.uniform1i(gl.getUniformLocation(state.matrixToAtlas, 'uPixRows'), pixRows);
+      gl.uniform1i(uniformLocation(gl, state.matrixToAtlas, 'uPixRows'), pixRows);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, inputTex);
       gl.viewport(0, 0, pixW, inAtlasH);
@@ -3173,14 +3303,14 @@ export function createWebGL2Backend(options = {}) {
         );
         bindFb1(attLayers);
         gl.useProgram(state.conv3);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uInW'), inW);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uInH'), inH);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uOutW'), inW);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uStride'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uCG'), layerInC / 4);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uM'), layerOut);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uCGOffset'), inOffCG);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uInW'), inW);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uInH'), inH);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uOutW'), inW);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uStride'), 1);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uCG'), layerInC / 4);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uM'), layerOut);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uCGOffset'), inOffCG);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, src.wTex);
         gl.activeTexture(gl.TEXTURE1);
@@ -3193,9 +3323,9 @@ export function createWebGL2Backend(options = {}) {
         const outOffCG = inCG + i * layerCG;
         bindFb2(concatAtlas);
         gl.useProgram(state.packAtlasAct);
-        gl.uniform1i(gl.getUniformLocation(state.packAtlasAct, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.packAtlasAct, 'uCGOffset'), outOffCG);
-        gl.uniform1i(gl.getUniformLocation(state.packAtlasAct, 'uAct'), 1);
+        gl.uniform1i(uniformLocation(gl, state.packAtlasAct, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.packAtlasAct, 'uCGOffset'), outOffCG);
+        gl.uniform1i(uniformLocation(gl, state.packAtlasAct, 'uAct'), 1);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, attLayers[0]);
         gl.activeTexture(gl.TEXTURE1);
@@ -3223,22 +3353,22 @@ export function createWebGL2Backend(options = {}) {
       );
       bindFb1(attAgg0);
       gl.useProgram(state.convGen);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInW'), inW);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInH'), inH);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutW'), inW);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutStart'), 0);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideH'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideW'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadH'), 0);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadW'), 0);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilH'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilW'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uTaps'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uKw'), 1);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCG'), concatCG);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uM'), midC);
-      gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCGOffset'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uInW'), inW);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uInH'), inH);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutW'), inW);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutStart'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideH'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideW'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadH'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadW'), 0);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilH'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilW'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uTaps'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uKw'), 1);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uCG'), concatCG);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uM'), midC);
+      gl.uniform1i(uniformLocation(gl, state.convGen, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uCGOffset'), 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, srcAgg0.wTex);
       gl.activeTexture(gl.TEXTURE1);
@@ -3250,7 +3380,7 @@ export function createWebGL2Backend(options = {}) {
 
       bindFb2(midTex);
       gl.useProgram(state.pack);
-      gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), 1);
+      gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), 1);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, attAgg0[0]);
       gl.activeTexture(gl.TEXTURE1);
@@ -3275,7 +3405,7 @@ export function createWebGL2Backend(options = {}) {
       );
       bindFb1(attAgg1);
       gl.useProgram(state.conv);
-      gl.uniform1i(gl.getUniformLocation(state.conv, 'uK'), midC);
+      gl.uniform1i(uniformLocation(gl, state.conv, 'uK'), midC);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, srcAgg1.wTex);
       gl.activeTexture(gl.TEXTURE1);
@@ -3287,7 +3417,7 @@ export function createWebGL2Backend(options = {}) {
 
       bindFb2(outTex);
       gl.useProgram(state.pack);
-      gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), 1);
+      gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), 1);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, attAgg1[0]);
       gl.activeTexture(gl.TEXTURE1);
@@ -3349,7 +3479,7 @@ export function createWebGL2Backend(options = {}) {
       state.stats.fallback += 1;
       return 0;
     }
-    const P = new Uint32Array(state.memory.buffer, paramsPtr, 30);
+    const P = new Uint32Array(state.memory.buffer, paramsPtr, 32);
     const inputPtr = P[0];
     const inC = P[1];
     const inH = P[2];
@@ -3421,18 +3551,44 @@ export function createWebGL2Backend(options = {}) {
         inC,
         outC,
       );
-      const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * spatial);
-      let inputData = inputView;
-      if (padded !== spatial) {
-        inputData = acquireTmp(inC * padded);
-        for (let c = 0; c < inC; c += 1) {
-          inputData.set(
-            inputView.subarray(c * spatial, (c + 1) * spatial),
-            c * padded,
-          );
+      const partBPtr = P[30];
+      const partAC = P[31];
+      if (partBPtr && partAC > 0 && partAC < inC && padded === spatial) {
+        inputTex = acquireTarget(wN, inC);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, inputTex);
+        const viewA = new Float32Array(state.memory.buffer, inputPtr, partAC * spatial);
+        const viewB = new Float32Array(
+          state.memory.buffer,
+          partBPtr,
+          (inC - partAC) * spatial,
+        );
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, wN, partAC, gl.RGBA, gl.FLOAT, viewA);
+        gl.texSubImage2D(
+          gl.TEXTURE_2D,
+          0,
+          0,
+          partAC,
+          wN,
+          inC - partAC,
+          gl.RGBA,
+          gl.FLOAT,
+          viewB,
+        );
+      } else {
+        const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * spatial);
+        let inputData = inputView;
+        if (padded !== spatial) {
+          inputData = acquireTmp(inC * padded);
+          for (let c = 0; c < inC; c += 1) {
+            inputData.set(
+              inputView.subarray(c * spatial, (c + 1) * spatial),
+              c * padded,
+            );
+          }
         }
+        inputTex = acquireInput(wN, inC, inputData);
       }
-      inputTex = acquireInput(wN, inC, inputData);
       attA = [
         acquireTarget(wN, outC / 4),
         acquireTarget(wN, outC / 4),
@@ -3495,7 +3651,7 @@ export function createWebGL2Backend(options = {}) {
       function drawConvPass(inTex, inCh, src, outCh, actVal, att, dst) {
         bindFb1(att);
         gl.useProgram(state.conv);
-        gl.uniform1i(gl.getUniformLocation(state.conv, 'uK'), inCh);
+        gl.uniform1i(uniformLocation(gl, state.conv, 'uK'), inCh);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, src.wTex);
         gl.activeTexture(gl.TEXTURE1);
@@ -3506,7 +3662,7 @@ export function createWebGL2Backend(options = {}) {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         bindFb2(dst);
         gl.useProgram(state.pack);
-        gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), actVal);
+        gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), actVal);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, att[0]);
         gl.activeTexture(gl.TEXTURE1);
@@ -3529,7 +3685,7 @@ export function createWebGL2Backend(options = {}) {
       drawConvPass(inputTex, inC, srcC1, outC, 2, attA, matX1);
       bindFb2(atlas0);
       gl.useProgram(state.matrixToAtlas);
-      gl.uniform1i(gl.getUniformLocation(state.matrixToAtlas, 'uPixRows'), pixRows);
+      gl.uniform1i(uniformLocation(gl, state.matrixToAtlas, 'uPixRows'), pixRows);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, matX1);
       gl.viewport(0, 0, pixW, atlasH);
@@ -3567,14 +3723,14 @@ export function createWebGL2Backend(options = {}) {
         );
         bindFb1(attA);
         gl.useProgram(state.conv3);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uInW'), inW);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uInH'), inH);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uOutW'), inW);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uStride'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uCG'), outC / 4);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uM'), outC);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uCGOffset'), 0);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uInW'), inW);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uInH'), inH);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uOutW'), inW);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uStride'), 1);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uCG'), outC / 4);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uM'), outC);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uCGOffset'), 0);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, src3.wTex);
         gl.activeTexture(gl.TEXTURE1);
@@ -3586,22 +3742,22 @@ export function createWebGL2Backend(options = {}) {
 
         bindFb1(attB);
         gl.useProgram(state.convGen);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInW'), inW);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uInH'), inH);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutW'), inW);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uOutStart'), 0);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideH'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uStrideW'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadH'), 0);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPadW'), 0);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilH'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uDilW'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uTaps'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uKw'), 1);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCG'), outC / 4);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uM'), outC);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.convGen, 'uCGOffset'), 0);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uInW'), inW);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uInH'), inH);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutW'), inW);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uOutStart'), 0);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideH'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uStrideW'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadH'), 0);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uPadW'), 0);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilH'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uDilW'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uTaps'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uKw'), 1);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uCG'), outC / 4);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uM'), outC);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.convGen, 'uCGOffset'), 0);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, src1.wTex);
         gl.activeTexture(gl.TEXTURE1);
@@ -3614,7 +3770,7 @@ export function createWebGL2Backend(options = {}) {
         if (stage < 2) {
           bindFb2(nxtAtlas);
           gl.useProgram(state.packSumAtlas);
-          gl.uniform1i(gl.getUniformLocation(state.packSumAtlas, 'uPixRows'), pixRows);
+          gl.uniform1i(uniformLocation(gl, state.packSumAtlas, 'uPixRows'), pixRows);
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, attA[0]);
           gl.activeTexture(gl.TEXTURE1);
@@ -3827,7 +3983,7 @@ export function createWebGL2Backend(options = {}) {
           throw new Error('framebuffer-incomplete-pair-a');
         }
         gl.useProgram(state.conv);
-        gl.uniform1i(gl.getUniformLocation(state.conv, 'uK'), inCh);
+        gl.uniform1i(uniformLocation(gl, state.conv, 'uK'), inCh);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, src.wTex);
         gl.activeTexture(gl.TEXTURE1);
@@ -3854,7 +4010,7 @@ export function createWebGL2Backend(options = {}) {
         }
         state.fboChecked = true;
         gl.useProgram(state.pack);
-        gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), actVal || 0);
+        gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), actVal || 0);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, att[0]);
         gl.activeTexture(gl.TEXTURE1);
@@ -3996,7 +4152,7 @@ export function createWebGL2Backend(options = {}) {
       gl.disable(gl.CULL_FACE);
       gl.colorMask(true, true, true, true);
       gl.useProgram(state.conv);
-      gl.uniform1i(gl.getUniformLocation(state.conv, 'uK'), inC);
+      gl.uniform1i(uniformLocation(gl, state.conv, 'uK'), inC);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, source.wTex);
       gl.activeTexture(gl.TEXTURE1);
@@ -4027,7 +4183,7 @@ export function createWebGL2Backend(options = {}) {
       }
       state.fboChecked = true;
       gl.useProgram(state.pack);
-      gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), act || 0);
+      gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), act || 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, att[0]);
       gl.activeTexture(gl.TEXTURE1);
@@ -4136,25 +4292,34 @@ export function createWebGL2Backend(options = {}) {
     let fb2 = null;
     try {
       const source = getWeights3(key, weightsPtr, scalesPtr, biasPtr, inC, outC);
-      const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * inPix);
       const atlasLen = pixW * atlasH * 4;
-      let atlas = state.atlasPool.get(atlasLen);
-      if (!atlas) {
-        atlas = new Float32Array(atlasLen);
-        state.atlasPool.set(atlasLen, atlas);
-      }
-      for (let cg = 0; cg < inCG; cg += 1) {
-        const c0 = cg * 4 * inPix;
-        const c1 = c0 + inPix;
-        const c2 = c1 + inPix;
-        const c3 = c2 + inPix;
-        const base = cg * pixRows * pixW * 4;
-        for (let p = 0; p < inPix; p += 1) {
-          const o = base + p * 4;
-          atlas[o] = inputView[c0 + p];
-          atlas[o + 1] = inputView[c1 + p];
-          atlas[o + 2] = inputView[c2 + p];
-          atlas[o + 3] = inputView[c3 + p];
+      let atlas;
+      const atlasPtr =
+        state.exports && state.exports.tl_pack_atlas_nchw
+          ? state.exports.tl_pack_atlas_nchw(inputPtr, inC, inPix, pixW, pixRows, inCG)
+          : 0;
+      if (atlasPtr) {
+        atlas = new Float32Array(state.memory.buffer, atlasPtr, atlasLen);
+      } else {
+        const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * inPix);
+        atlas = state.atlasPool.get(atlasLen);
+        if (!atlas) {
+          atlas = new Float32Array(atlasLen);
+          state.atlasPool.set(atlasLen, atlas);
+        }
+        for (let cg = 0; cg < inCG; cg += 1) {
+          const c0 = cg * 4 * inPix;
+          const c1 = c0 + inPix;
+          const c2 = c1 + inPix;
+          const c3 = c2 + inPix;
+          const base = cg * pixRows * pixW * 4;
+          for (let p = 0; p < inPix; p += 1) {
+            const o = base + p * 4;
+            atlas[o] = inputView[c0 + p];
+            atlas[o + 1] = inputView[c1 + p];
+            atlas[o + 2] = inputView[c2 + p];
+            atlas[o + 3] = inputView[c3 + p];
+          }
         }
       }
       inputTex = acquireInput(pixW, atlasH, atlas);
@@ -4196,14 +4361,14 @@ export function createWebGL2Backend(options = {}) {
       gl.disable(gl.CULL_FACE);
       gl.colorMask(true, true, true, true);
       gl.useProgram(state.conv3);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uInW'), inW);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uInH'), inH);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uOutW'), outW);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uStride'), stride);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uCG'), inCG);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uM'), outC);
-      gl.uniform1i(gl.getUniformLocation(state.conv3, 'uPixRows'), pixRows);
-        gl.uniform1i(gl.getUniformLocation(state.conv3, 'uCGOffset'), 0);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uInW'), inW);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uInH'), inH);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uOutW'), outW);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uStride'), stride);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uCG'), inCG);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uM'), outC);
+      gl.uniform1i(uniformLocation(gl, state.conv3, 'uPixRows'), pixRows);
+        gl.uniform1i(uniformLocation(gl, state.conv3, 'uCGOffset'), 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, source.wTex);
       gl.activeTexture(gl.TEXTURE1);
@@ -4234,7 +4399,7 @@ export function createWebGL2Backend(options = {}) {
       }
       state.fboChecked = true;
       gl.useProgram(state.pack);
-      gl.uniform1i(gl.getUniformLocation(state.pack, 'uAct'), act || 0);
+      gl.uniform1i(uniformLocation(gl, state.pack, 'uAct'), act || 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, att[0]);
       gl.activeTexture(gl.TEXTURE1);
@@ -4278,6 +4443,317 @@ export function createWebGL2Backend(options = {}) {
         for (const tex of att) releaseTarget(wN, outC / 4, tex);
       }
       releaseTarget(wN, outC, outTex);
+    }
+  }
+
+
+
+  function runMlp(
+    inputPtr,
+    tokens,
+    fc1w,
+    fc1s,
+    fc1b,
+    fc2w,
+    fc2s,
+    fc2b,
+    inC,
+    hidden,
+    outC,
+    outPtr,
+    act,
+  ) {
+    state.stats.calls += 1;
+    const t0 = performance.now();
+    if (!state.enabled && !init()) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (!state.memory) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (
+      tokens <= 0 ||
+      inC <= 0 ||
+      hidden <= 0 ||
+      outC <= 0 ||
+      inC % 4 !== 0 ||
+      hidden % 4 !== 0 ||
+      outC % 4 !== 0
+    ) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const inCG = inC / 4;
+    const hidCG = hidden / 4;
+    const outCG = outC / 4;
+    if (
+      state.maxTex < 2048 ||
+      inCG > state.maxTex ||
+      hidCG > state.maxTex ||
+      outCG > state.maxTex ||
+      tokens > state.maxTex
+    ) {
+      state.stats.fallback += 1;
+      state.lastError = `texture-limit-mlp t=${tokens}`;
+      return 0;
+    }
+    const gl = state.gl;
+    let inputTex = null;
+    let midTex = null;
+    let outTex = null;
+    const prevFp32 = state.fp32;
+    state.fp32 = true;
+    try {
+      const src1 = getWeights(
+        `${fc1w}:${fc1s}:${fc1b}:${inC}:${hidden}`,
+        fc1w,
+        fc1s,
+        fc1b,
+        inC,
+        hidden,
+      );
+      const src2 = getWeights(
+        `${fc2w}:${fc2s}:${fc2b}:${hidden}:${outC}`,
+        fc2w,
+        fc2s,
+        fc2b,
+        hidden,
+        outC,
+      );
+      const inputView = new Float32Array(state.memory.buffer, inputPtr, tokens * inC);
+      inputTex = acquireInput(inCG, tokens, inputView);
+      midTex = acquireTarget(hidCG, tokens);
+      outTex = acquireTarget(outCG, tokens);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(true, true, true, true);
+      gl.bindVertexArray(state.vao);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      gl.useProgram(state.attProj);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        midTex,
+        0,
+      );
+      if (!state.fboChecked) {
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          throw new Error('framebuffer-incomplete-mlp');
+        }
+        state.fboChecked = true;
+      }
+      gl.uniform1i(uniformLocation(gl, state.attProj, 'uInCG'), inCG);
+      gl.uniform1i(uniformLocation(gl, state.attProj, 'uAct'), act);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, inputTex);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, src1.wTex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, src1.sbTex);
+      gl.viewport(0, 0, hidCG, tokens);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        outTex,
+        0,
+      );
+      gl.uniform1i(uniformLocation(gl, state.attProj, 'uInCG'), hidCG);
+      gl.uniform1i(uniformLocation(gl, state.attProj, 'uAct'), 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, midTex);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, src2.wTex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, src2.sbTex);
+      gl.viewport(0, 0, outCG, tokens);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      const outView = new Float32Array(state.memory.buffer, outPtr, tokens * outC);
+      gl.readPixels(0, 0, outCG, tokens, gl.RGBA, gl.FLOAT, outView);
+      state.stats.ok += 1;
+      state.stats.okM += 1;
+      state.stats.msM += performance.now() - t0;
+      return 1;
+    } catch (error) {
+      state.enabled = false;
+      state.stats.fallback += 1;
+      state.stats.errors += 1;
+      state.reason = String(error && error.message ? error.message : error);
+      return 0;
+    } finally {
+      state.fp32 = prevFp32;
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      releaseInput(inCG, tokens, inputTex);
+      if (midTex) releaseTarget(hidCG, tokens, midTex);
+      if (outTex) releaseTarget(outCG, tokens, outTex);
+    }
+  }
+
+  function runLinearDirect(
+    inputPtr,
+    tokens,
+    weightsPtr,
+    scalesPtr,
+    biasPtr,
+    rows,
+    cols,
+    outPtr,
+  ) {
+    state.stats.calls += 1;
+    const t0 = performance.now();
+    if (!state.enabled && !init()) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (!state.memory) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    if (tokens <= 0 || rows <= 0 || cols <= 0 || cols % 4 !== 0) {
+      state.stats.fallback += 1;
+      return 0;
+    }
+    const inCG = cols / 4;
+    const rowsPad = (rows + 3) & ~3;
+    const outCG = rowsPad / 4;
+    if (
+      state.maxTex < 2048 ||
+      inCG > state.maxTex ||
+      tokens > state.maxTex ||
+      outCG > state.maxTex
+    ) {
+      state.stats.fallback += 1;
+      state.lastError = `texture-limit-linear-direct t=${tokens} c=${cols}`;
+      return 0;
+    }
+    const gl = state.gl;
+    const key = `direct:${weightsPtr}:${scalesPtr}:${biasPtr}:${cols}:${rows}:${rowsPad}`;
+    let inputTex = null;
+    let outTex = null;
+    const prevFp32 = state.fp32;
+    state.fp32 = true;
+    try {
+      let entry;
+      if (rowsPad === rows) {
+        entry = getWeights(
+          `${weightsPtr}:${scalesPtr}:${biasPtr}:${cols}:${rows}`,
+          weightsPtr,
+          scalesPtr,
+          biasPtr,
+          cols,
+          rows,
+        );
+      } else {
+        entry = state.weightCache.get(key);
+      }
+      if (!entry) {
+        const memory = state.memory;
+        let data;
+        if (rowsPad === rows) {
+          data = new Int8Array(memory.buffer, weightsPtr, rows * cols);
+        } else {
+          data = new Int8Array(rowsPad * cols);
+          const src = new Int8Array(memory.buffer, weightsPtr, rows * cols);
+          for (let oc = 0; oc < rows; oc += 1) {
+            data.set(src.subarray(oc * cols, (oc + 1) * cols), oc * cols);
+          }
+        }
+        const wTex = makeTexture(
+          gl,
+          gl.RGBA8I,
+          inCG,
+          rowsPad,
+          gl.RGBA_INTEGER,
+          gl.BYTE,
+          data,
+        );
+        const scales = new Float32Array(memory.buffer, scalesPtr, rows);
+        const bias = new Float32Array(memory.buffer, biasPtr, rows);
+        const sb = new Float32Array(rowsPad * 2);
+        for (let i = 0; i < rows; i += 1) {
+          sb[i * 2] = scales[i];
+          sb[i * 2 + 1] = bias[i];
+        }
+        const sbTex = makeTexture(gl, gl.RG32F, rowsPad, 1, gl.RG, gl.FLOAT, sb);
+        entry = { wTex, sbTex };
+        state.weightCache.set(key, entry);
+      }
+      const inputView = new Float32Array(state.memory.buffer, inputPtr, tokens * cols);
+      inputTex = acquireInput(inCG, tokens, inputView);
+      outTex = acquireTarget(outCG, tokens);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, state.fb2);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        outTex,
+        0,
+      );
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      if (!state.fboChecked) {
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          throw new Error('framebuffer-incomplete-linear-direct');
+        }
+        state.fboChecked = true;
+      }
+      gl.disable(gl.BLEND);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(true, true, true, true);
+      gl.bindVertexArray(state.vao);
+      gl.useProgram(state.attProj);
+      gl.uniform1i(uniformLocation(gl, state.attProj, 'uInCG'), inCG);
+      gl.uniform1i(uniformLocation(gl, state.attProj, 'uAct'), 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, inputTex);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, entry.wTex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, entry.sbTex);
+      gl.viewport(0, 0, outCG, tokens);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const outView = new Float32Array(state.memory.buffer, outPtr, tokens * rows);
+      if (rowsPad === rows) {
+        gl.readPixels(0, 0, outCG, tokens, gl.RGBA, gl.FLOAT, outView);
+      } else {
+        const tmp = acquireTmp(tokens * rowsPad);
+        gl.readPixels(0, 0, outCG, tokens, gl.RGBA, gl.FLOAT, tmp);
+        for (let t = 0; t < tokens; t += 1) {
+          outView.set(
+            tmp.subarray(t * rowsPad, t * rowsPad + rows),
+            t * rows,
+          );
+        }
+      }
+      state.stats.ok += 1;
+      state.stats.okL += 1;
+      state.stats.msL += performance.now() - t0;
+      return 1;
+    } catch (error) {
+      state.enabled = false;
+      state.stats.fallback += 1;
+      state.stats.errors += 1;
+      state.reason = String(error && error.message ? error.message : error);
+      return 0;
+    } finally {
+      state.fp32 = prevFp32;
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      releaseInput(inCG, tokens, inputTex);
+      if (outTex) releaseTarget(outCG, tokens, outTex);
     }
   }
 
@@ -4326,25 +4802,43 @@ export function createWebGL2Backend(options = {}) {
     let inputTex = null;
     let att = null;
     let outTex = null;
+    const prevFp32 = state.fp32;
+    state.fp32 = true;
     try {
       const source = getWeights(key, weightsPtr, scalesPtr, biasPtr, cols, rows);
-      const inputView = new Float32Array(state.memory.buffer, inputPtr, tokens * cols);
       const atlasLen = pixW * atlasH * 4;
-      let atlas = state.atlasPool.get(atlasLen);
-      if (!atlas) {
-        atlas = new Float32Array(atlasLen);
-        state.atlasPool.set(atlasLen, atlas);
-      }
-      for (let cg = 0; cg < inCG; cg += 1) {
-        const cOff = cg * 4;
-        const dstBase = cg * pixRows * pixW * 4;
-        for (let p = 0; p < tokens; p += 1) {
-          const src = p * cols + cOff;
-          const dst = dstBase + p * 4;
-          atlas[dst] = inputView[src];
-          atlas[dst + 1] = inputView[src + 1];
-          atlas[dst + 2] = inputView[src + 2];
-          atlas[dst + 3] = inputView[src + 3];
+      let atlas;
+      const atlasPtr =
+        state.exports && state.exports.tl_pack_atlas_tokens
+          ? state.exports.tl_pack_atlas_tokens(
+              inputPtr,
+              tokens,
+              cols,
+              pixW,
+              pixRows,
+              inCG,
+            )
+          : 0;
+      if (atlasPtr) {
+        atlas = new Float32Array(state.memory.buffer, atlasPtr, atlasLen);
+      } else {
+        const inputView = new Float32Array(state.memory.buffer, inputPtr, tokens * cols);
+        atlas = state.atlasPool.get(atlasLen);
+        if (!atlas) {
+          atlas = new Float32Array(atlasLen);
+          state.atlasPool.set(atlasLen, atlas);
+        }
+        for (let cg = 0; cg < inCG; cg += 1) {
+          const cOff = cg * 4;
+          const dstBase = cg * pixRows * pixW * 4;
+          for (let p = 0; p < tokens; p += 1) {
+            const src = p * cols + cOff;
+            const dst = dstBase + p * 4;
+            atlas[dst] = inputView[src];
+            atlas[dst + 1] = inputView[src + 1];
+            atlas[dst + 2] = inputView[src + 2];
+            atlas[dst + 3] = inputView[src + 3];
+          }
         }
       }
       inputTex = acquireInput(pixW, atlasH, atlas);
@@ -4385,8 +4879,8 @@ export function createWebGL2Backend(options = {}) {
       gl.disable(gl.CULL_FACE);
       gl.colorMask(true, true, true, true);
       gl.useProgram(state.gemm);
-      gl.uniform1i(gl.getUniformLocation(state.gemm, 'uCG'), inCG);
-      gl.uniform1i(gl.getUniformLocation(state.gemm, 'uPixRows'), pixRows);
+      gl.uniform1i(uniformLocation(gl, state.gemm, 'uCG'), inCG);
+      gl.uniform1i(uniformLocation(gl, state.gemm, 'uPixRows'), pixRows);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, source.wTex);
       gl.activeTexture(gl.TEXTURE1);
@@ -4441,6 +4935,7 @@ export function createWebGL2Backend(options = {}) {
       state.reason = String(error && error.message ? error.message : error);
       return 0;
     } finally {
+      state.fp32 = prevFp32;
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       releaseInput(pixW, atlasH, inputTex);
@@ -4490,6 +4985,9 @@ export function createWebGL2Backend(options = {}) {
   return {
     setMemory(memory) {
       state.memory = memory;
+    },
+    setExports(exports) {
+      state.exports = exports;
     },
     conv(inputPtr, inC, spatial, weightsPtr, scalesPtr, biasPtr, outC, outPtr, act) {
       return runConv(
@@ -4705,6 +5203,58 @@ export function createWebGL2Backend(options = {}) {
         s1Ptr,
         b1Ptr,
         outC,
+        outPtr,
+      );
+    },
+    mlp(
+      inputPtr,
+      tokens,
+      fc1w,
+      fc1s,
+      fc1b,
+      fc2w,
+      fc2s,
+      fc2b,
+      inC,
+      hidden,
+      outC,
+      outPtr,
+      act,
+    ) {
+      return runMlp(
+        inputPtr,
+        tokens,
+        fc1w,
+        fc1s,
+        fc1b,
+        fc2w,
+        fc2s,
+        fc2b,
+        inC,
+        hidden,
+        outC,
+        outPtr,
+        act,
+      );
+    },
+    linearDirect(
+      inputPtr,
+      tokens,
+      weightsPtr,
+      scalesPtr,
+      biasPtr,
+      rows,
+      cols,
+      outPtr,
+    ) {
+      return runLinearDirect(
+        inputPtr,
+        tokens,
+        weightsPtr,
+        scalesPtr,
+        biasPtr,
+        rows,
+        cols,
         outPtr,
       );
     },

@@ -113,6 +113,31 @@ extern "C" {
         out_c: usize,
         output: *mut f32,
     ) -> i32;
+    fn tl_webgl2_mlp(
+        input: *const f32,
+        tokens: usize,
+        fc1w: *const u8,
+        fc1s: *const f32,
+        fc1b: *const f32,
+        fc2w: *const u8,
+        fc2s: *const f32,
+        fc2b: *const f32,
+        in_c: usize,
+        hidden: usize,
+        out_c: usize,
+        output: *mut f32,
+        act: i32,
+    ) -> i32;
+    fn tl_webgl2_linear_direct(
+        input: *const f32,
+        tokens: usize,
+        weights: *const u8,
+        scales: *const f32,
+        bias: *const f32,
+        rows: usize,
+        cols: usize,
+        output: *mut f32,
+    ) -> i32;
     fn tl_webgl2_linear(
         input: *const f32,
         tokens: usize,
@@ -142,6 +167,57 @@ unsafe fn assume_written(buf: Vec<std::mem::MaybeUninit<f32>>) -> Vec<f32> {
     let ptr = buf.as_ptr() as *mut f32;
     std::mem::forget(buf);
     Vec::from_raw_parts(ptr, len, cap)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn mlp_gpu(
+    fc1: &Linear,
+    fc2: &Linear,
+    input: &[f32],
+    tokens: usize,
+    act: i32,
+) -> Option<Vec<f32>> {
+    let in_c = fc1.weight.cols;
+    let hidden = fc1.weight.rows;
+    let out_c = fc2.weight.rows;
+    if in_c == 0
+        || hidden == 0
+        || out_c == 0
+        || tokens == 0
+        || in_c % 4 != 0
+        || hidden % 4 != 0
+        || out_c % 4 != 0
+        || fc2.weight.cols != hidden
+        || input.len() < tokens * in_c
+    {
+        return None;
+    }
+    if unsafe { tl_webgl2_available() } == 0 {
+        return None;
+    }
+    let mut output = uninit_output(tokens * out_c);
+    let ok = unsafe {
+        tl_webgl2_mlp(
+            input.as_ptr(),
+            tokens,
+            fc1.weight.raw_data().as_ptr(),
+            fc1.weight.scales_slice().as_ptr(),
+            fc1.bias.as_ptr(),
+            fc2.weight.raw_data().as_ptr(),
+            fc2.weight.scales_slice().as_ptr(),
+            fc2.bias.as_ptr(),
+            in_c,
+            hidden,
+            out_c,
+            output.as_mut_ptr() as *mut f32,
+            act,
+        )
+    };
+    if ok == 1 {
+        Some(unsafe { assume_written(output) })
+    } else {
+        None
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1213,19 +1289,24 @@ pub fn csp_block_gpu(
     conv1: &Conv2d,
     conv2: &Conv2d,
     bottlenecks: &[(&Conv2d, &Conv2d)],
-    input: &[f32],
-    in_c: usize,
+    inputs: &[(&[f32], usize)],
     h: usize,
     w: usize,
 ) -> Option<Vec<f32>> {
     #[cfg(target_arch = "wasm32")]
     {
-        if bottlenecks.len() != 3 {
+        if bottlenecks.len() != 3 || inputs.is_empty() || inputs.len() > 2 {
             return None;
         }
         let spatial = h * w;
-        if spatial == 0 || in_c == 0 || input.len() != in_c.saturating_mul(spatial) {
+        let in_c: usize = inputs.iter().map(|(_, c)| *c).sum();
+        if spatial == 0 || in_c == 0 {
             return None;
+        }
+        for (slice, c) in inputs {
+            if slice.len() != c.saturating_mul(spatial) {
+                return None;
+            }
         }
         for conv in [conv1, conv2] {
             if conv.groups != 1
@@ -1275,6 +1356,9 @@ pub fn csp_block_gpu(
         if in_c % 4 != 0 || out_c % 4 != 0 {
             return None;
         }
+        if inputs.len() == 2 && spatial % 4 != 0 {
+            return None;
+        }
         let per_pixel = in_c
             .saturating_mul(out_c)
             .saturating_mul(2)
@@ -1285,8 +1369,8 @@ pub fn csp_block_gpu(
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut params = [0usize; 30];
-        params[0] = input.as_ptr() as usize;
+        let mut params = [0usize; 32];
+        params[0] = inputs[0].0.as_ptr() as usize;
         params[1] = in_c;
         params[2] = h;
         params[3] = w;
@@ -1308,12 +1392,16 @@ pub fn csp_block_gpu(
         }
         let mut output = uninit_output(out_c * spatial);
         params[29] = output.as_mut_ptr() as usize;
+        if inputs.len() == 2 {
+            params[30] = inputs[1].0.as_ptr() as usize;
+            params[31] = inputs[0].1;
+        }
         let ok = unsafe { tl_webgl2_csp_block(params.as_ptr()) };
         if ok == 1 {
             return Some(unsafe { assume_written(output) });
         }
     }
-    let _ = (conv1, conv2, bottlenecks, input, in_c, h, w);
+    let _ = (conv1, conv2, bottlenecks, inputs, h, w);
     None
 }
 
@@ -1508,7 +1596,11 @@ impl Linear {
     fn forward_webgl2(&self, input: &[f32], tokens: usize) -> Option<Vec<f32>> {
         let rows = self.weight.rows;
         let cols = self.weight.cols;
-        if rows == 0 || cols == 0 || tokens == 0 || rows % 4 != 0 || cols % 4 != 0 {
+        if rows == 0 || cols == 0 || tokens == 0 || cols % 4 != 0 {
+            return None;
+        }
+        let mac = rows.saturating_mul(cols).saturating_mul(tokens);
+        if rows % 4 != 0 && mac < 8_000_000 {
             return None;
         }
         let min_mac = if slow_transfer_profile() {
@@ -1516,8 +1608,34 @@ impl Linear {
         } else {
             32_000_000
         };
-        if rows * cols * tokens < min_mac {
-            return None;
+        let small_tokens = rows <= 1024 && cols <= 1024 && tokens <= 1024 && mac >= 1_000_000;
+        if rows % 4 == 0 && mac >= min_mac && !small_tokens {
+            // large aligned linear: use the tiled GEMM path below
+        } else {
+            if rows % 4 == 0 && !small_tokens {
+                return None;
+            }
+            if unsafe { tl_webgl2_available() } == 0 {
+                return None;
+            }
+            let mut output = uninit_output(tokens * rows);
+            let ok = unsafe {
+                tl_webgl2_linear_direct(
+                    input.as_ptr(),
+                    tokens,
+                    self.weight.raw_data().as_ptr(),
+                    self.weight.scales_slice().as_ptr(),
+                    self.bias.as_ptr(),
+                    rows,
+                    cols,
+                    output.as_mut_ptr() as *mut f32,
+                )
+            };
+            return if ok == 1 {
+                Some(unsafe { assume_written(output) })
+            } else {
+                None
+            };
         }
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
@@ -2062,6 +2180,72 @@ impl Conv2d {
         }
         output
     }
+    pub fn forward_zero_pad_ne(
+        &self,
+        input: &[f32],
+        channels: usize,
+        h: usize,
+        w: usize,
+        activation: usize,
+    ) -> Vec<f32> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mac = channels
+                .saturating_mul(self.out_channels())
+                .saturating_mul(self.kh)
+                .saturating_mul(self.kw)
+                .saturating_mul(h)
+                .saturating_mul(w);
+            if mac >= 8_000_000 && unsafe { tl_webgl2_available() } != 0 {
+                let mut output = uninit_output(self.out_channels() * h * w);
+                let ok = unsafe {
+                    tl_webgl2_convgen(
+                        input.as_ptr(),
+                        channels,
+                        h,
+                        w,
+                        self.weight.raw_data().as_ptr(),
+                        self.weight.scales_slice().as_ptr(),
+                        self.bias.as_ptr(),
+                        self.out_channels(),
+                        self.kh,
+                        self.kw,
+                        self.stride_h,
+                        self.stride_w,
+                        self.pad_h,
+                        self.pad_w,
+                        self.dil_h,
+                        self.dil_w,
+                        h,
+                        w,
+                        output.as_mut_ptr() as *mut f32,
+                        activation,
+                    )
+                };
+                if ok == 1 {
+                    return unsafe { assume_written(output) };
+                }
+            }
+        }
+        let nh = h + 1;
+        let nw = w + 1;
+        let mut padded = vec![0.0f32; channels * nh * nw];
+        for ch in 0..channels {
+            for y in 0..h {
+                let src = (ch * h + y) * w;
+                let dst = (ch * nh + y) * nw;
+                padded[dst..dst + w].copy_from_slice(&input[src..src + w]);
+            }
+        }
+        let mut output = self.forward_cpu(&padded, channels, nh, nw);
+        match activation {
+            1 => relu_inplace(&mut output),
+            2 => silu_inplace(&mut output),
+            _ => {}
+        }
+        output
+    }
+
     #[cfg(target_arch = "wasm32")]
     fn forward_webgl2(
         &self,
@@ -2953,21 +3137,48 @@ impl LayerNorm {
     pub fn forward_inplace(&self, x: &mut [f32], tokens: usize) {
         let dim = self.weight.len();
         debug_assert_eq!(x.len(), tokens * dim);
+        let inv_dim = 1.0 / dim as f32;
         for t in 0..tokens {
             let row = &mut x[t * dim..(t + 1) * dim];
-            let mut mean = 0.0f32;
-            for v in row.iter() {
-                mean += *v;
+            let mut acc = Vec8::splat(0.0);
+            let mut i = 0usize;
+            while i + 8 <= dim {
+                acc = acc.add(Vec8::load(row, i));
+                i += 8;
             }
-            mean /= dim as f32;
-            let mut var = 0.0f32;
-            for v in row.iter() {
-                let d = *v - mean;
+            let mut mean = acc.sum_lanes();
+            while i < dim {
+                mean += row[i];
+                i += 1;
+            }
+            mean *= inv_dim;
+            let mean_v = Vec8::splat(mean);
+            let mut var_acc = Vec8::splat(0.0);
+            i = 0;
+            while i + 8 <= dim {
+                let d = Vec8::load(row, i).sub(mean_v);
+                var_acc = var_acc.mul_add(d, d);
+                i += 8;
+            }
+            let mut var = var_acc.sum_lanes();
+            while i < dim {
+                let d = row[i] - mean;
                 var += d * d;
+                i += 1;
             }
-            let inv = 1.0 / libm::sqrtf(var / dim as f32 + self.eps);
-            for i in 0..dim {
+            let inv = 1.0 / libm::sqrtf(var * inv_dim + self.eps);
+            let inv_v = Vec8::splat(inv);
+            i = 0;
+            while i + 8 <= dim {
+                let d = Vec8::load(row, i).sub(mean_v);
+                let w = Vec8::load(&self.weight, i);
+                let b = Vec8::load(&self.bias, i);
+                d.mul(inv_v).mul(w).add(b).store(row, i);
+                i += 8;
+            }
+            while i < dim {
                 row[i] = (row[i] - mean) * inv * self.weight[i] + self.bias[i];
+                i += 1;
             }
         }
     }

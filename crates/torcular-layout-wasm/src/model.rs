@@ -46,6 +46,13 @@ struct Mlp {
     fc2: Linear,
 }
 
+impl Mlp {
+    #[cfg(target_arch = "wasm32")]
+    fn forward_webgl2(&self, input: &[f32], tokens: usize, act: i32) -> Option<Vec<f32>> {
+        mlp_gpu(&self.fc1, &self.fc2, input, tokens, act)
+    }
+}
+
 struct EncoderBlock {
     attn: SelfAttn,
     norm1: LayerNorm,
@@ -401,12 +408,9 @@ impl LayoutModel {
         debug_assert_eq!(input.len(), 3 * input_size * input_size);
         let (stem1, c, h, w) = conv_relu(&self.stem1, input, 3, input_size, input_size);
         let stem1_out = stem1;
-        let padded = pad_right_bottom(&stem1_out, c, h, w);
-        let (s2a, _, _, _) = conv_relu(&self.stem2a, &padded, c, h + 1, w + 1);
-        let padded2 = pad_right_bottom(&s2a, 16, h, w);
-        let (s2b, _, _, _) = conv_relu(&self.stem2b, &padded2, 16, h + 1, w + 1);
-        let pooled = maxpool2x2_clamped(&stem1_out, 32, h, w);
-        let embedding = concat_channels(&[&pooled, &s2b], &[32, 32], h, w);
+        let s2a = self.stem2a.forward_zero_pad_ne(&stem1_out, c, h, w, 1);
+        let s2b = self.stem2b.forward_zero_pad_ne(&s2a, 16, h, w, 1);
+        let embedding = maxpool_concat_channels(&stem1_out, 32, &s2b, 32, h, w);
         let (s3, c3, h3, w3) = conv_relu(&self.stem3, &embedding, 64, h, w);
         let (s4, mut channels, mut height, mut width) = conv_relu(&self.stem4, &s3, c3, h3, w3);
         let mut x = s4;
@@ -559,8 +563,7 @@ impl LayoutModel {
             if (*bh, *bw) != (up_h, up_w) {
                 panic!("unexpected layout feature shape {bh}x{bw} vs {up_h}x{up_w}");
             }
-            let fused = concat_channels(&[&up, back_data], &[lc, *bc], up_h, up_w);
-            let block_out = self.fpn_blocks[idx].forward(&fused, lc + *bc, up_h, up_w);
+            let block_out = self.fpn_blocks[idx].forward_parts(&up, lc, back_data, *bc, up_h, up_w);
             let out_c = block_out.len() / (up_h * up_w);
             fpn.push((block_out, out_c, up_h, up_w));
         }
@@ -574,8 +577,7 @@ impl LayoutModel {
             if (dh, dw) != (*fh, *fw) {
                 panic!("unexpected pan feature shape {dh}x{dw} vs {fh}x{fw}");
             }
-            let fused = concat_channels(&[&down, fpn_data], &[dc, *fc], dh, dw);
-            let block_out = self.pan_blocks[idx].forward(&fused, dc + *fc, dh, dw);
+            let block_out = self.pan_blocks[idx].forward_parts(&down, dc, fpn_data, *fc, dh, dw);
             let out_c = block_out.len() / (dh * dw);
             pan.push((block_out, out_c, dh, dw));
         }
@@ -693,16 +695,50 @@ impl EncoderBlock {
         };
         let mut hidden = add_vecs(&hidden, &out);
         self.norm1.forward_inplace(&mut hidden, seq);
-        let fc1 = self.mlp.fc1.forward(&hidden, seq);
-        let mut act = gelu_vec(fc1);
-        let fc2 = self.mlp.fc2.forward(&act, seq);
-        act = add_vecs(&hidden, &fc2);
+        #[cfg(target_arch = "wasm32")]
+        let fc2 = self.mlp.forward_webgl2(&hidden, seq, 2).unwrap_or_else(|| {
+            let fc1 = self.mlp.fc1.forward(&hidden, seq);
+            let act = gelu_vec(fc1);
+            self.mlp.fc2.forward(&act, seq)
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let fc2 = {
+            let fc1 = self.mlp.fc1.forward(&hidden, seq);
+            let act = gelu_vec(fc1);
+            self.mlp.fc2.forward(&act, seq)
+        };
+        let mut act = add_vecs(&hidden, &fc2);
         self.norm2.forward_inplace(&mut act, seq);
         act
     }
 }
 
 impl CspBlock {
+    fn forward_parts(
+        &self,
+        a: &[f32],
+        ca: usize,
+        b: &[f32],
+        cb: usize,
+        h: usize,
+        w: usize,
+    ) -> Vec<f32> {
+        if self.bottlenecks.len() == 3 && (h * w) % 4 == 0 {
+            let pairs = [
+                (&self.bottlenecks[0].conv1, &self.bottlenecks[0].conv2),
+                (&self.bottlenecks[1].conv1, &self.bottlenecks[1].conv2),
+                (&self.bottlenecks[2].conv1, &self.bottlenecks[2].conv2),
+            ];
+            if let Some(out) =
+                csp_block_gpu(&self.conv1, &self.conv2, &pairs, &[(a, ca), (b, cb)], h, w)
+            {
+                return out;
+            }
+        }
+        let fused = concat_channels(&[a, b], &[ca, cb], h, w);
+        self.forward(&fused, ca + cb, h, w)
+    }
+
     fn forward(&self, input: &[f32], in_channels: usize, h: usize, w: usize) -> Vec<f32> {
         if self.bottlenecks.len() == 3 {
             let pairs = [
@@ -710,9 +746,14 @@ impl CspBlock {
                 (&self.bottlenecks[1].conv1, &self.bottlenecks[1].conv2),
                 (&self.bottlenecks[2].conv1, &self.bottlenecks[2].conv2),
             ];
-            if let Some(out) =
-                csp_block_gpu(&self.conv1, &self.conv2, &pairs, input, in_channels, h, w)
-            {
+            if let Some(out) = csp_block_gpu(
+                &self.conv1,
+                &self.conv2,
+                &pairs,
+                &[(input, in_channels)],
+                h,
+                w,
+            ) {
                 return out;
             }
         }
@@ -737,7 +778,7 @@ impl CspBlock {
 
 impl DeformHead {
     fn forward(&self, features: &[f32], channels: usize, h: usize, w: usize) -> [f32; 5] {
-        let mut input = vec![0.0f32; (channels + 2) * h * w];
+        let mut input = uninit_f32((channels + 2) * h * w);
         input[..channels * h * w].copy_from_slice(features);
         for y in 0..h {
             let gy = if h > 1 {
@@ -871,9 +912,21 @@ impl LayoutModel {
             hidden = add_vecs(&hidden, &cross_out);
             layer.norm2.forward_inplace(&mut hidden, NUM_QUERIES);
 
-            let fc1 = layer.mlp.fc1.forward(&hidden, NUM_QUERIES);
-            let act = relu_vec(fc1);
-            let fc2 = layer.mlp.fc2.forward(&act, NUM_QUERIES);
+            #[cfg(target_arch = "wasm32")]
+            let fc2 = layer
+                .mlp
+                .forward_webgl2(&hidden, NUM_QUERIES, 1)
+                .unwrap_or_else(|| {
+                    let fc1 = layer.mlp.fc1.forward(&hidden, NUM_QUERIES);
+                    let act = relu_vec(fc1);
+                    layer.mlp.fc2.forward(&act, NUM_QUERIES)
+                });
+            #[cfg(not(target_arch = "wasm32"))]
+            let fc2 = {
+                let fc1 = layer.mlp.fc1.forward(&hidden, NUM_QUERIES);
+                let act = relu_vec(fc1);
+                layer.mlp.fc2.forward(&act, NUM_QUERIES)
+            };
             hidden = add_vecs(&hidden, &fc2);
             layer.norm3.forward_inplace(&mut hidden, NUM_QUERIES);
 
@@ -1267,9 +1320,17 @@ fn add_assign(a: &mut [f32], b: &[f32]) {
     }
 }
 
+fn uninit_f32(len: usize) -> Vec<f32> {
+    let mut out = Vec::<f32>::with_capacity(len);
+    unsafe {
+        out.set_len(len);
+    }
+    out
+}
+
 fn add_vecs(a: &[f32], b: &[f32]) -> Vec<f32> {
     let n = a.len().min(b.len());
-    let mut out = vec![0.0f32; n];
+    let mut out = uninit_f32(n);
     let mut i = 0usize;
     while i + 8 <= n {
         Vec8::load(a, i).add(Vec8::load(b, i)).store(&mut out, i);
@@ -1292,28 +1353,23 @@ fn gelu_vec(mut x: Vec<f32>) -> Vec<f32> {
     x
 }
 
-fn pad_right_bottom(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
-    let nh = h + 1;
-    let nw = w + 1;
-    let mut out = vec![0.0f32; c * nh * nw];
-    for ch in 0..c {
-        for y in 0..h {
-            let src = (ch * h + y) * w;
-            let dst = (ch * nh + y) * nw;
-            out[dst..dst + w].copy_from_slice(&input[src..src + w]);
-        }
-    }
-    out
-}
-
-fn maxpool2x2_clamped(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
-    let mut out = vec![0.0f32; c * h * w];
-    for ch in 0..c {
-        let ch_base = ch * h * w;
+fn maxpool_concat_channels(
+    a: &[f32],
+    a_channels: usize,
+    b: &[f32],
+    b_channels: usize,
+    h: usize,
+    w: usize,
+) -> Vec<f32> {
+    let plane = h * w;
+    let total = a_channels + b_channels;
+    let mut out = uninit_f32(total * plane);
+    for ch in 0..a_channels {
+        let ch_base = ch * plane;
         for y in 0..h {
             let y2 = if y + 1 < h { y + 1 } else { y };
-            let row0 = &input[ch_base + y * w..ch_base + (y + 1) * w];
-            let row1 = &input[ch_base + y2 * w..ch_base + (y2 + 1) * w];
+            let row0 = &a[ch_base + y * w..ch_base + (y + 1) * w];
+            let row1 = &a[ch_base + y2 * w..ch_base + (y2 + 1) * w];
             let out_base = ch_base + y * w;
             let mut x = 0usize;
             while x + 9 <= w {
@@ -1324,11 +1380,10 @@ fn maxpool2x2_clamped(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
             }
             while x < w {
                 let x2 = if x + 1 < w { x + 1 } else { x };
-                let v0 = row0[x];
+                let mut best = row0[x];
                 let v1 = row0[x2];
                 let v2 = row1[x];
                 let v3 = row1[x2];
-                let mut best = v0;
                 if v1 > best {
                     best = v1;
                 }
@@ -1343,16 +1398,15 @@ fn maxpool2x2_clamped(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
             }
         }
     }
+    out[a_channels * plane..].copy_from_slice(&b[..b_channels * plane]);
     out
 }
 
 fn concat_channels(parts: &[&[f32]], channels: &[usize], h: usize, w: usize) -> Vec<f32> {
     let total: usize = channels.iter().sum();
-    let mut out = vec![0.0f32; total * h * w];
-    let mut offset = 0usize;
+    let mut out = Vec::with_capacity(total * h * w);
     for (part, &c) in parts.iter().zip(channels.iter()) {
-        out[offset..offset + c * h * w].copy_from_slice(part);
-        offset += c * h * w;
+        out.extend_from_slice(&part[..c * h * w]);
     }
     out
 }
@@ -1360,7 +1414,7 @@ fn concat_channels(parts: &[&[f32]], channels: &[usize], h: usize, w: usize) -> 
 fn upsample_nearest2x(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
     let oh = h * 2;
     let ow = w * 2;
-    let mut out = vec![0.0f32; c * oh * ow];
+    let mut out = uninit_f32(c * oh * ow);
     for ch in 0..c {
         for y in 0..h {
             for x in 0..w {
@@ -1378,7 +1432,7 @@ fn upsample_nearest2x(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
 
 fn flat_nchw_to_tokens(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
     let seq = h * w;
-    let mut out = vec![0.0f32; seq * c];
+    let mut out = uninit_f32(seq * c);
     for y in 0..h {
         for x in 0..w {
             let t = y * w + x;
@@ -1391,7 +1445,7 @@ fn flat_nchw_to_tokens(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> 
 }
 
 fn flat_tokens_to_nchw(input: &[f32], c: usize, h: usize, w: usize) -> Vec<f32> {
-    let mut out = vec![0.0f32; c * h * w];
+    let mut out = uninit_f32(c * h * w);
     for t in 0..h * w {
         for ch in 0..c {
             out[ch * h * w + t] = input[t * c + ch];

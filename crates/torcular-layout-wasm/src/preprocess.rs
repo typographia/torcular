@@ -28,6 +28,24 @@ pub fn preprocess_rgba_crop_sized(
     crop_h: usize,
     target_size: usize,
 ) -> Vec<f32> {
+    let (bw, bh) = if crop_w > 0 && crop_h > 0 {
+        (crop_w, crop_h)
+    } else {
+        (width, height)
+    };
+    if width > 0
+        && height > 0
+        && bw > 0
+        && bh > 0
+        && target_size > 0
+        && crop_x + bw <= width
+        && crop_y + bh <= height
+    {
+        return resize_to_planar(rgba, width, crop_x, crop_y, bw, bh, target_size);
+    }
+    if width == 0 || height == 0 || bw == 0 || bh == 0 || target_size == 0 {
+        return vec![0.0f32; 3 * target_size * target_size];
+    }
     let mut bgr = vec![0u8; width * height * 3];
     let pixels = rgba.chunks_exact(4);
     for (index, pixel) in pixels.enumerate() {
@@ -36,11 +54,6 @@ pub fn preprocess_rgba_crop_sized(
         bgr[base + 1] = pixel[1];
         bgr[base + 2] = pixel[0];
     }
-    let (bw, bh) = if crop_w > 0 && crop_h > 0 {
-        (crop_w, crop_h)
-    } else {
-        (width, height)
-    };
     if bw != width || bh != height || crop_x != 0 || crop_y != 0 {
         let mut cropped = vec![0u8; bw * bh * 3];
         for y in 0..bh {
@@ -59,6 +72,60 @@ pub fn preprocess_rgba_crop_sized(
         &resize_bilinear(&bgr, width, height, target_size, target_size),
         target_size,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resize_to_planar(
+    rgba: &[u8],
+    width: usize,
+    crop_x: usize,
+    crop_y: usize,
+    src_w: usize,
+    src_h: usize,
+    target_size: usize,
+) -> Vec<f32> {
+    let target_w = target_size;
+    let target_h = target_size;
+    let plane = target_w * target_h;
+    let mut out = Vec::<f32>::with_capacity(3 * plane);
+    unsafe {
+        out.set_len(3 * plane);
+    }
+    let scale = 1.0f32 / 255.0;
+    let x_taps: Vec<(usize, usize, f64)> = (0..target_w)
+        .map(|x| {
+            let source_x = (x as f64 + 0.5) * src_w as f64 / target_w as f64 - 0.5;
+            let x0 = source_x.floor().max(0.0) as usize;
+            let x1 = (x0 + 1).min(src_w - 1);
+            let wx = (source_x - x0 as f64).clamp(0.0, 1.0);
+            (x0, x1, wx)
+        })
+        .collect();
+    let row_stride = width * 4;
+    for y in 0..target_h {
+        let source_y = (y as f64 + 0.5) * src_h as f64 / target_h as f64 - 0.5;
+        let y0 = source_y.floor().max(0.0) as usize;
+        let y1 = (y0 + 1).min(src_h - 1);
+        let wy = (source_y - y0 as f64).clamp(0.0, 1.0);
+        let row0 = (crop_y + y0) * row_stride + crop_x * 4;
+        let row1 = (crop_y + y1) * row_stride + crop_x * 4;
+        let out_row = y * target_w;
+        for (x, &(x0, x1, wx)) in x_taps.iter().enumerate() {
+            let i0 = row0 + x0 * 4;
+            let i1 = row0 + x1 * 4;
+            let j0 = row1 + x0 * 4;
+            let j1 = row1 + x1 * 4;
+            let o = out_row + x;
+            for channel in 0..3 {
+                let p = 2 - channel;
+                let top = f64::from(rgba[i0 + p]) * (1.0 - wx) + f64::from(rgba[i1 + p]) * wx;
+                let bottom = f64::from(rgba[j0 + p]) * (1.0 - wx) + f64::from(rgba[j1 + p]) * wx;
+                let value = (top * (1.0 - wy) + bottom * wy + 0.5) as u8;
+                out[channel * plane + o] = f32::from(value) * scale;
+            }
+        }
+    }
+    out
 }
 
 fn build_tensor(resized: &[u8], target_size: usize) -> Vec<f32> {

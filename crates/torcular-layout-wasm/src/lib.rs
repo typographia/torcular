@@ -1,5 +1,6 @@
 #![allow(clippy::too_many_arguments)]
 
+mod atlas;
 pub mod model;
 pub mod post;
 pub mod preprocess;

@@ -475,6 +475,58 @@ export async function createLayoutEngine(options = {}) {
           outPtr,
         );
       },
+      tl_webgl2_mlp(
+        inputPtr,
+        tokens,
+        fc1w,
+        fc1s,
+        fc1b,
+        fc2w,
+        fc2s,
+        fc2b,
+        inC,
+        hidden,
+        outC,
+        outPtr,
+        act,
+      ) {
+        return webgl2.mlp(
+          inputPtr,
+          tokens,
+          fc1w,
+          fc1s,
+          fc1b,
+          fc2w,
+          fc2s,
+          fc2b,
+          inC,
+          hidden,
+          outC,
+          outPtr,
+          act,
+        );
+      },
+      tl_webgl2_linear_direct(
+        inputPtr,
+        tokens,
+        weightsPtr,
+        scalesPtr,
+        biasPtr,
+        rows,
+        cols,
+        outPtr,
+      ) {
+        return webgl2.linearDirect(
+          inputPtr,
+          tokens,
+          weightsPtr,
+          scalesPtr,
+          biasPtr,
+          rows,
+          cols,
+          outPtr,
+        );
+      },
       tl_webgl2_linear(
         inputPtr,
         tokens,
@@ -517,6 +569,7 @@ export async function createLayoutEngine(options = {}) {
   const memory = exports.memory;
   if (!memory) throw new Error('layout wasm does not export memory');
   webgl2.setMemory(memory);
+  webgl2.setExports(exports);
   const required = [
     'tl_layout_alloc',
     'tl_layout_free',
