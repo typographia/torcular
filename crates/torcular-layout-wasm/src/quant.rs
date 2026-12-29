@@ -58,6 +58,28 @@ extern "C" {
     fn tl_webgl2_unpin_encoder(handle: i32);
     fn tl_webgl2_sample_value(params: *const usize) -> i32;
     fn tl_webgl2_self_attention(params: *const usize) -> i32;
+    fn tl_webgl2_depthwise(
+        input: *const f32,
+        channels: usize,
+        in_h: usize,
+        in_w: usize,
+        weights: *const u8,
+        scales: *const f32,
+        bias: *const f32,
+        out_c: usize,
+        kh: usize,
+        kw: usize,
+        stride_h: usize,
+        stride_w: usize,
+        pad_h: usize,
+        pad_w: usize,
+        dil_h: usize,
+        dil_w: usize,
+        out_h: usize,
+        out_w: usize,
+        output: *mut f32,
+        activation: usize,
+    ) -> i32;
     fn tl_webgl2_backbone_block(params: *const usize) -> i32;
     fn tl_webgl2_backbone_dw_block(params: *const usize) -> i32;
     fn tl_webgl2_csp_block(params: *const usize) -> i32;
@@ -271,15 +293,9 @@ pub fn sample_value_proj_gpu(
     None
 }
 
+#[cfg(target_arch = "wasm32")]
 pub fn slow_transfer_profile() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        return unsafe { tl_webgl2_slow_transfer() != 0 };
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        false
-    }
+    unsafe { tl_webgl2_slow_transfer() != 0 }
 }
 
 pub fn webgl2_reset() {
@@ -2054,17 +2070,67 @@ impl Conv2d {
         w: usize,
         activation: usize,
     ) -> Option<Vec<f32>> {
-        if self.groups != 1 {
-            return None;
-        }
-        let in_c = self.in_per_group;
         let out_c = self.out_channels();
-        if in_c == 0 || out_c == 0 {
+        if out_c == 0 {
             return None;
         }
         let (oh, ow) = self.out_size(h, w);
         let spatial = oh * ow;
         if spatial == 0 {
+            return None;
+        }
+        if self.groups != 1 {
+            if self.groups != out_c
+                || self.in_per_group != 1
+                || self.out_per_group != 1
+                || out_c % 4 != 0
+            {
+                return None;
+            }
+            let channels = self.groups;
+            let mac = channels
+                .saturating_mul(self.kh)
+                .saturating_mul(self.kw)
+                .saturating_mul(spatial);
+            if mac < 4_000_000 {
+                return None;
+            }
+            if unsafe { tl_webgl2_available() } == 0 {
+                return None;
+            }
+            let mut output = uninit_output(out_c * spatial);
+            let ok = unsafe {
+                tl_webgl2_depthwise(
+                    input.as_ptr(),
+                    channels,
+                    h,
+                    w,
+                    self.weight.raw_data().as_ptr(),
+                    self.weight.scales_slice().as_ptr(),
+                    self.bias.as_ptr(),
+                    out_c,
+                    self.kh,
+                    self.kw,
+                    self.stride_h,
+                    self.stride_w,
+                    self.pad_h,
+                    self.pad_w,
+                    self.dil_h,
+                    self.dil_w,
+                    oh,
+                    ow,
+                    output.as_mut_ptr() as *mut f32,
+                    activation,
+                )
+            };
+            return if ok == 1 {
+                Some(unsafe { assume_written(output) })
+            } else {
+                None
+            };
+        }
+        let in_c = self.in_per_group;
+        if in_c == 0 {
             return None;
         }
         if unsafe { tl_webgl2_available() } == 0 {
