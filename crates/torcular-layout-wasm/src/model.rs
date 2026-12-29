@@ -634,6 +634,18 @@ impl EncoderBlock {
 
 impl CspBlock {
     fn forward(&self, input: &[f32], in_channels: usize, h: usize, w: usize) -> Vec<f32> {
+        if self.bottlenecks.len() == 3 {
+            let pairs = [
+                (&self.bottlenecks[0].conv1, &self.bottlenecks[0].conv2),
+                (&self.bottlenecks[1].conv1, &self.bottlenecks[1].conv2),
+                (&self.bottlenecks[2].conv1, &self.bottlenecks[2].conv2),
+            ];
+            if let Some(out) =
+                csp_block_gpu(&self.conv1, &self.conv2, &pairs, input, in_channels, h, w)
+            {
+                return out;
+            }
+        }
         let (mut x1, c1, _, _) = conv_silu(&self.conv1, input, in_channels, h, w);
         for block in &self.bottlenecks {
             if let Some(sum) = bottleneck_sum_silu(&block.conv1, &block.conv2, &x1, c1, h, w) {

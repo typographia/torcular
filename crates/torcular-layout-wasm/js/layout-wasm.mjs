@@ -344,6 +344,9 @@ export async function createLayoutEngine(options = {}) {
           act,
         );
       },
+      tl_webgl2_csp_block(paramsPtr) {
+        return webgl2.cspBlock(paramsPtr);
+      },
       tl_webgl2_conv1x1_pair(
         inputPtr,
         inC,

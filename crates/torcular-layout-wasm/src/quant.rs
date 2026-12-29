@@ -53,6 +53,7 @@ extern "C" {
         output: *mut f32,
         activation: usize,
     ) -> i32;
+    fn tl_webgl2_csp_block(params: *const usize) -> i32;
     fn tl_webgl2_conv1x1_pair(
         input: *const f32,
         in_c: usize,
@@ -793,6 +794,115 @@ fn int8_linear_forward(weight: &QMatrix, bias: &[f32], input: &[f32], tokens: us
 }
 
 #[allow(clippy::too_many_arguments)]
+pub fn csp_block_gpu(
+    conv1: &Conv2d,
+    conv2: &Conv2d,
+    bottlenecks: &[(&Conv2d, &Conv2d)],
+    input: &[f32],
+    in_c: usize,
+    h: usize,
+    w: usize,
+) -> Option<Vec<f32>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if bottlenecks.len() != 3 {
+            return None;
+        }
+        let spatial = h * w;
+        if spatial == 0 || in_c == 0 || input.len() != in_c.saturating_mul(spatial) {
+            return None;
+        }
+        for conv in [conv1, conv2] {
+            if conv.groups != 1
+                || conv.kh != 1
+                || conv.kw != 1
+                || conv.stride_h != 1
+                || conv.stride_w != 1
+                || conv.pad_h != 0
+                || conv.pad_w != 0
+                || conv.in_per_group != in_c
+            {
+                return None;
+            }
+        }
+        let out_c = conv1.out_channels();
+        if out_c == 0 || conv2.out_channels() != out_c {
+            return None;
+        }
+        for (b1, b2) in bottlenecks {
+            if b1.groups != 1
+                || b1.kh != 3
+                || b1.kw != 3
+                || b1.stride_h != 1
+                || b1.stride_w != 1
+                || b1.pad_h != 1
+                || b1.pad_w != 1
+                || b1.dil_h != 1
+                || b1.dil_w != 1
+                || b1.in_per_group != out_c
+                || b1.out_channels() != out_c
+            {
+                return None;
+            }
+            if b2.groups != 1
+                || b2.kh != 1
+                || b2.kw != 1
+                || b2.stride_h != 1
+                || b2.stride_w != 1
+                || b2.pad_h != 0
+                || b2.pad_w != 0
+                || b2.in_per_group != out_c
+                || b2.out_channels() != out_c
+            {
+                return None;
+            }
+        }
+        if in_c % 4 != 0 || out_c % 4 != 0 {
+            return None;
+        }
+        let per_pixel = in_c
+            .saturating_mul(out_c)
+            .saturating_mul(2)
+            .saturating_add(out_c.saturating_mul(out_c).saturating_mul(30));
+        if per_pixel.saturating_mul(spatial) < 8_000_000 {
+            return None;
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        let mut params = [0usize; 30];
+        params[0] = input.as_ptr() as usize;
+        params[1] = in_c;
+        params[2] = h;
+        params[3] = w;
+        params[4] = out_c;
+        params[5] = conv1.weight.raw_data().as_ptr() as usize;
+        params[6] = conv1.weight.scales_slice().as_ptr() as usize;
+        params[7] = conv1.bias.as_ptr() as usize;
+        params[8] = conv2.weight.raw_data().as_ptr() as usize;
+        params[9] = conv2.weight.scales_slice().as_ptr() as usize;
+        params[10] = conv2.bias.as_ptr() as usize;
+        for (k, (b1, b2)) in bottlenecks.iter().enumerate() {
+            let off = 11 + k * 6;
+            params[off] = b1.weight.raw_data().as_ptr() as usize;
+            params[off + 1] = b1.weight.scales_slice().as_ptr() as usize;
+            params[off + 2] = b1.bias.as_ptr() as usize;
+            params[off + 3] = b2.weight.raw_data().as_ptr() as usize;
+            params[off + 4] = b2.weight.scales_slice().as_ptr() as usize;
+            params[off + 5] = b2.bias.as_ptr() as usize;
+        }
+        let mut output = uninit_output(out_c * spatial);
+        params[29] = output.as_mut_ptr() as usize;
+        let ok = unsafe { tl_webgl2_csp_block(params.as_ptr()) };
+        if ok == 1 {
+            return Some(unsafe { assume_written(output) });
+        }
+    }
+    let _ = (conv1, conv2, bottlenecks, input, in_c, h, w);
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn conv1x1_pair_relu(
     conv1: &Conv2d,
     conv2: &Conv2d,
@@ -986,7 +1096,7 @@ impl Linear {
         if rows == 0 || cols == 0 || tokens == 0 || rows % 4 != 0 || cols % 4 != 0 {
             return None;
         }
-        if rows * cols * tokens < 16_000_000 {
+        if rows * cols * tokens < 32_000_000 {
             return None;
         }
         if unsafe { tl_webgl2_available() } == 0 {
