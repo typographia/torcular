@@ -5534,6 +5534,9 @@ export function createWebGL2Backend(options = {}) {
             pool: [wN, outC],
           });
           new Int32Array(state.memory.buffer, rawHandleOutPtr, 1)[0] = handle;
+          if (rawOutPtr) {
+            readMatrixOut(matOut, wN, outC, spatial, rawOutPtr);
+          }
           matOut = null;
         } else if (rawOutPtr) {
           readMatrixOut(matOut, wN, outC, spatial, rawOutPtr);

@@ -1968,6 +1968,36 @@ pub fn csp_block_proj_hold_gpu(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub fn csp_block_proj_hold_raw_gpu(
+    conv1: &Conv2d,
+    conv2: &Conv2d,
+    bottlenecks: &[(&Conv2d, &Conv2d)],
+    inputs: &[(&[f32], usize)],
+    h: usize,
+    w: usize,
+    projection: &Conv2d,
+) -> Option<(Vec<f32>, Vec<f32>, i32)> {
+    csp_block_gpu_inner(
+        conv1,
+        conv2,
+        bottlenecks,
+        inputs,
+        h,
+        w,
+        Some(projection),
+        true,
+        true,
+    )
+    .and_then(|(out, raw, handle)| {
+        if handle > 0 {
+            raw.map(|raw| (out, raw, handle))
+        } else {
+            None
+        }
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn csp_block_gpu_inner(
     conv1: &Conv2d,
     conv2: &Conv2d,
@@ -2102,7 +2132,7 @@ fn csp_block_gpu_inner(
             params[off + 5] = b2.bias.as_ptr() as usize;
         }
         let mut output = uninit_output(proj_out_c * spatial);
-        let mut raw_output = if projection.is_some() && keep_raw && !hold_raw {
+        let mut raw_output = if projection.is_some() && keep_raw {
             Some(uninit_output(out_c * spatial))
         } else {
             None

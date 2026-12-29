@@ -864,6 +864,7 @@ impl LayoutModel {
         fpn.reverse();
 
         let mut pan: Vec<(Vec<f32>, usize, usize, usize)> = vec![fpn[0].clone()];
+        let mut second_down: Option<(Vec<f32>, usize, usize, usize)> = None;
         for idx in 0..2 {
             let (top_data, tc, th, tw) = pan.last().unwrap().clone();
             let (down, dc, dh, dw) = if idx == 0 {
@@ -872,7 +873,10 @@ impl LayoutModel {
                     None => conv_silu(&self.downsample_convs[0], &top_data, tc, th, tw),
                 }
             } else {
-                conv_silu(&self.downsample_convs[idx], &top_data, tc, th, tw)
+                match second_down.take() {
+                    Some(precomputed) => precomputed,
+                    None => conv_silu(&self.downsample_convs[idx], &top_data, tc, th, tw),
+                }
             };
             let (fpn_data, fc, fh, fw) = &fpn[idx + 1];
             if (dh, dw) != (*fh, *fw) {
@@ -881,18 +885,37 @@ impl LayoutModel {
             let proj_idx = idx + 1;
             let proj = &self.decoder_input_proj[proj_idx];
             let keep_raw = idx == 0;
-            let fused = self.pan_blocks[idx]
-                .forward_parts_proj(&down, dc, fpn_data, *fc, dh, dw, proj, keep_raw);
-            let block_out = if let Some((proj_out, raw_opt)) = fused {
-                if !keep_raw || raw_opt.is_some() {
+            let mut block_out: Option<Vec<f32>> = None;
+            if keep_raw {
+                if let Some((proj_out, raw_out, handle)) = self.pan_blocks[idx]
+                    .forward_parts_proj_hold_raw(&down, dc, fpn_data, *fc, dh, dw, proj)
+                {
+                    let raw_c = proj.in_channels();
+                    if let Some(down2) =
+                        conv_silu_handle(&self.downsample_convs[1], handle, raw_c, dh, dw)
+                    {
+                        second_down = Some(down2);
+                    }
+                    unpin_encoder_matrix(handle);
                     pre_projected[proj_idx] = Some((proj_out, proj.out_channels(), dh, dw));
-                    raw_opt.unwrap_or_default()
+                    block_out = Some(raw_out);
+                }
+            }
+            if block_out.is_none() {
+                let fused = self.pan_blocks[idx]
+                    .forward_parts_proj(&down, dc, fpn_data, *fc, dh, dw, proj, keep_raw);
+                block_out = Some(if let Some((proj_out, raw_opt)) = fused {
+                    if !keep_raw || raw_opt.is_some() {
+                        pre_projected[proj_idx] = Some((proj_out, proj.out_channels(), dh, dw));
+                        raw_opt.unwrap_or_default()
+                    } else {
+                        self.pan_blocks[idx].forward_parts(&down, dc, fpn_data, *fc, dh, dw)
+                    }
                 } else {
                     self.pan_blocks[idx].forward_parts(&down, dc, fpn_data, *fc, dh, dw)
-                }
-            } else {
-                self.pan_blocks[idx].forward_parts(&down, dc, fpn_data, *fc, dh, dw)
-            };
+                });
+            }
+            let block_out = block_out.unwrap_or_default();
             let out_c = if block_out.is_empty() {
                 proj.out_channels()
             } else {
@@ -1380,6 +1403,36 @@ impl CspBlock {
                 w,
                 proj,
                 keep_raw,
+            );
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forward_parts_proj_hold_raw(
+        &self,
+        a: &[f32],
+        ca: usize,
+        b: &[f32],
+        cb: usize,
+        h: usize,
+        w: usize,
+        proj: &Conv2d,
+    ) -> Option<(Vec<f32>, Vec<f32>, i32)> {
+        if self.bottlenecks.len() == 3 && (h * w) % 4 == 0 {
+            let pairs = [
+                (&self.bottlenecks[0].conv1, &self.bottlenecks[0].conv2),
+                (&self.bottlenecks[1].conv1, &self.bottlenecks[1].conv2),
+                (&self.bottlenecks[2].conv1, &self.bottlenecks[2].conv2),
+            ];
+            return csp_block_proj_hold_raw_gpu(
+                &self.conv1,
+                &self.conv2,
+                &pairs,
+                &[(a, ca), (b, cb)],
+                h,
+                w,
+                proj,
             );
         }
         None
