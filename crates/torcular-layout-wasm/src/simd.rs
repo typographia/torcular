@@ -70,6 +70,42 @@ mod imp {
         }
 
         #[inline(always)]
+        #[allow(dead_code)]
+        pub fn abs(self) -> Self {
+            Self {
+                lo: f32x4_abs(self.lo),
+                hi: f32x4_abs(self.hi),
+            }
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn max(self, other: Self) -> Self {
+            Self {
+                lo: f32x4_max(self.lo, other.lo),
+                hi: f32x4_max(self.hi, other.hi),
+            }
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn min(self, other: Self) -> Self {
+            Self {
+                lo: f32x4_min(self.lo, other.lo),
+                hi: f32x4_min(self.hi, other.hi),
+            }
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn round(self) -> Self {
+            Self {
+                lo: f32x4_nearest(self.lo),
+                hi: f32x4_nearest(self.hi),
+            }
+        }
+
+        #[inline(always)]
         pub fn sum_lanes(self) -> f32 {
             let lo = self.lo;
             let hi = self.hi;
@@ -159,6 +195,42 @@ mod imp {
             Self {
                 lo: f32x4_add(self.lo, f32x4_mul(a.lo, b.lo)),
                 hi: f32x4_add(self.hi, f32x4_mul(a.hi, b.hi)),
+            }
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn abs(self) -> Self {
+            Self {
+                lo: f32x4_abs(self.lo),
+                hi: f32x4_abs(self.hi),
+            }
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn max(self, other: Self) -> Self {
+            Self {
+                lo: f32x4_max(self.lo, other.lo),
+                hi: f32x4_max(self.hi, other.hi),
+            }
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn min(self, other: Self) -> Self {
+            Self {
+                lo: f32x4_min(self.lo, other.lo),
+                hi: f32x4_min(self.hi, other.hi),
+            }
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn round(self) -> Self {
+            Self {
+                lo: f32x4_nearest(self.lo),
+                hi: f32x4_nearest(self.hi),
             }
         }
 
@@ -258,6 +330,51 @@ mod imp {
         }
 
         #[inline(always)]
+        #[allow(dead_code)]
+        pub fn abs(self) -> Self {
+            unsafe {
+                let mask = _mm_castsi128_ps(_mm_set1_epi32(0x7fff_ffff));
+                Self {
+                    lo: _mm_and_ps(self.lo, mask),
+                    hi: _mm_and_ps(self.hi, mask),
+                }
+            }
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn max(self, other: Self) -> Self {
+            unsafe {
+                Self {
+                    lo: _mm_max_ps(self.lo, other.lo),
+                    hi: _mm_max_ps(self.hi, other.hi),
+                }
+            }
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn min(self, other: Self) -> Self {
+            unsafe {
+                Self {
+                    lo: _mm_min_ps(self.lo, other.lo),
+                    hi: _mm_min_ps(self.hi, other.hi),
+                }
+            }
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn round(self) -> Self {
+            unsafe {
+                Self {
+                    lo: _mm_cvtepi32_ps(_mm_cvtps_epi32(self.lo)),
+                    hi: _mm_cvtepi32_ps(_mm_cvtps_epi32(self.hi)),
+                }
+            }
+        }
+
+        #[inline(always)]
         pub fn sum_lanes(self) -> f32 {
             unsafe {
                 let mut lanes = [0.0f32; 8];
@@ -325,6 +442,50 @@ mod imp {
             let mut out = self.0;
             for i in 0..8 {
                 out[i] += a.0[i] * b.0[i];
+            }
+            Self(out)
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn abs(self) -> Self {
+            let mut out = self.0;
+            for i in 0..8 {
+                out[i] = out[i].abs();
+            }
+            Self(out)
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn max(self, other: Self) -> Self {
+            let mut out = self.0;
+            for i in 0..8 {
+                if other.0[i] > out[i] {
+                    out[i] = other.0[i];
+                }
+            }
+            Self(out)
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn min(self, other: Self) -> Self {
+            let mut out = self.0;
+            for i in 0..8 {
+                if other.0[i] < out[i] {
+                    out[i] = other.0[i];
+                }
+            }
+            Self(out)
+        }
+
+        #[inline(always)]
+        #[allow(dead_code)]
+        pub fn round(self) -> Self {
+            let mut out = self.0;
+            for i in 0..8 {
+                out[i] = out[i].round();
             }
             Self(out)
         }

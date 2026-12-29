@@ -155,11 +155,21 @@ impl ModelFile {
                 data.len()
             ));
         }
+        let mut row_sums = Vec::with_capacity(rows);
+        for r in 0..rows {
+            let row = &data[r * cols..(r + 1) * cols];
+            let mut sum = 0i32;
+            for &b in row {
+                sum += b as i8 as i32;
+            }
+            row_sums.push(sum);
+        }
         Ok(QMatrix {
             rows,
             cols,
             data: data.to_vec(),
             scales,
+            row_sums,
         })
     }
 
@@ -263,6 +273,8 @@ pub struct QMatrix {
     pub cols: usize,
     data: Vec<u8>,
     scales: Vec<f32>,
+    #[allow(dead_code)]
+    row_sums: Vec<i32>,
 }
 
 impl QMatrix {
@@ -274,6 +286,430 @@ impl QMatrix {
             *slot = f32::from(bytes[i] as i8) * scale;
         }
     }
+
+    #[allow(dead_code)]
+    pub fn raw_data(&self) -> &[u8] {
+        &self.data
+    }
+
+    #[allow(dead_code)]
+    pub fn scales_slice(&self) -> &[f32] {
+        &self.scales
+    }
+
+    #[allow(dead_code)]
+    pub fn row_sums_slice(&self) -> &[i32] {
+        &self.row_sums
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+fn quantize_nhwc(input: &[f32], cols: usize, tokens: usize) -> (Vec<u8>, Vec<f32>) {
+    let mut xq = vec![0u8; tokens * cols];
+    let mut xscales = vec![0.0f32; tokens];
+    let mut inv_scales = vec![0.0f32; tokens];
+    let low = Vec8::splat(-64.0);
+    let high = Vec8::splat(63.0);
+    let offset = Vec8::splat(64.0);
+    let zero = Vec8::splat(0.0);
+    let mut qbuf = [0.0f32; 8];
+    for r in 0..tokens {
+        let row = &input[r * cols..(r + 1) * cols];
+        let mut m = 0.0f32;
+        let mut k = 0usize;
+        while k + 8 <= cols {
+            Vec8::load(row, k).abs().store(&mut qbuf, 0);
+            for lane in 0..8 {
+                if qbuf[lane] > m {
+                    m = qbuf[lane];
+                }
+            }
+            k += 8;
+        }
+        while k < cols {
+            let v = row[k].abs();
+            if v > m {
+                m = v;
+            }
+            k += 1;
+        }
+        if m > 0.0 {
+            let sc = m / 63.0;
+            xscales[r] = sc;
+            inv_scales[r] = 1.0 / sc;
+        }
+        let inv = Vec8::splat(inv_scales[r]);
+        let base = r * cols;
+        let mut k = 0usize;
+        while k + 8 <= cols {
+            let vv = Vec8::load(row, k);
+            let q = zero.mul_add(vv, inv).round().max(low).min(high).add(offset);
+            q.store(&mut qbuf, 0);
+            for lane in 0..8 {
+                xq[base + k + lane] = qbuf[lane] as u8;
+            }
+            k += 8;
+        }
+        while k < cols {
+            let v = row[k] * inv_scales[r];
+            let q = if v >= 0.0 {
+                (v + 0.5) as i32
+            } else {
+                (v - 0.5) as i32
+            };
+            xq[base + k] = (q.clamp(-64, 63) + 64) as u8;
+            k += 1;
+        }
+    }
+    (xq, xscales)
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+fn quantize_nchw_to_nhwc(input: &[f32], cols: usize, spatial: usize) -> (Vec<u8>, Vec<f32>) {
+    let mut max_abs = vec![0.0f32; spatial];
+    let mut s = 0usize;
+    while s + 8 <= spatial {
+        let mut mv = Vec8::splat(0.0);
+        for ic in 0..cols {
+            let v = Vec8::load(input, ic * spatial + s).abs();
+            mv = mv.max(v);
+        }
+        mv.store(&mut max_abs, s);
+        s += 8;
+    }
+    while s < spatial {
+        let mut m = 0.0f32;
+        for ic in 0..cols {
+            let v = input[ic * spatial + s].abs();
+            if v > m {
+                m = v;
+            }
+        }
+        max_abs[s] = m;
+        s += 1;
+    }
+    let mut xscales = vec![0.0f32; spatial];
+    let mut inv_scales = vec![0.0f32; spatial];
+    for s in 0..spatial {
+        let m = max_abs[s];
+        if m > 0.0 {
+            let sc = m / 63.0;
+            xscales[s] = sc;
+            inv_scales[s] = 1.0 / sc;
+        }
+    }
+    let mut xq = vec![0u8; cols * spatial];
+    let c_block = 16usize;
+    let s_block = 8usize;
+    let low = Vec8::splat(-64.0);
+    let high = Vec8::splat(63.0);
+    let offset = Vec8::splat(64.0);
+    let zero = Vec8::splat(0.0);
+    let mut qbuf = [0.0f32; 8];
+    let mut kb = 0usize;
+    while kb < cols {
+        let c_end = (kb + c_block).min(cols);
+        let mut sb = 0usize;
+        while sb + s_block <= spatial {
+            let inv = Vec8::load(&inv_scales, sb);
+            for c in kb..c_end {
+                let vv = Vec8::load(input, c * spatial + sb);
+                let q = zero.mul_add(vv, inv).round().max(low).min(high).add(offset);
+                q.store(&mut qbuf, 0);
+                for lane in 0..8 {
+                    xq[(sb + lane) * cols + c] = qbuf[lane] as u8;
+                }
+            }
+            sb += s_block;
+        }
+        while sb < spatial {
+            let inv = inv_scales[sb];
+            for c in kb..c_end {
+                let v = input[c * spatial + sb] * inv;
+                let q = if v >= 0.0 {
+                    (v + 0.5) as i32
+                } else {
+                    (v - 0.5) as i32
+                };
+                xq[sb * cols + c] = (q.clamp(-64, 63) + 64) as u8;
+            }
+            sb += 1;
+        }
+        kb += c_block;
+    }
+    (xq, xscales)
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+fn int8_dot_gemm_into(
+    wdata: &[u8],
+    wscales: &[f32],
+    row_sums: &[i32],
+    bias: &[f32],
+    xq: &[u8],
+    xscales: &[f32],
+    rows: usize,
+    cols: usize,
+    n_count: usize,
+    output: &mut [f32],
+    out_row_stride: usize,
+    out_col_stride: usize,
+) {
+    use core::arch::wasm32::*;
+    let m_block = 64usize.min(rows.max(1));
+    let n_block = 128usize;
+    let zero = i32x4_splat(0);
+    let mut m0 = 0usize;
+    while m0 < rows {
+        let m_len = (rows - m0).min(m_block);
+        let mut n0 = 0usize;
+        while n0 < n_count {
+            let n_end = (n0 + n_block).min(n_count);
+            let mut ms = 0usize;
+            while ms + 8 <= m_len {
+                let oc = m0 + ms;
+                let wbase = unsafe { wdata.as_ptr().add(oc * cols) };
+                let w0 = wbase;
+                let w1 = unsafe { wbase.add(cols) };
+                let w2 = unsafe { wbase.add(cols * 2) };
+                let w3 = unsafe { wbase.add(cols * 3) };
+                let w4 = unsafe { wbase.add(cols * 4) };
+                let w5 = unsafe { wbase.add(cols * 5) };
+                let w6 = unsafe { wbase.add(cols * 6) };
+                let w7 = unsafe { wbase.add(cols * 7) };
+                let ws0 = wscales[oc];
+                let ws1 = wscales[oc + 1];
+                let ws2 = wscales[oc + 2];
+                let ws3 = wscales[oc + 3];
+                let ws4 = wscales[oc + 4];
+                let ws5 = wscales[oc + 5];
+                let ws6 = wscales[oc + 6];
+                let ws7 = wscales[oc + 7];
+                let rs0 = row_sums[oc];
+                let rs1 = row_sums[oc + 1];
+                let rs2 = row_sums[oc + 2];
+                let rs3 = row_sums[oc + 3];
+                let rs4 = row_sums[oc + 4];
+                let rs5 = row_sums[oc + 5];
+                let rs6 = row_sums[oc + 6];
+                let rs7 = row_sums[oc + 7];
+                let b0 = bias[oc];
+                let b1 = bias[oc + 1];
+                let b2 = bias[oc + 2];
+                let b3 = bias[oc + 3];
+                let b4 = bias[oc + 4];
+                let b5 = bias[oc + 5];
+                let b6 = bias[oc + 6];
+                let b7 = bias[oc + 7];
+                for s in n0..n_end {
+                    let xptr = unsafe { xq.as_ptr().add(s * cols) };
+                    let mut a0 = zero;
+                    let mut a1 = zero;
+                    let mut a2 = zero;
+                    let mut a3 = zero;
+                    let mut a4 = zero;
+                    let mut a5 = zero;
+                    let mut a6 = zero;
+                    let mut a7 = zero;
+                    let mut kk = 0usize;
+                    while kk < cols {
+                        let xv = unsafe { v128_load(xptr.add(kk) as *const v128) };
+                        unsafe {
+                            a0 = i32x4_relaxed_dot_i8x16_i7x16_add(
+                                v128_load(w0.add(kk) as *const v128),
+                                xv,
+                                a0,
+                            );
+                            a1 = i32x4_relaxed_dot_i8x16_i7x16_add(
+                                v128_load(w1.add(kk) as *const v128),
+                                xv,
+                                a1,
+                            );
+                            a2 = i32x4_relaxed_dot_i8x16_i7x16_add(
+                                v128_load(w2.add(kk) as *const v128),
+                                xv,
+                                a2,
+                            );
+                            a3 = i32x4_relaxed_dot_i8x16_i7x16_add(
+                                v128_load(w3.add(kk) as *const v128),
+                                xv,
+                                a3,
+                            );
+                            a4 = i32x4_relaxed_dot_i8x16_i7x16_add(
+                                v128_load(w4.add(kk) as *const v128),
+                                xv,
+                                a4,
+                            );
+                            a5 = i32x4_relaxed_dot_i8x16_i7x16_add(
+                                v128_load(w5.add(kk) as *const v128),
+                                xv,
+                                a5,
+                            );
+                            a6 = i32x4_relaxed_dot_i8x16_i7x16_add(
+                                v128_load(w6.add(kk) as *const v128),
+                                xv,
+                                a6,
+                            );
+                            a7 = i32x4_relaxed_dot_i8x16_i7x16_add(
+                                v128_load(w7.add(kk) as *const v128),
+                                xv,
+                                a7,
+                            );
+                        }
+                        kk += 16;
+                    }
+                    let xs = xscales[s];
+                    unsafe {
+                        let s0 = i32x4_extract_lane::<0>(a0)
+                            + i32x4_extract_lane::<1>(a0)
+                            + i32x4_extract_lane::<2>(a0)
+                            + i32x4_extract_lane::<3>(a0)
+                            - 64 * rs0;
+                        let s1 = i32x4_extract_lane::<0>(a1)
+                            + i32x4_extract_lane::<1>(a1)
+                            + i32x4_extract_lane::<2>(a1)
+                            + i32x4_extract_lane::<3>(a1)
+                            - 64 * rs1;
+                        let s2 = i32x4_extract_lane::<0>(a2)
+                            + i32x4_extract_lane::<1>(a2)
+                            + i32x4_extract_lane::<2>(a2)
+                            + i32x4_extract_lane::<3>(a2)
+                            - 64 * rs2;
+                        let s3 = i32x4_extract_lane::<0>(a3)
+                            + i32x4_extract_lane::<1>(a3)
+                            + i32x4_extract_lane::<2>(a3)
+                            + i32x4_extract_lane::<3>(a3)
+                            - 64 * rs3;
+                        let s4 = i32x4_extract_lane::<0>(a4)
+                            + i32x4_extract_lane::<1>(a4)
+                            + i32x4_extract_lane::<2>(a4)
+                            + i32x4_extract_lane::<3>(a4)
+                            - 64 * rs4;
+                        let s5 = i32x4_extract_lane::<0>(a5)
+                            + i32x4_extract_lane::<1>(a5)
+                            + i32x4_extract_lane::<2>(a5)
+                            + i32x4_extract_lane::<3>(a5)
+                            - 64 * rs5;
+                        let s6 = i32x4_extract_lane::<0>(a6)
+                            + i32x4_extract_lane::<1>(a6)
+                            + i32x4_extract_lane::<2>(a6)
+                            + i32x4_extract_lane::<3>(a6)
+                            - 64 * rs6;
+                        let s7 = i32x4_extract_lane::<0>(a7)
+                            + i32x4_extract_lane::<1>(a7)
+                            + i32x4_extract_lane::<2>(a7)
+                            + i32x4_extract_lane::<3>(a7)
+                            - 64 * rs7;
+                        let v0 = s0 as f32 * ws0 * xs + b0;
+                        let v1 = s1 as f32 * ws1 * xs + b1;
+                        let v2 = s2 as f32 * ws2 * xs + b2;
+                        let v3 = s3 as f32 * ws3 * xs + b3;
+                        let v4 = s4 as f32 * ws4 * xs + b4;
+                        let v5 = s5 as f32 * ws5 * xs + b5;
+                        let v6 = s6 as f32 * ws6 * xs + b6;
+                        let v7 = s7 as f32 * ws7 * xs + b7;
+                        let base = oc * out_row_stride + s * out_col_stride;
+                        output[base] = v0;
+                        output[base + out_row_stride] = v1;
+                        output[base + out_row_stride * 2] = v2;
+                        output[base + out_row_stride * 3] = v3;
+                        output[base + out_row_stride * 4] = v4;
+                        output[base + out_row_stride * 5] = v5;
+                        output[base + out_row_stride * 6] = v6;
+                        output[base + out_row_stride * 7] = v7;
+                    }
+                }
+                ms += 8;
+            }
+            while ms < m_len {
+                let oc = m0 + ms;
+                let wrow = unsafe { wdata.as_ptr().add(oc * cols) };
+                let ws = wscales[oc];
+                let rs = row_sums[oc];
+                let bias_v = bias[oc];
+                for s in n0..n_end {
+                    let xptr = unsafe { xq.as_ptr().add(s * cols) };
+                    let mut a = zero;
+                    let mut kk = 0usize;
+                    while kk < cols {
+                        let xv = unsafe { v128_load(xptr.add(kk) as *const v128) };
+                        a = i32x4_relaxed_dot_i8x16_i7x16_add(
+                            unsafe { v128_load(wrow.add(kk) as *const v128) },
+                            xv,
+                            a,
+                        );
+                        kk += 16;
+                    }
+                    let sum = unsafe {
+                        i32x4_extract_lane::<0>(a)
+                            + i32x4_extract_lane::<1>(a)
+                            + i32x4_extract_lane::<2>(a)
+                            + i32x4_extract_lane::<3>(a)
+                            - 64 * rs
+                    };
+                    let v = sum as f32 * ws * xscales[s] + bias_v;
+                    output[oc * out_row_stride + s * out_col_stride] = v;
+                }
+                ms += 1;
+            }
+            n0 = n_end;
+        }
+        m0 += m_len;
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+fn int8_dot_gemm(
+    wdata: &[u8],
+    wscales: &[f32],
+    row_sums: &[i32],
+    bias: &[f32],
+    xq: &[u8],
+    xscales: &[f32],
+    rows: usize,
+    cols: usize,
+    spatial: usize,
+    token_major: bool,
+) -> Vec<f32> {
+    let mut output = vec![0.0f32; rows * spatial];
+    let (out_row_stride, out_col_stride) = if token_major {
+        (1usize, rows)
+    } else {
+        (spatial, 1usize)
+    };
+    int8_dot_gemm_into(
+        wdata,
+        wscales,
+        row_sums,
+        bias,
+        xq,
+        xscales,
+        rows,
+        cols,
+        spatial,
+        &mut output,
+        out_row_stride,
+        out_col_stride,
+    );
+    output
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+fn int8_linear_forward(weight: &QMatrix, bias: &[f32], input: &[f32], tokens: usize) -> Vec<f32> {
+    let cols = weight.cols;
+    let (xq, xscales) = quantize_nhwc(input, cols, tokens);
+    int8_dot_gemm(
+        weight.raw_data(),
+        weight.scales_slice(),
+        weight.row_sums_slice(),
+        bias,
+        &xq,
+        &xscales,
+        weight.rows,
+        cols,
+        tokens,
+        true,
+    )
 }
 
 #[derive(Clone)]
@@ -368,6 +804,14 @@ impl Linear {
             m0 += m_len;
         }
         output
+    }
+
+    pub fn forward_quantized(&self, input: &[f32], tokens: usize) -> Vec<f32> {
+        #[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+        if self.weight.cols % 16 == 0 && self.weight.cols > 0 && tokens > 0 {
+            return int8_linear_forward(&self.weight, &self.bias, input, tokens);
+        }
+        self.forward(input, tokens)
     }
 }
 
@@ -773,7 +1217,33 @@ impl Conv2d {
         self.gemm_flat(input, h * w)
     }
 
+    #[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+    fn gemm_flat_int8(&self, input: &[f32], spatial: usize) -> Option<Vec<f32>> {
+        let in_c = self.weight.cols;
+        let out_c = self.out_channels();
+        if in_c % 16 != 0 || in_c == 0 || spatial == 0 {
+            return None;
+        }
+        let (xq, xscales) = quantize_nchw_to_nhwc(input, in_c, spatial);
+        Some(int8_dot_gemm(
+            self.weight.raw_data(),
+            self.weight.scales_slice(),
+            self.weight.row_sums_slice(),
+            &self.bias,
+            &xq,
+            &xscales,
+            out_c,
+            in_c,
+            spatial,
+            false,
+        ))
+    }
+
     fn gemm_flat(&self, input: &[f32], spatial: usize) -> Vec<f32> {
+        #[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+        if let Some(out) = self.gemm_flat_int8(input, spatial) {
+            return out;
+        }
         let out_c = self.out_channels();
         let in_c = self.weight.cols;
         debug_assert_eq!(input.len(), in_c * spatial);

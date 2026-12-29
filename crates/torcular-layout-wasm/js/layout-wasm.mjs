@@ -279,7 +279,8 @@ export async function createLayoutEngine(options = {}) {
     exports.tl_layout_free(ptr, model.byteLength);
   }
   const backendId = exports.tl_layout_backend ? exports.tl_layout_backend() : 1;
-  const backendName = backendId === 2 ? 'wasm-simd128' : 'wasm-scalar';
+  const backendName =
+    backendId === 3 ? 'wasm-simd128-relaxed' : backendId === 2 ? 'wasm-simd128' : 'wasm-scalar';
   if (status !== 0) {
     const errPtr = exports.tl_layout_error_ptr();
     const errLen = exports.tl_layout_error_len();
@@ -292,7 +293,7 @@ export async function createLayoutEngine(options = {}) {
   const placeholder = new WasmLayoutClient(instance, exports, memory, {}, backendName);
   const capabilities = await placeholder.capabilitiesRequest();
   placeholder.capabilities = capabilities;
-  placeholder.backend = backend ?? backendName;
+  placeholder.backend = backend && backend !== 'auto' ? backend : backendName;
   return placeholder;
 }
 

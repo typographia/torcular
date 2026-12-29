@@ -780,7 +780,7 @@ impl CrossAttn {
         let offsets = self.sampling_offsets.forward(&hidden_attn, NUM_QUERIES);
         let weights_raw = self.attention_weights.forward(&hidden_attn, NUM_QUERIES);
         let seq_len: usize = shapes.iter().map(|(h, w)| h * w).sum();
-        let values = self.value_proj.forward(encoder_states, seq_len);
+        let values = self.value_proj.forward_quantized(encoder_states, seq_len);
         let mut weights = weights_raw;
         for q in 0..NUM_QUERIES {
             for h in 0..8 {
