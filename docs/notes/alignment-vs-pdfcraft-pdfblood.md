@@ -102,13 +102,14 @@ initially excluded and is now implemented for the PDF 2.0 Standard handler
    callback and optional QuickJS/browser runtime cover real hosts); host
    file/print/mail/save operations intentionally remain explicit effects.
 9. **Engine/performance follow-ups** — GPU GIR parity (SSIM target ≥ 0.995
-   met on 15/17 corpus pages after snapped filled-rectangle parity, transparent
+   met on 16/17 corpus pages after snapped filled-rectangle parity, transparent
    page backdrop + flattened output, full blended-mode backdrop shader,
    pdfium-identical separate base/SMask fixed-point stretch, SoftMask blend
    modes, tiny-skia-identical analytic hairline strokes (FreeType fixed-point
-   column/row stepping, cap clamping, subclip bounds), and analytic convex
-   polygon fill coverage in the fragment shader; remaining gaps are
-   a11y tiny-glyph AA 0.9914 and freeculture 0.9840), SVG exporter warnings for rotated/skewed images/masks/patterns/
+   column/row stepping, cap clamping, subclip bounds), analytic convex
+   polygon fill coverage in the fragment shader, and image `/ICCBased`
+   profile conversion on the GPU decode paths (freeculture 0.9840→1.0000);
+   the remaining gap is a11y tiny-glyph AA 0.9914), SVG exporter warnings for rotated/skewed images/masks/patterns/
    shadings, PS VM/JIT residual coverage (opaque image operands, cache
    sharing, exotic PubSec; PostScript-mode div/mod/idiv by zero, sqrt/ln/log
    domain errors, atan(0,0), fractional integer operands, non-finite `exp`
