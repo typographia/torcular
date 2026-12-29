@@ -413,6 +413,15 @@ export async function createLayoutEngine(options = {}) {
       tl_webgl2_csp_block(paramsPtr) {
         return webgl2.cspBlock(paramsPtr);
       },
+      tl_webgl2_stems(paramsPtr) {
+        return webgl2.stems(paramsPtr);
+      },
+      tl_webgl2_linear_pair(paramsPtr) {
+        return webgl2.linearPair(paramsPtr);
+      },
+      tl_webgl2_backbone_dw_chain(paramsPtr) {
+        return webgl2.backboneDwChain(paramsPtr);
+      },
       tl_webgl2_conv1x1_pair(
         inputPtr,
         inC,

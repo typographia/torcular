@@ -83,6 +83,9 @@ extern "C" {
     fn tl_webgl2_backbone_block(params: *const usize) -> i32;
     fn tl_webgl2_backbone_dw_block(params: *const usize) -> i32;
     fn tl_webgl2_csp_block(params: *const usize) -> i32;
+    fn tl_webgl2_stems(params: *const usize) -> i32;
+    fn tl_webgl2_linear_pair(params: *const usize) -> i32;
+    fn tl_webgl2_backbone_dw_chain(params: *const usize) -> i32;
     fn tl_webgl2_conv1x1_pair(
         input: *const f32,
         in_c: usize,
@@ -167,6 +170,59 @@ unsafe fn assume_written(buf: Vec<std::mem::MaybeUninit<f32>>) -> Vec<f32> {
     let ptr = buf.as_ptr() as *mut f32;
     std::mem::forget(buf);
     Vec::from_raw_parts(ptr, len, cap)
+}
+
+pub fn linear_pair_gpu(
+    first: &Linear,
+    second: &Linear,
+    input: &[f32],
+    tokens: usize,
+) -> Option<(Vec<f32>, Vec<f32>)> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let cols = first.weight.cols;
+        let rows1 = first.weight.rows;
+        let rows2 = second.weight.rows;
+        if tokens == 0
+            || cols == 0
+            || rows1 == 0
+            || rows2 == 0
+            || cols % 4 != 0
+            || rows1 % 4 != 0
+            || rows2 % 4 != 0
+            || second.weight.cols != cols
+            || input.len() < tokens.saturating_mul(cols)
+        {
+            return None;
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        let mut out1 = uninit_output(tokens * rows1);
+        let mut out2 = uninit_output(tokens * rows2);
+        let mut params = [0usize; 13];
+        params[0] = input.as_ptr() as usize;
+        params[1] = tokens;
+        params[2] = first.weight.raw_data().as_ptr() as usize;
+        params[3] = first.weight.scales_slice().as_ptr() as usize;
+        params[4] = first.bias.as_ptr() as usize;
+        params[5] = rows1;
+        params[6] = cols;
+        params[7] = second.weight.raw_data().as_ptr() as usize;
+        params[8] = second.weight.scales_slice().as_ptr() as usize;
+        params[9] = second.bias.as_ptr() as usize;
+        params[10] = rows2;
+        params[11] = out1.as_mut_ptr() as usize;
+        params[12] = out2.as_mut_ptr() as usize;
+        let ok = unsafe { tl_webgl2_linear_pair(params.as_ptr()) };
+        if ok == 1 {
+            return Some((unsafe { assume_written(out1) }, unsafe {
+                assume_written(out2)
+            }));
+        }
+    }
+    let _ = (first, second, input, tokens);
+    None
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -318,6 +374,7 @@ pub fn sample_value_proj_gpu(
     weights: &[f32],
     rects: &[f32],
     value_proj: &Linear,
+    out_proj: &Linear,
     shapes: &[(usize, usize)],
     starts: &[usize],
     queries: usize,
@@ -331,6 +388,9 @@ pub fn sample_value_proj_gpu(
         if value_proj.weight.rows != dim
             || value_proj.weight.cols != dim
             || value_proj.bias.len() != dim
+            || out_proj.weight.rows != dim
+            || out_proj.weight.cols != dim
+            || out_proj.bias.len() != dim
             || rects.len() != queries * 4
             || offsets.len() != queries * 8 * 24
             || weights.len() != queries * 8 * 12
@@ -338,7 +398,7 @@ pub fn sample_value_proj_gpu(
             return None;
         }
         let mut output = uninit_output(queries * dim);
-        let mut params = [0usize; 19];
+        let mut params = [0usize; 22];
         params[0] = handle as usize;
         params[1] = offsets.as_ptr() as usize;
         params[2] = weights.as_ptr() as usize;
@@ -358,13 +418,16 @@ pub fn sample_value_proj_gpu(
         params[16] = starts[2];
         params[17] = queries;
         params[18] = dim;
+        params[19] = out_proj.weight.raw_data().as_ptr() as usize;
+        params[20] = out_proj.weight.scales_slice().as_ptr() as usize;
+        params[21] = out_proj.bias.as_ptr() as usize;
         let ok = unsafe { tl_webgl2_sample_value(params.as_ptr()) };
         if ok == 1 {
             return Some(unsafe { assume_written(output) });
         }
     }
     let _ = (
-        handle, offsets, weights, rects, value_proj, shapes, starts, queries, dim,
+        handle, offsets, weights, rects, value_proj, out_proj, shapes, starts, queries, dim,
     );
     None
 }
@@ -1061,6 +1124,7 @@ pub fn backbone_block_gpu(
     in_c: usize,
     h: usize,
     w: usize,
+    downsample: Option<&Conv2d>,
 ) -> Option<Vec<f32>> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -1117,6 +1181,32 @@ pub fn backbone_block_gpu(
         if out_c == 0 || out_c % 4 != 0 {
             return None;
         }
+        let (out_h, out_w) = if let Some(ds) = downsample {
+            if h % 2 != 0
+                || w % 2 != 0
+                || ds.groups != out_c
+                || ds.in_per_group != 1
+                || ds.out_per_group != 1
+                || ds.out_channels() != out_c
+                || ds.kh != 3
+                || ds.kw != 3
+                || ds.stride_h != 2
+                || ds.stride_w != 2
+                || ds.pad_h != 1
+                || ds.pad_w != 1
+                || ds.dil_h != 1
+                || ds.dil_w != 1
+            {
+                return None;
+            }
+            let (dh, dw) = ds.out_size(h, w);
+            if dh != h / 2 || dw != w / 2 {
+                return None;
+            }
+            (dh, dw)
+        } else {
+            (h, w)
+        };
         let per_pixel = in_c
             .saturating_mul(layer_out)
             .saturating_mul(9)
@@ -1129,7 +1219,7 @@ pub fn backbone_block_gpu(
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut params = [0usize; 32];
+        let mut params = [0usize; 35];
         params[0] = input.as_ptr() as usize;
         params[1] = in_c;
         params[2] = layer_out;
@@ -1149,14 +1239,19 @@ pub fn backbone_block_gpu(
         params[28] = agg1.weight.scales_slice().as_ptr() as usize;
         params[29] = agg1.bias.as_ptr() as usize;
         params[30] = out_c;
-        let mut output = uninit_output(out_c * spatial);
+        if let Some(ds) = downsample {
+            params[32] = ds.weight.raw_data().as_ptr() as usize;
+            params[33] = ds.weight.scales_slice().as_ptr() as usize;
+            params[34] = ds.bias.as_ptr() as usize;
+        }
+        let mut output = uninit_output(out_c * out_h * out_w);
         params[31] = output.as_mut_ptr() as usize;
         let ok = unsafe { tl_webgl2_backbone_block(params.as_ptr()) };
         if ok == 1 {
             return Some(unsafe { assume_written(output) });
         }
     }
-    let _ = (layers, agg0, agg1, input, in_c, h, w);
+    let _ = (layers, agg0, agg1, input, in_c, h, w, downsample);
     None
 }
 
@@ -1284,6 +1379,172 @@ pub fn backbone_dw_block_gpu(
     None
 }
 
+#[allow(dead_code)]
+pub struct DwBlockRef<'a> {
+    pub layers: [(&'a Conv2d, &'a Conv2d); 6],
+    pub agg0: &'a Conv2d,
+    pub agg1: &'a Conv2d,
+    pub residual: bool,
+}
+
+#[cfg(target_arch = "wasm32")]
+fn dw_block_layout(
+    layers: &[(&Conv2d, &Conv2d)],
+    agg0: &Conv2d,
+    agg1: &Conv2d,
+    in_c: usize,
+    residual: bool,
+) -> Option<(usize, usize, usize)> {
+    if layers.len() != 6 || in_c == 0 || in_c % 4 != 0 {
+        return None;
+    }
+    let layer_out = layers[0].0.out_channels();
+    if layer_out == 0 || layer_out % 4 != 0 {
+        return None;
+    }
+    for (i, (c1, c2)) in layers.iter().enumerate() {
+        let expected_in = if i == 0 { in_c } else { layer_out };
+        if c1.groups != 1
+            || c1.kh != 1
+            || c1.kw != 1
+            || c1.stride_h != 1
+            || c1.stride_w != 1
+            || c1.pad_h != 0
+            || c1.pad_w != 0
+            || c1.in_per_group != expected_in
+            || c1.out_channels() != layer_out
+        {
+            return None;
+        }
+        if c2.groups != layer_out
+            || c2.in_per_group != 1
+            || c2.out_per_group != 1
+            || c2.out_channels() != layer_out
+            || c2.kh != 5
+            || c2.kw != 5
+            || c2.stride_h != 1
+            || c2.stride_w != 1
+            || c2.pad_h != 2
+            || c2.pad_w != 2
+            || c2.dil_h != 1
+            || c2.dil_w != 1
+        {
+            return None;
+        }
+    }
+    for conv in [agg0, agg1] {
+        if conv.groups != 1
+            || conv.kh != 1
+            || conv.kw != 1
+            || conv.stride_h != 1
+            || conv.stride_w != 1
+            || conv.pad_h != 0
+            || conv.pad_w != 0
+        {
+            return None;
+        }
+    }
+    let concat_c = in_c.saturating_add(6 * layer_out);
+    if agg0.in_per_group != concat_c {
+        return None;
+    }
+    let mid_c = agg0.out_channels();
+    if mid_c == 0 || mid_c % 4 != 0 || agg1.in_per_group != mid_c {
+        return None;
+    }
+    let out_c = agg1.out_channels();
+    if out_c == 0 || out_c % 4 != 0 || (residual && in_c != out_c) {
+        return None;
+    }
+    Some((layer_out, mid_c, out_c))
+}
+
+pub fn backbone_dw_chain_gpu(
+    blocks: &[DwBlockRef],
+    input: &[f32],
+    in_c: usize,
+    h: usize,
+    w: usize,
+) -> Option<Vec<f32>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let spatial = h * w;
+        if blocks.is_empty() || blocks.len() > 8 || spatial == 0 || in_c == 0 {
+            return None;
+        }
+        if input.len() != in_c.saturating_mul(spatial) {
+            return None;
+        }
+        let mut layouts = Vec::with_capacity(blocks.len());
+        let mut expected = in_c;
+        for block in blocks {
+            let (layer_out, mid_c, out_c) = dw_block_layout(
+                &block.layers,
+                block.agg0,
+                block.agg1,
+                expected,
+                block.residual,
+            )?;
+            let concat_c = expected.saturating_add(6 * layer_out);
+            let per_pixel = expected
+                .saturating_mul(layer_out)
+                .saturating_add(layer_out.saturating_mul(25).saturating_mul(5))
+                .saturating_add(concat_c.saturating_mul(mid_c))
+                .saturating_add(mid_c.saturating_mul(out_c));
+            if per_pixel.saturating_mul(spatial) < 8_000_000 {
+                return None;
+            }
+            layouts.push((layer_out, mid_c, out_c));
+            expected = out_c;
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        let final_c = expected;
+        let mut output = uninit_output(final_c * spatial);
+        let n = blocks.len();
+        let mut flat = vec![0usize; 2 + n * 51];
+        flat[0] = n;
+        flat[1] = output.as_mut_ptr() as usize;
+        let mut expected = in_c;
+        for (bi, block) in blocks.iter().enumerate() {
+            let base = 2 + bi * 51;
+            let (layer_out, mid_c, out_c) = layouts[bi];
+            let p = &mut flat[base..base + 51];
+            p[0] = if bi == 0 { input.as_ptr() as usize } else { 0 };
+            p[1] = expected;
+            p[2] = layer_out;
+            p[3] = h;
+            p[4] = w;
+            p[5] = if block.residual { 1 } else { 0 };
+            for (i, (c1, c2)) in block.layers.iter().enumerate() {
+                let off = 6 + i * 6;
+                p[off] = c1.weight.raw_data().as_ptr() as usize;
+                p[off + 1] = c1.weight.scales_slice().as_ptr() as usize;
+                p[off + 2] = c1.bias.as_ptr() as usize;
+                p[off + 3] = c2.weight.raw_data().as_ptr() as usize;
+                p[off + 4] = c2.weight.scales_slice().as_ptr() as usize;
+                p[off + 5] = c2.bias.as_ptr() as usize;
+            }
+            p[42] = block.agg0.weight.raw_data().as_ptr() as usize;
+            p[43] = block.agg0.weight.scales_slice().as_ptr() as usize;
+            p[44] = block.agg0.bias.as_ptr() as usize;
+            p[45] = mid_c;
+            p[46] = block.agg1.weight.raw_data().as_ptr() as usize;
+            p[47] = block.agg1.weight.scales_slice().as_ptr() as usize;
+            p[48] = block.agg1.bias.as_ptr() as usize;
+            p[49] = out_c;
+            expected = out_c;
+        }
+        let ok = unsafe { tl_webgl2_backbone_dw_chain(flat.as_ptr()) };
+        if ok == 1 {
+            return Some(unsafe { assume_written(output) });
+        }
+    }
+    let _ = (blocks, input, in_c, h, w);
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn csp_block_gpu(
     conv1: &Conv2d,
@@ -1402,6 +1663,76 @@ pub fn csp_block_gpu(
         }
     }
     let _ = (conv1, conv2, bottlenecks, inputs, h, w);
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn stems_gpu(
+    stem1: &Conv2d,
+    stem2a: &Conv2d,
+    stem2b: &Conv2d,
+    stem3: &Conv2d,
+    stem4: &Conv2d,
+    input: &[f32],
+    input_size: usize,
+) -> Option<Vec<f32>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let ok = |c: &Conv2d,
+                  kh: usize,
+                  kw: usize,
+                  stride: usize,
+                  pad: usize,
+                  in_c: usize,
+                  out_c: usize| {
+            c.groups == 1
+                && c.kh == kh
+                && c.kw == kw
+                && c.stride_h == stride
+                && c.stride_w == stride
+                && c.pad_h == pad
+                && c.pad_w == pad
+                && c.dil_h == 1
+                && c.dil_w == 1
+                && c.in_per_group == in_c
+                && c.weight.cols == in_c * kh * kw
+                && c.weight.rows == out_c
+                && c.bias.len() == out_c
+        };
+        if input_size < 8
+            || input_size % 4 != 0
+            || input.len() != 3 * input_size * input_size
+            || !ok(stem1, 3, 3, 2, 1, 3, 32)
+            || !ok(stem2a, 2, 2, 1, 0, 32, 16)
+            || !ok(stem2b, 2, 2, 1, 0, 16, 32)
+            || !ok(stem3, 3, 3, 2, 1, 64, 32)
+            || !ok(stem4, 1, 1, 1, 0, 32, 48)
+        {
+            return None;
+        }
+        if unsafe { tl_webgl2_available() } == 0 {
+            return None;
+        }
+        let h3 = input_size / 4;
+        let out_c = 48usize;
+        let mut output = uninit_output(out_c * h3 * h3);
+        let mut params = [0usize; 18];
+        params[0] = input.as_ptr() as usize;
+        params[1] = input_size;
+        params[2] = output.as_mut_ptr() as usize;
+        let convs = [stem1, stem2a, stem2b, stem3, stem4];
+        for (i, conv) in convs.iter().enumerate() {
+            let off = 3 + i * 3;
+            params[off] = conv.weight.raw_data().as_ptr() as usize;
+            params[off + 1] = conv.weight.scales_slice().as_ptr() as usize;
+            params[off + 2] = conv.bias.as_ptr() as usize;
+        }
+        let ok = unsafe { tl_webgl2_stems(params.as_ptr()) };
+        if ok == 1 {
+            return Some(unsafe { assume_written(output) });
+        }
+    }
+    let _ = (stem1, stem2a, stem2b, stem3, stem4, input, input_size);
     None
 }
 

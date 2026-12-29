@@ -47,9 +47,26 @@ struct Mlp {
 }
 
 impl Mlp {
-    #[cfg(target_arch = "wasm32")]
     fn forward_webgl2(&self, input: &[f32], tokens: usize, act: i32) -> Option<Vec<f32>> {
-        mlp_gpu(&self.fc1, &self.fc2, input, tokens, act)
+        mlp_pair_gpu(&self.fc1, &self.fc2, input, tokens, act)
+    }
+}
+
+fn mlp_pair_gpu(
+    fc1: &Linear,
+    fc2: &Linear,
+    input: &[f32],
+    tokens: usize,
+    act: i32,
+) -> Option<Vec<f32>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        mlp_gpu(fc1, fc2, input, tokens, act)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (fc1, fc2, input, tokens, act);
+        None
     }
 }
 
@@ -406,127 +423,196 @@ impl LayoutModel {
 
     pub fn forward_model_sized(&self, input: &[f32], input_size: usize) -> ModelForward {
         debug_assert_eq!(input.len(), 3 * input_size * input_size);
-        let (stem1, c, h, w) = conv_relu(&self.stem1, input, 3, input_size, input_size);
-        let stem1_out = stem1;
-        let s2a = self.stem2a.forward_zero_pad_ne(&stem1_out, c, h, w, 1);
-        let s2b = self.stem2b.forward_zero_pad_ne(&s2a, 16, h, w, 1);
-        let embedding = maxpool_concat_channels(&stem1_out, 32, &s2b, 32, h, w);
-        let (s3, c3, h3, w3) = conv_relu(&self.stem3, &embedding, 64, h, w);
-        let (s4, mut channels, mut height, mut width) = conv_relu(&self.stem4, &s3, c3, h3, w3);
+        let (s4, mut channels, mut height, mut width) = if let Some(out) = stems_gpu(
+            &self.stem1,
+            &self.stem2a,
+            &self.stem2b,
+            &self.stem3,
+            &self.stem4,
+            input,
+            input_size,
+        ) {
+            let h3 = input_size / 4;
+            (out, self.stem4.out_channels(), h3, h3)
+        } else {
+            let (stem1, c, h, w) = conv_relu(&self.stem1, input, 3, input_size, input_size);
+            let stem1_out = stem1;
+            let s2a = self.stem2a.forward_zero_pad_ne(&stem1_out, c, h, w, 1);
+            let s2b = self.stem2b.forward_zero_pad_ne(&s2a, 16, h, w, 1);
+            let embedding = maxpool_concat_channels(&stem1_out, 32, &s2b, 32, h, w);
+            let (s3, c3, h3, w3) = conv_relu(&self.stem3, &embedding, 64, h, w);
+            conv_relu(&self.stem4, &s3, c3, h3, w3)
+        };
         let mut x = s4;
         let mut feature_maps: Vec<(Vec<f32>, usize, usize, usize)> = Vec::new();
+        let mut skip_downsample_stage: Option<usize> = None;
         for (s, stage) in self.backbone_stages.iter().enumerate() {
             if let Some(downsample) = &stage.downsample {
-                x = downsample.forward(&x, channels, height, width);
-                channels = downsample.out_channels();
-                let (nh, nw) = downsample.out_size(height, width);
-                height = nh;
-                width = nw;
-            }
-            for block in &stage.blocks {
-                if !block.residual
-                    && block.layers.len() == 6
-                    && block.layers.iter().all(|layer| layer.conv2.is_none())
-                {
-                    let layers = [
-                        &block.layers[0].conv1,
-                        &block.layers[1].conv1,
-                        &block.layers[2].conv1,
-                        &block.layers[3].conv1,
-                        &block.layers[4].conv1,
-                        &block.layers[5].conv1,
-                    ];
-                    if let Some(out) = backbone_block_gpu(
-                        &layers,
-                        &block.agg0,
-                        &block.agg1,
-                        &x,
-                        channels,
-                        height,
-                        width,
-                    ) {
-                        x = out;
-                        channels = block.agg1.out_channels();
-                        continue;
-                    }
+                if skip_downsample_stage == Some(s) {
+                    skip_downsample_stage = None;
+                } else {
+                    x = downsample.forward(&x, channels, height, width);
+                    channels = downsample.out_channels();
+                    let (nh, nw) = downsample.out_size(height, width);
+                    height = nh;
+                    width = nw;
                 }
-                {
-                    if let [l0, l1, l2, l3, l4, l5] = &block.layers[..] {
-                        if let (Some(d0), Some(d1), Some(d2), Some(d3), Some(d4), Some(d5)) = (
-                            &l0.conv2, &l1.conv2, &l2.conv2, &l3.conv2, &l4.conv2, &l5.conv2,
+            }
+            let mut dw_chained = false;
+            if stage.blocks.len() > 1
+                && stage
+                    .blocks
+                    .iter()
+                    .all(|b| b.layers.len() == 6 && b.layers.iter().all(|l| l.conv2.is_some()))
+            {
+                let mut refs = Vec::with_capacity(stage.blocks.len());
+                for block in &stage.blocks {
+                    let l = &block.layers;
+                    refs.push(DwBlockRef {
+                        layers: [
+                            (&l[0].conv1, l[0].conv2.as_ref().unwrap()),
+                            (&l[1].conv1, l[1].conv2.as_ref().unwrap()),
+                            (&l[2].conv1, l[2].conv2.as_ref().unwrap()),
+                            (&l[3].conv1, l[3].conv2.as_ref().unwrap()),
+                            (&l[4].conv1, l[4].conv2.as_ref().unwrap()),
+                            (&l[5].conv1, l[5].conv2.as_ref().unwrap()),
+                        ],
+                        agg0: &block.agg0,
+                        agg1: &block.agg1,
+                        residual: block.residual,
+                    });
+                }
+                if let Some(out) = backbone_dw_chain_gpu(&refs, &x, channels, height, width) {
+                    x = out;
+                    channels = refs.last().unwrap().agg1.out_channels();
+                    dw_chained = true;
+                }
+            }
+            if !dw_chained {
+                for block in &stage.blocks {
+                    if !block.residual
+                        && block.layers.len() == 6
+                        && block.layers.iter().all(|layer| layer.conv2.is_none())
+                    {
+                        let layers = [
+                            &block.layers[0].conv1,
+                            &block.layers[1].conv1,
+                            &block.layers[2].conv1,
+                            &block.layers[3].conv1,
+                            &block.layers[4].conv1,
+                            &block.layers[5].conv1,
+                        ];
+                        let next_downsample = if s == 0 && stage.blocks.len() == 1 {
+                            self.backbone_stages
+                                .get(1)
+                                .and_then(|st| st.downsample.as_ref())
+                        } else {
+                            None
+                        };
+                        if let Some(out) = backbone_block_gpu(
+                            &layers,
+                            &block.agg0,
+                            &block.agg1,
+                            &x,
+                            channels,
+                            height,
+                            width,
+                            next_downsample,
                         ) {
-                            let layers = [
-                                (&l0.conv1, d0),
-                                (&l1.conv1, d1),
-                                (&l2.conv1, d2),
-                                (&l3.conv1, d3),
-                                (&l4.conv1, d4),
-                                (&l5.conv1, d5),
-                            ];
-                            if let Some(out) = backbone_dw_block_gpu(
-                                &layers,
-                                &block.agg0,
-                                &block.agg1,
-                                &x,
-                                channels,
-                                height,
-                                width,
-                                block.residual,
+                            x = out;
+                            channels = block.agg1.out_channels();
+                            if let Some(ds) = next_downsample {
+                                let (nh, nw) = ds.out_size(height, width);
+                                height = nh;
+                                width = nw;
+                                skip_downsample_stage = Some(s + 1);
+                            }
+                            continue;
+                        }
+                    }
+                    {
+                        if let [l0, l1, l2, l3, l4, l5] = &block.layers[..] {
+                            if let (Some(d0), Some(d1), Some(d2), Some(d3), Some(d4), Some(d5)) = (
+                                &l0.conv2, &l1.conv2, &l2.conv2, &l3.conv2, &l4.conv2, &l5.conv2,
                             ) {
-                                x = out;
-                                channels = block.agg1.out_channels();
-                                continue;
+                                let layers = [
+                                    (&l0.conv1, d0),
+                                    (&l1.conv1, d1),
+                                    (&l2.conv1, d2),
+                                    (&l3.conv1, d3),
+                                    (&l4.conv1, d4),
+                                    (&l5.conv1, d5),
+                                ];
+                                if let Some(out) = backbone_dw_block_gpu(
+                                    &layers,
+                                    &block.agg0,
+                                    &block.agg1,
+                                    &x,
+                                    channels,
+                                    height,
+                                    width,
+                                    block.residual,
+                                ) {
+                                    x = out;
+                                    channels = block.agg1.out_channels();
+                                    continue;
+                                }
                             }
                         }
                     }
-                }
-                let mut segments = vec![x];
-                for layer in &block.layers {
-                    let out = {
-                        let src = segments.last().unwrap().as_slice();
-                        if let Some(conv2) = &layer.conv2 {
-                            let (out1, c1, _, _) =
-                                conv_no_act(&layer.conv1, src, channels, height, width);
-                            let (out2, c2, _, _) = conv_relu(conv2, &out1, c1, height, width);
-                            channels = c2;
-                            out2
-                        } else {
-                            let (out, cout, _, _) =
-                                conv_relu(&layer.conv1, src, channels, height, width);
-                            channels = cout;
-                            out
+                    let mut segments = vec![x];
+                    for layer in &block.layers {
+                        let out = {
+                            let src = segments.last().unwrap().as_slice();
+                            if let Some(conv2) = &layer.conv2 {
+                                let (out1, c1, _, _) =
+                                    conv_no_act(&layer.conv1, src, channels, height, width);
+                                let (out2, c2, _, _) = conv_relu(conv2, &out1, c1, height, width);
+                                channels = c2;
+                                out2
+                            } else {
+                                let (out, cout, _, _) =
+                                    conv_relu(&layer.conv1, src, channels, height, width);
+                                channels = cout;
+                                out
+                            }
+                        };
+                        segments.push(out);
+                    }
+                    let seg_channels: Vec<usize> = segments
+                        .iter()
+                        .map(|s| s.len() / (height * width))
+                        .collect();
+                    let seg_refs: Vec<&[f32]> = segments.iter().map(|s| s.as_slice()).collect();
+                    let concatenated = concat_channels(&seg_refs, &seg_channels, height, width);
+                    let total_channels: usize = seg_channels.iter().sum();
+                    let (mut a1, c1) = match conv1x1_pair_relu(
+                        &block.agg0,
+                        &block.agg1,
+                        &concatenated,
+                        total_channels,
+                        height,
+                        width,
+                    ) {
+                        Some(out) => (out, block.agg1.out_channels()),
+                        None => {
+                            let (a0, c0, _, _) = conv_relu(
+                                &block.agg0,
+                                &concatenated,
+                                total_channels,
+                                height,
+                                width,
+                            );
+                            let (a1, c1, _, _) = conv_relu(&block.agg1, &a0, c0, height, width);
+                            (a1, c1)
                         }
                     };
-                    segments.push(out);
-                }
-                let seg_channels: Vec<usize> = segments
-                    .iter()
-                    .map(|s| s.len() / (height * width))
-                    .collect();
-                let seg_refs: Vec<&[f32]> = segments.iter().map(|s| s.as_slice()).collect();
-                let concatenated = concat_channels(&seg_refs, &seg_channels, height, width);
-                let total_channels: usize = seg_channels.iter().sum();
-                let (mut a1, c1) = match conv1x1_pair_relu(
-                    &block.agg0,
-                    &block.agg1,
-                    &concatenated,
-                    total_channels,
-                    height,
-                    width,
-                ) {
-                    Some(out) => (out, block.agg1.out_channels()),
-                    None => {
-                        let (a0, c0, _, _) =
-                            conv_relu(&block.agg0, &concatenated, total_channels, height, width);
-                        let (a1, c1, _, _) = conv_relu(&block.agg1, &a0, c0, height, width);
-                        (a1, c1)
+                    if block.residual {
+                        add_assign(&mut a1, &segments[0]);
                     }
-                };
-                if block.residual {
-                    add_assign(&mut a1, &segments[0]);
+                    x = a1;
+                    channels = c1;
                 }
-                x = a1;
-                channels = c1;
             }
             if s >= 1 {
                 feature_maps.push((x.clone(), channels, height, width));
@@ -634,11 +720,21 @@ impl LayoutModel {
             target.extend_from_slice(&output_memory[index * D_MODEL..(index + 1) * D_MODEL]);
         }
         let bbox_input = target.clone();
-        let h0 = self.enc_bbox_head[0].forward(&bbox_input, NUM_QUERIES);
-        let bbox_input = relu_vec(h0);
-        let h1 = self.enc_bbox_head[1].forward(&bbox_input, NUM_QUERIES);
-        let bbox_input = relu_vec(h1);
-        let delta = self.enc_bbox_head[2].forward(&bbox_input, NUM_QUERIES);
+        let h1 = mlp_pair_gpu(
+            &self.enc_bbox_head[0],
+            &self.enc_bbox_head[1],
+            &bbox_input,
+            NUM_QUERIES,
+            1,
+        )
+        .map(relu_vec)
+        .unwrap_or_else(|| {
+            let h0 = self.enc_bbox_head[0].forward(&bbox_input, NUM_QUERIES);
+            let h0 = relu_vec(h0);
+            let h1 = self.enc_bbox_head[1].forward(&h0, NUM_QUERIES);
+            relu_vec(h1)
+        });
+        let delta = self.enc_bbox_head[2].forward(&h1, NUM_QUERIES);
         let mut reference_points = vec![0.0f32; NUM_QUERIES * 10];
         for (k, &index) in topk.iter().enumerate() {
             for d in 0..10 {
@@ -912,7 +1008,6 @@ impl LayoutModel {
             hidden = add_vecs(&hidden, &cross_out);
             layer.norm2.forward_inplace(&mut hidden, NUM_QUERIES);
 
-            #[cfg(target_arch = "wasm32")]
             let fc2 = layer
                 .mlp
                 .forward_webgl2(&hidden, NUM_QUERIES, 1)
@@ -921,19 +1016,23 @@ impl LayoutModel {
                     let act = relu_vec(fc1);
                     layer.mlp.fc2.forward(&act, NUM_QUERIES)
                 });
-            #[cfg(not(target_arch = "wasm32"))]
-            let fc2 = {
-                let fc1 = layer.mlp.fc1.forward(&hidden, NUM_QUERIES);
-                let act = relu_vec(fc1);
-                layer.mlp.fc2.forward(&act, NUM_QUERIES)
-            };
             hidden = add_vecs(&hidden, &fc2);
             layer.norm3.forward_inplace(&mut hidden, NUM_QUERIES);
 
-            let bbox_h0 = self.bbox_embed[idx][0].forward(&hidden, NUM_QUERIES);
-            let bbox_h1 = relu_vec(bbox_h0);
-            let bbox_h1 = self.bbox_embed[idx][1].forward(&bbox_h1, NUM_QUERIES);
-            let bbox_h1 = relu_vec(bbox_h1);
+            let bbox_h1 = mlp_pair_gpu(
+                &self.bbox_embed[idx][0],
+                &self.bbox_embed[idx][1],
+                &hidden,
+                NUM_QUERIES,
+                1,
+            )
+            .map(relu_vec)
+            .unwrap_or_else(|| {
+                let h0 = self.bbox_embed[idx][0].forward(&hidden, NUM_QUERIES);
+                let h0 = relu_vec(h0);
+                let h1 = self.bbox_embed[idx][1].forward(&h0, NUM_QUERIES);
+                relu_vec(h1)
+            });
             let delta = self.bbox_embed[idx][2].forward(&bbox_h1, NUM_QUERIES);
             let inv = inverse_sigmoid(&reference);
             for i in 0..NUM_QUERIES * 10 {
@@ -942,8 +1041,24 @@ impl LayoutModel {
         }
         unpin_encoder_matrix(value_handle);
         let logits = self.class_embed.forward(&hidden, NUM_QUERIES);
-        let successor_logits = self.successor.forward(&hidden);
-        let relative_raw = self.relative.forward(&hidden);
+        let (successor_logits, relative_raw) = linear_pair_gpu(
+            &self.successor.proj,
+            &self.relative.proj,
+            &hidden,
+            NUM_QUERIES,
+        )
+        .map(|(ps, pr)| {
+            (
+                self.successor.forward_projected(&ps),
+                self.relative.forward_projected(&pr),
+            )
+        })
+        .unwrap_or_else(|| {
+            (
+                self.successor.forward(&hidden),
+                self.relative.forward(&hidden),
+            )
+        });
         let relative_logits = s2r_fusion(&relative_raw, &successor_logits, self.s2r_weight);
         (logits, reference, relative_logits, successor_logits)
     }
@@ -961,8 +1076,18 @@ impl CrossAttn {
         value_handle: i32,
     ) -> Vec<f32> {
         let hidden_attn = add_vecs(hidden, query_pos);
-        let offsets = self.sampling_offsets.forward(&hidden_attn, NUM_QUERIES);
-        let weights_raw = self.attention_weights.forward(&hidden_attn, NUM_QUERIES);
+        let (offsets, weights_raw) = linear_pair_gpu(
+            &self.sampling_offsets,
+            &self.attention_weights,
+            &hidden_attn,
+            NUM_QUERIES,
+        )
+        .unwrap_or_else(|| {
+            (
+                self.sampling_offsets.forward(&hidden_attn, NUM_QUERIES),
+                self.attention_weights.forward(&hidden_attn, NUM_QUERIES),
+            )
+        });
         let mut weights = weights_raw;
         for q in 0..NUM_QUERIES {
             for h in 0..8 {
@@ -970,50 +1095,49 @@ impl CrossAttn {
                 softmax_row(&mut weights[start..start + 12]);
             }
         }
-        let context = if let Some(ctx) = sample_value_proj_gpu(
+        if let Some(out) = sample_value_proj_gpu(
             value_handle,
             &offsets,
             &weights,
             rects,
             &self.value_proj,
+            &self.output_proj,
             shapes,
             starts,
             NUM_QUERIES,
             D_MODEL,
         ) {
-            ctx
-        } else {
-            let seq_len: usize = shapes.iter().map(|(h, w)| h * w).sum();
-            let values = self.value_proj.forward_quantized(encoder_states, seq_len);
-            let mut context = vec![0.0f32; NUM_QUERIES * D_MODEL];
-            let mut acc = [0.0f32; 32];
-            for q in 0..NUM_QUERIES {
-                let cx = rects[q * 4];
-                let cy = rects[q * 4 + 1];
-                let rw = rects[q * 4 + 2];
-                let rh = rects[q * 4 + 3];
-                for h in 0..8 {
-                    acc.fill(0.0);
-                    for level in 0..3 {
-                        let (mh, mw) = shapes[level];
-                        let start = starts[level];
-                        for p in 0..4 {
-                            let idx = q * 8 + h;
-                            let w_idx = idx * 12 + level * 4 + p;
-                            let w = weights[w_idx];
-                            let o_idx = idx * 24 + (level * 4 + p) * 2;
-                            let x_norm = cx + offsets[o_idx] * rw / 8.0;
-                            let y_norm = cy + offsets[o_idx + 1] * rh / 8.0;
-                            sample_add(&values, start, mh, mw, x_norm, y_norm, h, w, &mut acc);
-                        }
-                    }
-                    for d in 0..32 {
-                        context[q * D_MODEL + h * 32 + d] = acc[d];
+            return out;
+        }
+        let seq_len: usize = shapes.iter().map(|(h, w)| h * w).sum();
+        let values = self.value_proj.forward_quantized(encoder_states, seq_len);
+        let mut context = vec![0.0f32; NUM_QUERIES * D_MODEL];
+        let mut acc = [0.0f32; 32];
+        for q in 0..NUM_QUERIES {
+            let cx = rects[q * 4];
+            let cy = rects[q * 4 + 1];
+            let rw = rects[q * 4 + 2];
+            let rh = rects[q * 4 + 3];
+            for h in 0..8 {
+                acc.fill(0.0);
+                for level in 0..3 {
+                    let (mh, mw) = shapes[level];
+                    let start = starts[level];
+                    for p in 0..4 {
+                        let idx = q * 8 + h;
+                        let w_idx = idx * 12 + level * 4 + p;
+                        let w = weights[w_idx];
+                        let o_idx = idx * 24 + (level * 4 + p) * 2;
+                        let x_norm = cx + offsets[o_idx] * rw / 8.0;
+                        let y_norm = cy + offsets[o_idx + 1] * rh / 8.0;
+                        sample_add(&values, start, mh, mw, x_norm, y_norm, h, w, &mut acc);
                     }
                 }
+                for d in 0..32 {
+                    context[q * D_MODEL + h * 32 + d] = acc[d];
+                }
             }
-            context
-        };
+        }
         self.output_proj.forward(&context, NUM_QUERIES)
     }
 }
@@ -1021,8 +1145,17 @@ impl CrossAttn {
 impl OrderHead {
     fn forward(&self, hidden: &[f32]) -> Vec<f32> {
         let projected = self.proj.forward(hidden, NUM_QUERIES);
-        let q = self.q_proj.forward(&projected, NUM_QUERIES);
-        let k = self.k_proj.forward(&projected, NUM_QUERIES);
+        self.forward_projected(&projected)
+    }
+
+    fn forward_projected(&self, projected: &[f32]) -> Vec<f32> {
+        let (q, k) = linear_pair_gpu(&self.q_proj, &self.k_proj, projected, NUM_QUERIES)
+            .unwrap_or_else(|| {
+                (
+                    self.q_proj.forward(projected, NUM_QUERIES),
+                    self.k_proj.forward(projected, NUM_QUERIES),
+                )
+            });
         let dim = self.q_proj.out_features();
         let scale = 1.0 / libm::sqrtf(dim as f32);
         let n = NUM_QUERIES;
