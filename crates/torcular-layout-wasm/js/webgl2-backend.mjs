@@ -836,6 +836,7 @@ uniform sampler2D uA2;
 uniform sampler2D uA3;
 uniform int uPixRows;
 uniform int uRowStart;
+uniform int uRowsThis;
 uniform int uCGOffset;
 uniform int uAct;
 out vec4 o;
@@ -851,6 +852,7 @@ void main() {
   int row = fc.y - cgGlobal * uPixRows;
   int cgRel = cgGlobal - uCGOffset;
   int r = row - uRowStart;
+  if (r < 0 || r >= uRowsThis) discard;
   int local = r * 2048 + fc.x;
   int ng = local >> 2;
   int lane = local & 3;
@@ -1920,19 +1922,21 @@ export function createWebGL2Backend(options = {}) {
             destCGOffset,
           );
           gl.uniform1i(uniformLocation(gl, state.packAtlasTile, 'uAct'), act);
+          gl.uniform1i(
+            uniformLocation(gl, state.packAtlasTile, 'uRowsThis'),
+            rowsThis,
+          );
           for (let i = 0; i < 4; i += 1) {
             gl.activeTexture(gl.TEXTURE0 + i);
             gl.bindTexture(gl.TEXTURE_2D, att[i]);
           }
-          for (let cg = 0; cg < outCG; cg += 1) {
-            gl.viewport(
-              0,
-              (destCGOffset + cg) * destPixRows + startRow,
-              pixW,
-              rowsThis,
-            );
-            gl.drawArrays(gl.TRIANGLES, 0, 3);
-          }
+          gl.viewport(
+            0,
+            destCGOffset * destPixRows + startRow,
+            pixW,
+            (outCG - 1) * destPixRows + rowsThis,
+          );
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
           for (const tex of att) releaseTarget(wNtile, outCG, tex);
           gl.useProgram(state.convGen);
         }
