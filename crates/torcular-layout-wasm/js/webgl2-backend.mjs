@@ -1888,10 +1888,12 @@ export function createWebGL2Backend(options = {}) {
       state.stats.fallback += 1;
       return 0;
     }
-    const P = new Uint32Array(state.memory.buffer, paramsPtr, 18);
+    const P = new Uint32Array(state.memory.buffer, paramsPtr, 20);
     const inputPtr = P[0];
     const size = P[1];
     const outPtr = P[2];
+    const hold = P[18] !== 0;
+    const handleOutPtr = P[19];
     if (size < 8 || size % 4 !== 0 || !state.exports || !state.exports.tl_pack_atlas_nchw) {
       state.stats.fallback += 1;
       return 0;
@@ -2258,7 +2260,8 @@ export function createWebGL2Backend(options = {}) {
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, w4.sbTex);
 
-      const outView = new Float32Array(state.memory.buffer, outPtr, outC * S3);
+      const canHold = hold && handleOutPtr !== 0 && S3 <= tilePix && S3 % 4 === 0;
+      const outView = canHold ? null : new Float32Array(state.memory.buffer, outPtr, outC * S3);
       for (let start = 0; start < S3; start += tilePix) {
         const tileReal = Math.min(tilePix, S3 - start);
         const wN = Math.ceil(tileReal / 4);
@@ -2291,7 +2294,18 @@ export function createWebGL2Backend(options = {}) {
         }
         gl.viewport(0, 0, wN, outC);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
-        if (start === 0 && padded === S3) {
+        if (canHold) {
+          const handle = state.pinSeq + 1;
+          state.pinSeq = handle;
+          state.pinned.set(handle, {
+            tex: outTex,
+            tokens: outC,
+            cols: wN,
+            matrixW: wN,
+            matrixC: outC,
+          });
+          new Int32Array(state.memory.buffer, handleOutPtr, 1)[0] = handle;
+        } else if (start === 0 && padded === S3) {
           gl.readPixels(0, 0, wN, outC, gl.RGBA, gl.FLOAT, outView);
         } else {
           const tmp = acquireTmp(outC * padded);
@@ -2303,7 +2317,7 @@ export function createWebGL2Backend(options = {}) {
             );
           }
         }
-        releaseTarget(wN, outC, outTex);
+        if (!canHold) releaseTarget(wN, outC, outTex);
         for (const tex of att) releaseTarget(wN, 12, tex);
       }
       state.stats.ok += 1;
@@ -4359,7 +4373,7 @@ export function createWebGL2Backend(options = {}) {
       state.stats.fallback += 1;
       return 0;
     }
-    const P = new Uint32Array(state.memory.buffer, paramsPtr, 40);
+    const P = new Uint32Array(state.memory.buffer, paramsPtr, 41);
     const inputPtr = P[0];
     const inC = P[1];
     const layerOut = P[2];
@@ -4376,6 +4390,7 @@ export function createWebGL2Backend(options = {}) {
     const projS = P[37];
     const projB = P[38];
     const projOutC = P[39];
+    const inputHandle = P[40];
     const spatial = inH * inW;
     if (
       inC <= 0 ||
@@ -4425,6 +4440,15 @@ export function createWebGL2Backend(options = {}) {
       return 0;
     }
     let inputTex = null;
+    let inputPinned = false;
+    let inputPin = null;
+    if (inputHandle) {
+      inputPin = state.pinned.get(inputHandle);
+      if (!inputPin || inputPin.matrixW !== wN || inputPin.matrixC !== inC) {
+        state.stats.fallback += 1;
+        return 0;
+      }
+    }
     let concatAtlas = null;
     let attLayers = null;
     let attAgg0 = null;
@@ -4439,18 +4463,23 @@ export function createWebGL2Backend(options = {}) {
     let checkedA = false;
     let checkedB = false;
     try {
-      const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * spatial);
-      let inputData = inputView;
-      if (padded !== spatial) {
-        inputData = acquireTmp(inC * padded);
-        for (let c = 0; c < inC; c += 1) {
-          inputData.set(
-            inputView.subarray(c * spatial, (c + 1) * spatial),
-            c * padded,
-          );
+      if (inputPin) {
+        inputTex = inputPin.tex;
+        inputPinned = true;
+      } else {
+        const inputView = new Float32Array(state.memory.buffer, inputPtr, inC * spatial);
+        let inputData = inputView;
+        if (padded !== spatial) {
+          inputData = acquireTmp(inC * padded);
+          for (let c = 0; c < inC; c += 1) {
+            inputData.set(
+              inputView.subarray(c * spatial, (c + 1) * spatial),
+              c * padded,
+            );
+          }
         }
+        inputTex = acquireInput(wN, inC, inputData);
       }
-      inputTex = acquireInput(wN, inC, inputData);
       concatAtlas = acquireTarget(pixW, concatAtlasH);
       attLayers = [
         acquireTarget(wN, layerCG),
@@ -4836,7 +4865,7 @@ export function createWebGL2Backend(options = {}) {
     } finally {
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      releaseInput(wN, inC, inputTex);
+      if (!inputPinned) releaseInput(wN, inC, inputTex);
       if (concatAtlas) releaseTarget(2048, concatAtlasH, concatAtlas);
       if (attLayers) {
         for (const tex of attLayers) releaseTarget(wN, layerCG, tex);

@@ -423,26 +423,40 @@ impl LayoutModel {
 
     pub fn forward_model_sized(&self, input: &[f32], input_size: usize) -> ModelForward {
         debug_assert_eq!(input.len(), 3 * input_size * input_size);
-        let (s4, mut channels, mut height, mut width) = if let Some(out) = stems_gpu(
-            &self.stem1,
-            &self.stem2a,
-            &self.stem2b,
-            &self.stem3,
-            &self.stem4,
-            input,
-            input_size,
-        ) {
-            let h3 = input_size / 4;
-            (out, self.stem4.out_channels(), h3, h3)
-        } else {
-            let (stem1, c, h, w) = conv_relu(&self.stem1, input, 3, input_size, input_size);
-            let stem1_out = stem1;
-            let s2a = self.stem2a.forward_zero_pad_ne(&stem1_out, c, h, w, 1);
-            let s2b = self.stem2b.forward_zero_pad_ne(&s2a, 16, h, w, 1);
-            let embedding = maxpool_concat_channels(&stem1_out, 32, &s2b, 32, h, w);
-            let (s3, c3, h3, w3) = conv_relu(&self.stem3, &embedding, 64, h, w);
-            conv_relu(&self.stem4, &s3, c3, h3, w3)
-        };
+        let hold_stems = matches!(
+            self.backbone_stages.first(),
+            Some(stage)
+                if stage.downsample.is_none()
+                    && stage.blocks.len() == 1
+                    && !stage.blocks[0].residual
+                    && stage.blocks[0].layers.len() == 6
+                    && stage.blocks[0].layers.iter().all(|layer| layer.conv2.is_none())
+        );
+        let (s4, mut channels, mut height, mut width, mut pending_input) =
+            if let Some((out, handle)) = stems_gpu(
+                &self.stem1,
+                &self.stem2a,
+                &self.stem2b,
+                &self.stem3,
+                &self.stem4,
+                input,
+                input_size,
+                hold_stems,
+            ) {
+                let h3 = input_size / 4;
+                (out, self.stem4.out_channels(), h3, h3, handle)
+            } else {
+                let (s4, c, h, w) = stems_cpu(
+                    &self.stem1,
+                    &self.stem2a,
+                    &self.stem2b,
+                    &self.stem3,
+                    &self.stem4,
+                    input,
+                    input_size,
+                );
+                (s4, c, h, w, 0)
+            };
         let mut x = s4;
         let mut feature_maps: Vec<(Vec<f32>, usize, usize, usize, bool)> = Vec::new();
         let mut skip_downsample_stage: Option<usize> = None;
@@ -584,7 +598,12 @@ impl LayoutModel {
                                 height,
                                 width,
                                 Some(ds),
+                                pending_input,
                             ) {
+                                if pending_input > 0 {
+                                    unpin_encoder_matrix(pending_input);
+                                    pending_input = 0;
+                                }
                                 x = out;
                                 channels = block.agg1.out_channels();
                                 let (nh, nw) = ds.out_size(height, width);
@@ -593,6 +612,23 @@ impl LayoutModel {
                                 skip_downsample_stage = Some(s + 1);
                                 continue;
                             }
+                        }
+                        if pending_input > 0 {
+                            unpin_encoder_matrix(pending_input);
+                            pending_input = 0;
+                            let (s4, c, h, w) = stems_cpu(
+                                &self.stem1,
+                                &self.stem2a,
+                                &self.stem2b,
+                                &self.stem3,
+                                &self.stem4,
+                                input,
+                                input_size,
+                            );
+                            x = s4;
+                            channels = c;
+                            height = h;
+                            width = w;
                         }
                         if let Some(out) = backbone_block_gpu(
                             &layers,
@@ -603,6 +639,7 @@ impl LayoutModel {
                             height,
                             width,
                             None,
+                            0,
                         ) {
                             x = out;
                             channels = block.agg1.out_channels();
@@ -1599,6 +1636,23 @@ fn conv_relu(
     let (oh, ow) = conv.out_size(h, w);
     let out = conv.forward_act(input, c, h, w, 1);
     (out, conv.out_channels(), oh, ow)
+}
+
+fn stems_cpu(
+    stem1: &Conv2d,
+    stem2a: &Conv2d,
+    stem2b: &Conv2d,
+    stem3: &Conv2d,
+    stem4: &Conv2d,
+    input: &[f32],
+    input_size: usize,
+) -> (Vec<f32>, usize, usize, usize) {
+    let (stem1_out, c, h, w) = conv_relu(stem1, input, 3, input_size, input_size);
+    let s2a = stem2a.forward_zero_pad_ne(&stem1_out, c, h, w, 1);
+    let s2b = stem2b.forward_zero_pad_ne(&s2a, 16, h, w, 1);
+    let embedding = maxpool_concat_channels(&stem1_out, 32, &s2b, 32, h, w);
+    let (s3, c3, h3, w3) = conv_relu(stem3, &embedding, 64, h, w);
+    conv_relu(stem4, &s3, c3, h3, w3)
 }
 
 fn conv_no_act(

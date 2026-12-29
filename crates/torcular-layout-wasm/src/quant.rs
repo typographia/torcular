@@ -1238,6 +1238,7 @@ fn backbone_block_gpu_inner(
     downsample: Option<&Conv2d>,
     want_full: bool,
     projection: Option<&Conv2d>,
+    input_tex: i32,
 ) -> Option<(Vec<f32>, Option<Vec<f32>>)> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -1245,7 +1246,11 @@ fn backbone_block_gpu_inner(
             return None;
         }
         let spatial = h * w;
-        if spatial == 0 || in_c == 0 || in_c % 4 != 0 || input.len() != in_c * spatial {
+        if spatial == 0
+            || in_c == 0
+            || in_c % 4 != 0
+            || (input_tex <= 0 && input.len() != in_c * spatial)
+        {
             return None;
         }
         let layer_out = layers[0].out_channels();
@@ -1358,7 +1363,7 @@ fn backbone_block_gpu_inner(
         if unsafe { tl_webgl2_available() } == 0 {
             return None;
         }
-        let mut params = [0usize; 40];
+        let mut params = [0usize; 41];
         params[0] = input.as_ptr() as usize;
         params[1] = in_c;
         params[2] = layer_out;
@@ -1389,6 +1394,9 @@ fn backbone_block_gpu_inner(
             params[38] = p.bias.as_ptr() as usize;
             params[39] = proj_out_c;
         }
+        if input_tex > 0 {
+            params[40] = input_tex as usize;
+        }
         let mut output = uninit_output(out_c * out_h * out_w);
         params[31] = output.as_mut_ptr() as usize;
         let mut full_output = if want_full {
@@ -1405,11 +1413,12 @@ fn backbone_block_gpu_inner(
         }
     }
     let _ = (
-        layers, agg0, agg1, input, in_c, h, w, downsample, want_full, projection,
+        layers, agg0, agg1, input, in_c, h, w, downsample, want_full, projection, input_tex,
     );
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn backbone_block_gpu(
     layers: &[&Conv2d],
     agg0: &Conv2d,
@@ -1419,9 +1428,10 @@ pub fn backbone_block_gpu(
     h: usize,
     w: usize,
     downsample: Option<&Conv2d>,
+    input_tex: i32,
 ) -> Option<Vec<f32>> {
     backbone_block_gpu_inner(
-        layers, agg0, agg1, input, in_c, h, w, downsample, false, None,
+        layers, agg0, agg1, input, in_c, h, w, downsample, false, None, input_tex,
     )
     .map(|(down, _)| down)
 }
@@ -1449,6 +1459,7 @@ pub fn backbone_block_gpu_dual(
         Some(downsample),
         true,
         projection,
+        0,
     )
     .map(|(down, full)| (down, full.unwrap_or_default()))
 }
@@ -1979,7 +1990,8 @@ pub fn stems_gpu(
     stem4: &Conv2d,
     input: &[f32],
     input_size: usize,
-) -> Option<Vec<f32>> {
+    hold: bool,
+) -> Option<(Vec<f32>, i32)> {
     #[cfg(target_arch = "wasm32")]
     {
         let ok = |c: &Conv2d,
@@ -2020,7 +2032,8 @@ pub fn stems_gpu(
         let h3 = input_size / 4;
         let out_c = 48usize;
         let mut output = uninit_output(out_c * h3 * h3);
-        let mut params = [0usize; 18];
+        let mut handle_out = 0i32;
+        let mut params = [0usize; 20];
         params[0] = input.as_ptr() as usize;
         params[1] = input_size;
         params[2] = output.as_mut_ptr() as usize;
@@ -2031,12 +2044,19 @@ pub fn stems_gpu(
             params[off + 1] = conv.weight.scales_slice().as_ptr() as usize;
             params[off + 2] = conv.bias.as_ptr() as usize;
         }
+        if hold {
+            params[18] = 1;
+            params[19] = &mut handle_out as *mut i32 as usize;
+        }
         let ok = unsafe { tl_webgl2_stems(params.as_ptr()) };
         if ok == 1 {
-            return Some(unsafe { assume_written(output) });
+            if handle_out > 0 {
+                return Some((Vec::new(), handle_out));
+            }
+            return Some((unsafe { assume_written(output) }, 0));
         }
     }
-    let _ = (stem1, stem2a, stem2b, stem3, stem4, input, input_size);
+    let _ = (stem1, stem2a, stem2b, stem3, stem4, input, input_size, hold);
     None
 }
 
