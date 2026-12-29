@@ -48,9 +48,9 @@
 - [x] 完成注释模型与 AP 生成：Highlight/Underline/Strikeout/Squiggly/Square/Circle/Line/Polygon/PolyLine/Ink/FreeText/Caret/TextStamp。
 - [x] 完成 AcroForm 填充/扁平化/字段编辑与 XFDF 字段+注释双向导入导出。
 - [x] 完成批注创建/编辑/删除、外观再生、`/InkList`、FreeText 样式与缩略图失效。
-- [x] 完成 redaction：文本/批注/覆盖图形删除、部分向量路径裁切、部分图像像素擦除、缩略图清理与假 redaction 审计。
+- [x] 完成 redaction：文本/批注/覆盖图形删除、部分向量路径裁切、部分图像像素擦除、缩略图清理、未引用 layer/OCG 清理与假 redaction 审计。
 - [x] 完成 sanitize：metadata/XMP/PieceInfo、附件、XFA、JavaScript、批注、AcroForm、缩略图清理。
-- [x] 完成 optimize/preflight：GC、流去重、压缩、图像 JPEG 重压缩/下采样、无增长回退与 PDF/A lite audit。
+- [x] 完成 optimize/preflight：GC、流去重、压缩、图像 JPEG 重压缩/下采样、页 `/Contents` 片段合并、页缩略图与图像 `/Alternate` 丢弃、per-object 空间统计报告、无增长回退与 PDF/A lite audit。
 - [x] 完成签名创建/验证：PAdES-B-B/B-T/B-LT/B-LTA、RFC3161 时间戳、DSS/VRI、链校验、OCSP/CRL、LTV 状态与 archive timestamp chain。
 - [x] 完成 faux-redaction 审计、Type4 shading deadline/instruction budget 与多媒体/注释安全边界。
 
@@ -122,11 +122,7 @@
 - [ ] 移植全局 `saveLastChar` 语义，修复远距离空白 glyph 导致 `>>` 与 `endobj` 丢空格的问题。
 
 ### 写作、编辑、优化与安全
-- [ ] 清理脱敏后残留的 layer/OCG 复用对象。
 - [ ] 为已加密输入提供解密→脱敏/清理→重加密的一步闭环。
-- [ ] 在 optimizer 中实现 content stream fragment merging。
-- [ ] 在 optimizer 中实现 thumbnail 与 alternate-image 丢弃。
-- [ ] 在 optimizer 中实现 per-object space accounting。
 - [ ] 让 optimizer 支持重新加密并优化已保护输入。
 - [ ] 补齐 tagged writeback 中 dual-clone 页面未打标及 multi-MCID lines 等剩余范围。
 

@@ -80,11 +80,11 @@
 - [ ] 移植全局 `saveLastChar` 语义，修复远距离空白 glyph 导致 `>>` 与 `endobj` 丢空格的问题。
 
 ### 写作、编辑、优化与安全
-- [ ] 清理脱敏后残留的 layer/OCG 复用对象。
+- [x] 清理脱敏后残留的 layer/OCG 复用对象。
 - [ ] 为已加密输入提供解密→脱敏/清理→重加密的一步闭环。
-- [ ] 在 optimizer 中实现 content stream fragment merging。
-- [ ] 在 optimizer 中实现 thumbnail 与 alternate-image 丢弃。
-- [ ] 在 optimizer 中实现 per-object space accounting。
+- [x] 在 optimizer 中实现 content stream fragment merging。
+- [x] 在 optimizer 中实现 thumbnail 与 alternate-image 丢弃。
+- [x] 在 optimizer 中实现 per-object space accounting。
 - [ ] 让 optimizer 支持重新加密并优化已保护输入。
 - [ ] 补齐 tagged writeback 中 dual-clone 页面未打标及 multi-MCID lines 等剩余范围。
 
