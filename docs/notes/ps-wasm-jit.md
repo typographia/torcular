@@ -648,18 +648,19 @@ Still open:
   post-loop fixed-mode dispatch, finite `Choice` image fields expanded to
   concrete dictionaries (256-variant cap), and procedure-local host-decoded
   image sites with helper-index shifting.  Bounded stack-shape analysis
-  (16 shapes, 512 depth) preserves per-shape stacks across branches of
+  (32 shapes, 2048 depth) preserves per-shape stacks across branches of
   differing depths, merges shared dictionary/arena state, handles
   empty-vs-nonempty image operands and `clear`/`pop`/`repeat`; runtime image
   fields also expand finite booleans, tracked integers, bounded bitwise
-  `and` masks (<=64 submasks), power-of-two modulo divisors (<=64, preserving
-  Type 4 `-0.0` parity and fixing JIT `mod` sign-of-zero), and nested
-  `Choice` containers/string-index bytes in Type 4; matrix comparisons keep
-  bit-distinct `-0.0` variants.  Still rejected to VM: image fields derived
-  from truly unbounded runtime operands or opaque `Unknown` dictionaries
-  (host-decoder fallback only), shape analysis beyond 16 shapes/512 depth,
-  non-power-of-two PostScript modulo, arbitrary runtime arithmetic, and
-  runtime `define_font` changes.  The workspace patch points `jpeg-decoder`
-  at `vendor/jpeg-decoder` for scaled/staged DCT decoding; this does not
-  alter the JIT ABI.
+  `and` masks (<=64 submasks), bounded integer modulo divisors (<=128 in
+  PostScript, <=255 in Type 4, any sign, preserving Type 4 `-0.0` parity and
+  fixing JIT `mod` sign-of-zero), and nested `Choice` containers/string-index
+  bytes in Type 4; matrix comparisons keep bit-distinct `-0.0` variants.
+  Runtime `mod` (including non-power-of-two divisors) and runtime arithmetic
+  compile to the generic F32 path in both modes.  Still rejected to VM: image
+  fields derived from truly unbounded runtime operands or opaque `Unknown`
+  dictionaries (host-decoder fallback only), shape analysis beyond 32
+  shapes/2048 depth, and runtime `define_font` changes.  The workspace patch
+  points `jpeg-decoder` at `vendor/jpeg-decoder` for scaled/staged DCT
+  decoding; this does not alter the JIT ABI.
 - Full Ghostscript/PostScript remains out of scope.

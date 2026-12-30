@@ -111,7 +111,7 @@
 ### PS VM / JIT 与文本层
 - [ ] 扩展 JIT 对真正无界运行时 image 字典字段及 opaque `Unknown` 字典的支持（当前仅 host-decoder fallback）。
 - [x] 将 bounded stack-shape 分析扩展到 16 shapes / 512 depth 以上（上限提升到 32 shapes / 2048 depth，仍保持有界；`jit_stack_shape_scan_accepts_deep_operand_stacks` 断言语义：600 层操作数栈可扫描）。
-- [ ] 实现非 2 的幂 PostScript modulo 与任意运行时算术的 JIT 路径。
+- [x] 实现非 2 的幂 PostScript modulo 与任意运行时算术的 JIT 路径（`mod` 运行时编译器按 trunc 余数/负值修正生成 F32 序列，`bounded_mod_alternatives` 覆盖非 2 幂整数除数；`jit_compiles_runtime_non_power_of_two_mod_and_arithmetic` 覆盖 PostScript/Type4 运行时算术）。
 - [ ] 支持运行时 `define_font` 变更。
 - [ ] 将 Form XObject / Type3 CharProc 缓存扩展到跨页面、跨文档共享。
 - [ ] 为 CTM-anchored pattern/shading/soft mask 增加独立缓存变体。
