@@ -75,9 +75,9 @@
 - [ ] 为 CTM-anchored pattern/shading/soft mask 增加独立缓存变体。
 - [ ] 扩大 Ghostscript 差分与 fuzz 覆盖，并收敛唯一 ignored 的 `string save/restore` 参考差异。
 - [ ] 支持 PubSec 剩余项：非 NIST 曲线、`OtherRecipientInfo` 其他 KARI、PBKDF2 非 `specified` salt。
-- [ ] 实现 AcroForm `buttonImportIcon` 的文件路径图标导入/替换。
-- [ ] 将 AcroForm `page-word quads` 从 word 级轴对齐框补成字级几何。
-- [ ] 移植全局 `saveLastChar` 语义，修复远距离空白 glyph 导致 `>>` 与 `endobj` 丢空格的问题。
+- [x] 实现 AcroForm `buttonImportIcon` 的文件路径图标导入/替换。
+- [x] 将 AcroForm `page-word quads` 从 word 级轴对齐框补成字级几何。
+- [x] 移植全局 `saveLastChar` 语义，修复远距离空白 glyph 导致 `>>` 与 `endobj` 丢空格的问题。
 
 ### 写作、编辑、优化与安全
 - [x] 清理脱敏后残留的 layer/OCG 复用对象。
