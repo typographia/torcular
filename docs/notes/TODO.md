@@ -99,7 +99,7 @@
 
 ### 渲染、GPU 与 DisplayList
 - [ ] 调优 `a11y_160f` 微小字形抗锯齿，使 GPU 语料 SSIM 达到 17/17 ≥ 0.995。
-- [ ] 为 SVG 导出器补齐旋转/斜切 image、mask、pattern、shading 的 warning 输出。
+- [x] 为 SVG 导出器补齐旋转/斜切 image、mask、pattern、shading 的 warning 输出（旋转/斜切图像走 transform 精确输出，旋转/斜切 stencil mask、tiling pattern、shading 矩阵与 image smask/mask 输出 warning）。
 - [ ] 将 progressive/multi-scan DCT 在 EOI 前的全分辨率 i16 系数面改为更省内存的流式形态。
 - [ ] 补齐 1/8 以下 JPEG 无损缩放路径，避免回退到 1/8 + box downsample。
 - [ ] 优化 ICC LUT 未命中（unique photo colours）及 float/CMYK-group links 的 8-bit memo 缓存。
