@@ -99,7 +99,7 @@
 
 ### 渲染、GPU 与 DisplayList
 - [ ] 调优 `a11y_160f` 微小字形抗锯齿，使 GPU 语料 SSIM 达到 17/17 ≥ 0.995。
-- [x] 为 SVG 导出器补齐旋转/斜切 image、mask、pattern、shading 的 warning 输出（旋转/斜切图像走 transform 精确输出，旋转/斜切 stencil mask、tiling pattern、shading 矩阵与 image smask/mask 输出 warning）。
+- [x] 为 SVG 导出器补齐旋转/斜切 image、mask、pattern、shading 的 warning 输出（旋转/斜切图像走 transform 精确输出，旋转/斜切 stencil mask、tiling pattern、shading 矩阵与 soft mask transfer/backdrop 输出 warning；image smask/mask 保持静默）。
 - [ ] 将 progressive/multi-scan DCT 在 EOI 前的全分辨率 i16 系数面改为更省内存的流式形态。
 - [ ] 补齐 1/8 以下 JPEG 无损缩放路径，避免回退到 1/8 + box downsample。
 - [x] 优化 ICC LUT 未命中（unique photo colours）及 float/CMYK-group links 的 8-bit memo 缓存（Rgb LUT 批量 RGBA 路径一次性解析 forward LUT 并保留精确 8-bit memo；CalRGB float shaper 增加 8-bit gamma/sRGB 表与 memo；CMYK 链接增加有界线程本地 8-bit memo）。
@@ -134,7 +134,8 @@
 - [ ] 实现 XFA-2e 绝对定位 repeated instance 内部跨页分页。
 - [ ] 补齐 XFA-2e 嵌套 repeat、实例内拆分及跨页表格表头重复。
 - [x] 补齐剩余 XFA typeface（Myriad/Minion 之外）的度量别名（Times New Roman 粗体/PS-Bold 键 → Liberation Serif，XFA page gate 35 页均值 0.00524692→0.00524245，基线零回归）。
-- [ ] 支持 XFA-2f 多列布局列内 item/fixed-h 拆分及非 ASCII `.` 的 implicit tab stop 对齐。
+- [ ] 支持 XFA-2f 多列布局列内 item/fixed-h 拆分。
+- [x] 支持 XFA-2f decimal tab stop 识别非 ASCII 小数点（ASCII `.` 与全角 `．`/小全角 `﹒`/阿拉伯小数分隔符 `٫` 一样锚定停止位；`decimal_tab_stop_accepts_non_ascii_decimal_separators`）。
 - [x] 实现 XFA TIFF planar/predicted chroma-subsampled YCbCr 解码（PlanarConfiguration=2 三平面 Y/Cb/Cr，支持 MCU 填充/全分辨率色度与 Predictor=2 逐行还原，`ycbcr420_planar*.tif` 与交错基线逐像素一致）。
 - [ ] 决定并实现 XFA TIFF `TransparencyMask` 的显示支持（当前仅 warning 跳过）。
 - [x] 将 XFA 图像的 CMYK/YCCK JPEG 与 ICCBased 转换从 PDF image path 扩展到 XFA decoder（painter 识别 4 分量 DCT/ICC，writer 输出 DeviceCMYK / ICCBased DCT）。
