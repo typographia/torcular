@@ -1387,9 +1387,10 @@ the WhitePoint tag, ICCLab uses the same tables with the ICC PCS
 photometric 9 unsupported, so this deliberately goes past the oracle),
 ITULAB 8/12-bit maps its unsigned samples through the Decode tag (RFC 2301
 section 6.2.3, T.42 base defaults when absent) before the same Lab tables;
-12-bit rows are unpacked MSB-first and honour FillOrder 1/2 (TransparencyMask
-is pinned as warning-only by a negative test), and
-palette TIFF expands through /ColorMap for 1/2/4/8-bit and 16-bit indices
+12-bit rows are unpacked MSB-first and honour FillOrder 1/2, bilevel
+TransparencyMask (photometric 4, one 1-bit sample) decodes as black with
+alpha = 255 where the mask bit is 0 (opaque) and 0 where it is 1 (transparent),
+and palette TIFF expands through /ColorMap for 1/2/4/8-bit and 16-bit indices
 (TIFF 6.0 permits 16; libtiff's RGBA path stops at 8).  `aspect="actual"` reads BMP pixels-per-metre and TIFF
 XResolution/ResolutionUnit; GIF stays at 96 dpi.  The writer embeds a
 FlateDecode image XObject and reuses the painter's decoded samples instead of
@@ -1398,14 +1399,15 @@ decoding twice.  Any decode error warns and skips the image.
 The fork keeps `moxcms` (colour management) optional and off; see
 `vendor/README.md` and `vendor/*/CHANGELOG.torcular.md`.  TIFF 0.11 dropped
 RGB palette support even though `ColorType::Palette` remains public, so the
-fork restores the `colortype()`/readout arms; sub-byte samples arrive
+fork restores the `colortype()`/readout arms and maps a single-sample 1-bit
+TransparencyMask to `ColorType::Gray(1)`; sub-byte samples arrive
 bit-packed and the caller drops row padding.  Tests: content 511 with
 features (decode + painter), write 218 with features (inline BMP, GIF+SMask,
 palette TIFF), CLI 54; strict 13 exit 0 and 35-page mean 0.00524692, raster
 gate 829/808/20/1/0 unchanged.  Limits: TIFF planar/predicted
-chroma-subsampled YCbCr, TransparencyMask and rasters above 1 GiB (256 MiB on wasm) warn and
-skip; multi-page TIFF and animated GIF render
-the first frame, matching pdfium's frame-0 decode.
+chroma-subsampled YCbCr and rasters above 1 GiB (256 MiB on wasm) warn and
+skip; multi-sample TransparencyMask is still rejected; multi-page TIFF and
+animated GIF render the first frame, matching pdfium's frame-0 decode.
 
 ### Remaining XFA-2 backlog
 
@@ -1415,8 +1417,8 @@ the first frame, matching pdfium's frame-0 decode.
   (see `xfa-image-writer-design.md`); PNG has no CMYK encoding and inline
   JPEG has no PDF colour space, so CMYK/YCCK JPEG and ICCBased conversion
   stay on the PDF image path (cpu.rs), not the XFA decoder.  Remaining TIFF:
-  planar/predicted subsampled YCbCr, TransparencyMask (not displayable) and
-  the 1 GiB native / 256 MiB wasm safety cap
+  planar/predicted subsampled YCbCr and the 1 GiB native / 256 MiB wasm
+  safety cap
 - All XFA 1D barcode families listed in the XFA-2d backlog are now done,
   including non-interleaved Standard / Industrial / Matrix 2 of 5
   (`xfa_code2of5`, 2026-12-28; conventions and the Zint/BWIPP guard-width

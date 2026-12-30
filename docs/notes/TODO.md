@@ -137,7 +137,7 @@
 - [ ] 支持 XFA-2f 多列布局列内 item/fixed-h 拆分。
 - [x] 支持 XFA-2f decimal tab stop 识别非 ASCII 小数点（ASCII `.` 与全角 `．`/小全角 `﹒`/阿拉伯小数分隔符 `٫` 一样锚定停止位；`decimal_tab_stop_accepts_non_ascii_decimal_separators`）。
 - [x] 实现 XFA TIFF planar/predicted chroma-subsampled YCbCr 解码（PlanarConfiguration=2 三平面 Y/Cb/Cr，支持 MCU 填充/全分辨率色度与 Predictor=2 逐行还原，`ycbcr420_planar*.tif` 与交错基线逐像素一致）。
-- [ ] 决定并实现 XFA TIFF `TransparencyMask` 的显示支持（当前仅 warning 跳过）。
+- [x] 决定并实现 XFA TIFF `TransparencyMask` 的显示支持（photometric 4 单样本 1-bit mask 经 vendor/tiff 以 `Gray(1)` 读出；按 TIFF 语义 1=透明、0=不透明，显示为黑色 + alpha 平面；多采样 mask 仍拒绝；`tiff_transparency_mask_shows_as_black_with_alpha`）。
 - [x] 将 XFA 图像的 CMYK/YCCK JPEG 与 ICCBased 转换从 PDF image path 扩展到 XFA decoder（painter 识别 4 分量 DCT/ICC，writer 输出 DeviceCMYK / ICCBased DCT）。
 - [ ] 补齐动态 XFA FormCalc 剩余语法：`do` 块、跨脚本函数定义、暂不支持的编码。
 - [ ] 处理 XFA 多页 TIFF/动画 GIF 仅首帧的既有边界（或明确记录为限制）。

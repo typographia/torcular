@@ -357,10 +357,12 @@ XObject exactly like the PNG base plane.
 
 Tests: content decode fixtures (24-bit BMP; plain/LZW/PackBits RGB, palette,
 16-bit gray, 4-bit gray, Group4 bilevel, CMYK, CMYKA, YCbCr 1:1 and
-4:2:0, CIELab 8/16, ICCLab 8/16, ITULAB 8/12, RGB JPEG and YCbCr JPEG TIFF; transparent GIF), painter parity for BMP and
+4:2:0, CIELab 8/16, ICCLab 8/16, ITULAB 8/12, RGB JPEG, YCbCr JPEG and
+bilevel TransparencyMask TIFF; transparent GIF), painter parity for BMP and
 GIF, writer XObject assertions for BMP, GIF+SMask and palette TIFF.  Content
 511 with features, write 218 with features, CLI 54; strict 13 exit 0 (35-page
-mean 0.00524692), raster gate 829/808/20/1/0 unchanged.  Limits: TIFF
-planar/predicted chroma-subsampled YCbCr, TransparencyMask and
-rasters above 1 GiB (256 MiB on wasm) warn and skip;
-multi-page TIFF and animated GIF render the first frame.
+mean 0.00524692), raster gate 829/808/20/1/0 unchanged.  A single-sample
+1-bit TransparencyMask shows as black with alpha (1 bit transparent, 0 opaque);
+other mask shapes are rejected.  Limits: TIFF planar/predicted
+chroma-subsampled YCbCr and rasters above 1 GiB (256 MiB on wasm) warn and
+skip; multi-page TIFF and animated GIF render the first frame.
