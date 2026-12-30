@@ -133,7 +133,7 @@
 ### XFA 与动态表单
 - [ ] 实现 XFA-2e 绝对定位 repeated instance 内部跨页分页。
 - [ ] 补齐 XFA-2e 嵌套 repeat、实例内拆分及跨页表格表头重复。
-- [ ] 补齐剩余 XFA typeface（Myriad/Minion 之外）的度量别名。
+- [x] 补齐剩余 XFA typeface（Myriad/Minion 之外）的度量别名（Times New Roman 粗体/PS-Bold 键 → Liberation Serif，XFA page gate 35 页均值 0.00524692→0.00524245，基线零回归）。
 - [ ] 支持 XFA-2f 多列布局列内 item/fixed-h 拆分及非 ASCII `.` 的 implicit tab stop 对齐。
 - [ ] 实现 XFA TIFF planar/predicted chroma-subsampled YCbCr 解码。
 - [ ] 决定并实现 XFA TIFF `TransparencyMask` 的显示支持（当前仅 warning 跳过）。
