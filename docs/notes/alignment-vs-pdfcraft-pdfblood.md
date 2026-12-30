@@ -60,7 +60,7 @@
 - [x] 为 SVG 导出器补齐旋转/斜切 image、mask、pattern、shading 的 warning 输出。
 - [ ] 将 progressive/multi-scan DCT 的 EOI 前全分辨率 i16 系数面改为更省内存的流式形态。
 - [ ] 补齐 1/8 以下 JPEG 无损缩放路径，避免回退到 1/8 + box downsample。
-- [ ] 优化 ICC LUT 未命中（unique photo colours）及 float/CMYK-group links 的 8-bit memo 缓存。
+- [x] 优化 ICC LUT 未命中（unique photo colours）及 float/CMYK-group links 的 8-bit memo 缓存。
 - [ ] 实现可选的 optimizer-grade linearization grouping。
 - [ ] 修复分数步长平铺图案单元的重采样/重复变换残余（参考对齐项）。
 - [ ] 提升 DisplayList 1-bit stencil 等历史边缘覆盖率（参考对齐项）。
