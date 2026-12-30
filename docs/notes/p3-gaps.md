@@ -1151,11 +1151,28 @@ pageArea furniture repeats on both pages.  Default `write` output on
 Strict 13-page baseline exit 0 (no page worse); 35-page mean unchanged at
 0.00536136; raster gate 829 checked / 808 pass / 21 golden-only / 0 fail.
 
-Limits: columns apply to top-level tb flow items only (a table/repeat/item
-is atomic and is not split inside a column); fixed-h wrapping is opt-in via
-`--xfa-wrap-fixed`; no
+Limits (slice 2): columns apply to top-level tb flow items only (a
+table/repeat/item was atomic and not split inside a column; slice 9 below
+removes that limit); fixed-h wrapping is opt-in via `--xfa-wrap-fixed`; no
 column balancing (columns fill in order rather than to equal height across
 all columns); no scripts.
+
+### XFA-2f — multi-column item splitting (slice 9, 2026-12-30)
+
+The body multi-column flow now uses the same split rules as single-column
+pagination: a table splits at row boundaries and a repeated instance splits
+at its direct-child boundaries (including fixed-height children) when the
+column runs out.  Pending repeats and fragments store the left edge of their
+starting column, so a continuation in the next column keeps the instance's
+offset relative to that column instead of repeating the first column's x;
+columns fill before the flow moves to the next page.  Tests:
+`table_splits_between_columns_at_row_boundaries` (ten 20pt rows split 5+5
+across two columns), `repeated_instance_splits_between_columns_at_child_boundaries`
+(one five-child instance splits 3+2), `repeated_instances_continue_in_the_next_column`
+(three 40pt instances fill column 1 with two, the third starts column 2);
+xfa 200 passed.  Single-column behaviour is unchanged by the shared rule.
+Limits: splitting only at direct body/table/instance boundaries; inner
+`walk_tb_columns` containers still place a non-fitting child atomically.
 
 ### XFA-2e — static table row pagination (slice 6, 2026-11-30)
 

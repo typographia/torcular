@@ -96,13 +96,13 @@
 - [ ] 实现 XFA-2e 绝对定位 repeated instance 内部跨页分页。
 - [ ] 补齐 XFA-2e 嵌套 repeat、实例内拆分及跨页表格表头重复。
 - [x] 补齐剩余 XFA typeface（Myriad/Minion 之外）的度量别名。
-- [ ] 支持 XFA-2f 多列布局列内 item/fixed-h 拆分。
+- [x] 支持 XFA-2f 多列布局列内 item/fixed-h 拆分。
 - [x] 支持 XFA-2f decimal tab stop 识别非 ASCII 小数点。
 - [x] 实现 XFA TIFF planar/predicted chroma-subsampled YCbCr 解码。
 - [x] 决定并实现 XFA TIFF `TransparencyMask` 的显示支持（1=透明、0=不透明，显示为黑色 + alpha）。
 - [x] 将 XFA 图像的 CMYK/YCCK JPEG 与 ICCBased 转换从 PDF image path 扩展到 XFA decoder。
 - [ ] 补齐动态 XFA FormCalc 剩余语法：`do` 块、跨脚本函数定义、暂不支持的编码。
-- [ ] 处理 XFA 多页 TIFF/动画 GIF 仅首帧的既有边界（或明确记录为限制）。
+- [x] 处理 XFA 多页 TIFF/动画 GIF 仅首帧的既有边界（明确记录为限制，与 pdfium frame-0 一致）。
 
 ### 翻译、排版与 pdfblood
 - [ ] 实现 0.5 em 标点压缩（punctuation compression）。
