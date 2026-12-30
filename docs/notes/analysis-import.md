@@ -157,6 +157,26 @@ torcular translate-dual in.pdf out.pdf --font F.ttf --analysis layout.json
   pages/pairs 阶段导出的 unit 清单带上分析标签、顺序与表格单元（库入口
   `translate_dual_staged_with_analysis`）。
 
+## 外部 OCR / 公式 provider 的最终宿主约定
+
+OCR 推理本身不进引擎：宿主（GPU 进程、服务或宿主 JS）只负责把检测/识别结果
+写成上面的 `LayoutAnalysis` JSON，或直接在进程中构造 `LayoutAnalysis`：
+
+- `regions[].lines[]` 提供 OCR 文本与行框，`regions[].label` 必须是映射表中的
+  标签（`text`/`title`/`formula`/...）；`page` 1 起、坐标 PDF 点左下原点。
+- 公式 provider 有两种接入：
+  1. 只给 `latex`，由 CLI `--tex-formula` 调用
+     `tools/tex-formula-render.py --check`（子进程 `pdflatex -no-shell-escape`，
+     超时/20 MiB 上限，渲染后 `--min-ink` 检查空白公式并拒绝）；
+  2. 宿主自己渲染 PNG，写入进程内 `AnalyzedRegion::formula_png`（JSON 不可承载
+     二进制）；write 侧通过 `append_formula_png` 按 region bbox 嵌入并验证
+     PNG 可解码。
+- 公式质量门控在嵌入前执行：TeX 失败、空白/ink 不足或 PNG 不可解码都会让
+  `translate-dual` 返回错误而不产生半成品；公式段以
+  `PlaceholderRender::Formula(latex)` 进入 IR，不再交给机器翻译。
+- 宿主负责 `confidence`/`order`/表格行列；引擎负责合并、阅读顺序、表格网格
+  和 `--analysis` 与 `--tex-formula` 的失败闭合。
+
 ## 未来的扩展点
 
 - 行级框：在 region 里增加可选 `lines: [{bbox, text}]`，整段替换 reader 提取；

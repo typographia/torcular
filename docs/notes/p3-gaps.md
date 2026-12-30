@@ -1174,6 +1174,23 @@ xfa 200 passed.  Single-column behaviour is unchanged by the shared rule.
 Limits: splitting only at direct body/table/instance boundaries; inner
 `walk_tb_columns` containers still place a non-fitting child atomically.
 
+### XFA-2e — nested repeats and overflow leader rows (slice 10, 2026-12-30)
+
+Nested repeated subforms bind through the parent instance's data scope and
+lay out each child repeat against the parent instance node; a repeated
+instance still splits only at its direct flow children (instance split test
+`repeated_instance_splits_at_direct_child_boundaries`).  A table's
+`<overflow leader="Name"/>` names a row subform: the leader row stays in the
+first-page rows and is cloned and placed at the top of every continuation
+fragment/column, reducing the remaining content height by its row height
+(`table_repeats_its_overflow_leader_row_on_each_page`: header 20pt plus four
+20pt rows on page 1, header plus the remaining four rows on page 2).
+Tests: `nested_repeats_bind_each_parent_instance` (two outer instances with
+two nested instances each bind a1/a2/b1/b2 at y 0/20/60/80);
+`table_repeats_its_overflow_leader_row_on_each_page`; xfa 202 passed.
+Limits: nested repeats stay atomic inside the parent instance; only a row
+leader named among the table's own row subforms is resolved.
+
 ### XFA-2e — static table row pagination (slice 6, 2026-11-30)
 
 Commit `9494131`.  A static table that does not fit the remaining body height

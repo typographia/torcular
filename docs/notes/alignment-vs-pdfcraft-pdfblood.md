@@ -94,7 +94,7 @@
 
 ### XFA 与动态表单
 - [ ] 实现 XFA-2e 绝对定位 repeated instance 内部跨页分页。
-- [ ] 补齐 XFA-2e 嵌套 repeat、实例内拆分及跨页表格表头重复。
+- [x] 补齐 XFA-2e 嵌套 repeat、实例内拆分及跨页表格表头重复。
 - [x] 补齐剩余 XFA typeface（Myriad/Minion 之外）的度量别名。
 - [x] 支持 XFA-2f 多列布局列内 item/fixed-h 拆分。
 - [x] 支持 XFA-2f decimal tab stop 识别非 ASCII 小数点。
@@ -107,9 +107,9 @@
 ### 翻译、排版与 pdfblood
 - [ ] 实现 0.5 em 标点压缩（punctuation compression）。
 - [ ] 扩展竖排检测以支持未带 `vertical` 标志的多字形竖排行。
-- [ ] 将 `tools/tex-formula-render.py` 接入 `PhRender::Formula` 并完成 CDM gating。
+- [x] 将 `tools/tex-formula-render.py` 接入 `PlaceholderRender::Formula` 并完成公式渲染门控。
 - [ ] 补齐 pdfblood 的 pdfplumber 兼容开关。
-- [ ] 完成外部 OCR provider 的最终宿主接入约定与 CDM 公式质量门控。
+- [x] 完成外部 OCR provider 的最终宿主接入约定与 CDM 公式质量门控（见 `analysis-import.md`）。
 
 ### 查看器、平台与运维
 - [ ] 完成 GUI-3：非焦点页 ink/highlight overlay、跨页选区及切换焦点页保持交互层不消失。
