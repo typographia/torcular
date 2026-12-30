@@ -122,8 +122,8 @@
 - [ ] 移植全局 `saveLastChar` 语义，修复远距离空白 glyph 导致 `>>` 与 `endobj` 丢空格的问题。
 
 ### 写作、编辑、优化与安全
-- [ ] 为已加密输入提供解密→脱敏/清理→重加密的一步闭环。
-- [ ] 让 optimizer 支持重新加密并优化已保护输入。
+- [x] 为已加密输入提供解密→脱敏/清理→重加密的一步闭环（redact/sanitize/optimize 支持 `--password` 解密与 AES-256 重加密选项）。
+- [x] 让 optimizer 支持重新加密并优化已保护输入（`inputPassword`/`protect` 选项与 `--user-password`/`--owner-password` 等 CLI 标志）。
 - [ ] 补齐 tagged writeback 中 dual-clone 页面未打标及 multi-MCID lines 等剩余范围。
 
 ### PDF/A 与签名

@@ -38,7 +38,7 @@
 
 ## 剩余 / 后续
 
-- [ ] 补齐 PdfCraft 深度边缘：完整 redaction OCG/layer 清理、加密输入重保护、optimizer content pipeline 边缘。
+- [x] 补齐 PdfCraft 深度边缘：完整 redaction OCG/layer 清理、加密输入重保护、optimizer content pipeline 边缘。
 - [ ] 补齐 XFA 边缘：绝对定位 repeated instance 分页、嵌套 repeat、剩余字体度量与 TIFF 边缘。
 - [ ] 补齐 PS VM/JIT 与 GPU 剩余项（见 `docs/notes/TODO.md` 对应章节）。
 - [ ] 完成完整 veraPDF PDF/A 等价校验与宿主签名身份回调。

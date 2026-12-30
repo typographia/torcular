@@ -34,7 +34,9 @@ pub use torcular_write::preflight::{
     PreflightFinding, PreflightProfile, PreflightReport, Severity,
 };
 #[cfg(feature = "edit")]
-pub use torcular_write::protect::{ProtectOptions, ProtectPermissions, ProtectReport};
+pub use torcular_write::protect::{
+    CryptoOptions, ProtectOptions, ProtectPermissions, ProtectReport,
+};
 #[cfg(feature = "edit")]
 pub use torcular_write::sanitize::{SanitizeOptions, SanitizeReport};
 #[cfg(feature = "edit")]
@@ -863,14 +865,36 @@ impl Document {
         &self,
         options: &SanitizeOptions,
     ) -> Result<(Vec<u8>, SanitizeReport), EngineError> {
-        torcular_write::sanitize::sanitize(self.file()?, options)
+        self.sanitize_with(options, &CryptoOptions::default())
+    }
+
+    /// Sanitize with explicit decrypt/re-encrypt settings for protected input.
+    #[cfg(feature = "edit")]
+    pub fn sanitize_with(
+        &self,
+        options: &SanitizeOptions,
+        crypto: &CryptoOptions,
+    ) -> Result<(Vec<u8>, SanitizeReport), EngineError> {
+        torcular_write::sanitize::sanitize_with(self.file()?, options, crypto)
             .map_err(|error| EngineError::from(error).with_context("sanitize"))
     }
 
     /// Apply redaction; the report says what was removed.
     #[cfg(feature = "edit")]
     pub fn redact(&self, plan: &RedactionPlan) -> Result<(Vec<u8>, RedactionReport), EngineError> {
-        torcular_write::redact::apply_redactions(self.bytes()?, plan).map_err(EngineError::from)
+        self.redact_with(plan, &CryptoOptions::default())
+    }
+
+    /// Apply redaction with explicit decrypt/re-encrypt settings for protected
+    /// input.
+    #[cfg(feature = "edit")]
+    pub fn redact_with(
+        &self,
+        plan: &RedactionPlan,
+        crypto: &CryptoOptions,
+    ) -> Result<(Vec<u8>, RedactionReport), EngineError> {
+        torcular_write::redact::apply_redactions_with(self.bytes()?, plan, crypto)
+            .map_err(EngineError::from)
     }
 
     // -------------------------------------------------------------- private
