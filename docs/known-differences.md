@@ -156,3 +156,13 @@ The bundled Foxit standard-14 CFF faces come from PDFium's
 `crates/torcular-render/src/cmyk.rs` is the same standard sample grid used by
 PDFium (`core/fxge/dib/cfx_cmyk_to_srgb.cpp`, BSD-3-Clause).  `hayro-jbig2` and
 `hayro-jpeg2000` are pure-Rust, `unsafe`-free decoders under Apache-2.0/MIT.
+
+## PostScript / Type 4 reference quirks
+
+Ghostscript 10.06 keeps string contents changed by `put` after a later
+`restore`, while it restores array elements and dictionary entries (the
+PostScript VM snapshot rule).  Torcular restores string contents with arrays
+and dictionaries as the `save_restore_rolls_back_array_and_string_mutations`
+VM test expects.  `gs_diff.rs::string_save_restore_follows_the_spec_and_ghostscript_keeps_changes`
+pins both results (Torcular 97, Ghostscript 90) instead of comparing them as
+equal; this is the only Ghostscript differential exception.

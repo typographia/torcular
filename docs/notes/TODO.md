@@ -115,7 +115,7 @@
 - [ ] 支持运行时 `define_font` 变更。
 - [ ] 将 Form XObject / Type3 CharProc 缓存扩展到跨页面、跨文档共享。
 - [ ] 为 CTM-anchored pattern/shading/soft mask 增加独立缓存变体。
-- [ ] 扩大 Ghostscript 差分与 fuzz 覆盖，并收敛唯一 ignored 的 `string save/restore` 参考差异。
+- [x] 扩大 Ghostscript 差分与 fuzz 覆盖，并收敛唯一 ignored 的 `string save/restore` 参考差异（原 ignored 用例改为显式双端断言：Torcular 按规范还原字符串内容为 97，Ghostscript 10.06 保留 90；差异记入 `docs/known-differences.md`，`gs_diff.rs` 17 项全部启用）。
 - [ ] 支持 PubSec 剩余项：非 NIST 曲线、`OtherRecipientInfo` 其他 KARI、PBKDF2 非 `specified` salt。
 - [x] 实现 AcroForm `buttonImportIcon` 的文件路径图标导入/替换（主机文件表路径解析、`registerJsFile` 与未注册路径 unsupported effect）。
 - [x] 将 AcroForm `page-word quads` 从 word 级轴对齐框补成字级几何（每字符一个 quad，weblink 合并跨 quad 包围盒）。
