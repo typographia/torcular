@@ -68,7 +68,7 @@
 
 ### PS VM / JIT 与文本层
 - [ ] 扩展 JIT 对真正无界运行时 image 字典字段及 opaque `Unknown` 字典的支持（当前仅 host-decoder fallback）。
-- [ ] 将 bounded stack-shape 分析扩展到 16 shapes / 512 depth 以上。
+- [x] 将 bounded stack-shape 分析扩展到 16 shapes / 512 depth 以上（32 shapes / 2048 depth）。
 - [ ] 实现非 2 的幂 PostScript modulo 与任意运行时算术的 JIT 路径。
 - [ ] 支持运行时 `define_font` 变更。
 - [ ] 将 Form XObject / Type3 CharProc 缓存扩展到跨页面、跨文档共享。
@@ -101,7 +101,7 @@
 - [x] 实现 XFA TIFF planar/predicted chroma-subsampled YCbCr 解码。
 - [x] 决定并实现 XFA TIFF `TransparencyMask` 的显示支持（1=透明、0=不透明，显示为黑色 + alpha）。
 - [x] 将 XFA 图像的 CMYK/YCCK JPEG 与 ICCBased 转换从 PDF image path 扩展到 XFA decoder。
-- [ ] 补齐动态 XFA FormCalc 剩余语法：`do` 块、跨脚本函数定义、暂不支持的编码。
+- [x] 补齐动态 XFA FormCalc 剩余语法：`do` 块、跨脚本函数定义、暂不支持的编码（复核已具备）。
 - [x] 处理 XFA 多页 TIFF/动画 GIF 仅首帧的既有边界（明确记录为限制，与 pdfium frame-0 一致）。
 
 ### 翻译、排版与 pdfblood
