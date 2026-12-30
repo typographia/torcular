@@ -54,6 +54,7 @@ impl Document {
             text: request.text.clone(),
             cover: None,
             shaped: false,
+            punctuation_compression: false,
             mcid: None,
         }];
         let written = match &request.font_data {

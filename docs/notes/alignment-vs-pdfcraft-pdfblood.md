@@ -93,7 +93,7 @@
 - [ ] 为 wasm 签名路径增加 PKCS#12 身份与证书链选择的宿主 JS callback。
 
 ### XFA 与动态表单
-- [ ] 实现 XFA-2e 绝对定位 repeated instance 内部跨页分页。
+- [x] 实现 XFA-2e 绝对定位 repeated instance 内部跨页分页。
 - [x] 补齐 XFA-2e 嵌套 repeat、实例内拆分及跨页表格表头重复。
 - [x] 补齐剩余 XFA typeface（Myriad/Minion 之外）的度量别名。
 - [x] 支持 XFA-2f 多列布局列内 item/fixed-h 拆分。
@@ -105,8 +105,8 @@
 - [x] 处理 XFA 多页 TIFF/动画 GIF 仅首帧的既有边界（明确记录为限制，与 pdfium frame-0 一致）。
 
 ### 翻译、排版与 pdfblood
-- [ ] 实现 0.5 em 标点压缩（punctuation compression）。
-- [ ] 扩展竖排检测以支持未带 `vertical` 标志的多字形竖排行。
+- [x] 实现 0.5 em 标点压缩（punctuation compression）。
+- [x] 扩展竖排检测以支持未带 `vertical` 标志的多字形竖排行。
 - [x] 将 `tools/tex-formula-render.py` 接入 `PlaceholderRender::Formula` 并完成公式渲染门控。
 - [ ] 补齐 pdfblood 的 pdfplumber 兼容开关。
 - [x] 完成外部 OCR provider 的最终宿主接入约定与 CDM 公式质量门控（见 `analysis-import.md`）。

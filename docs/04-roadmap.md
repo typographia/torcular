@@ -35,7 +35,7 @@
 - [x] 字体测量/替换/子集嵌入、rustybuzz shaping/TJ、CJK 禁则、框扩展与 RTL/竖排保护。
 - [x] 翻译 map v1/v2、Association/跨栏合并、QA baseline/overflow/collision/IoU 与 verify 回读。
 - [x] 公式占位/TeX 渲染检查工具、版面分析与 OCR 外部 provider 接口。
-- [ ] 标点压缩、竖排多字形检测、CDM 公式质量门控与最终 OCR 宿主约定。
+- [x] 标点压缩、竖排多字形检测、CDM 公式质量门控与最终 OCR 宿主约定。
 
 ## M5 — Conformance, performance, wasm
 - [x] PDF 2.0 特性、加密读取、色彩管理、结构与可选内容的语料验证。

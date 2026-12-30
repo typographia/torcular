@@ -1191,6 +1191,17 @@ two nested instances each bind a1/a2/b1/b2 at y 0/20/60/80);
 Limits: nested repeats stay atomic inside the parent instance; only a row
 leader named among the table's own row subforms is resolved.
 
+### XFA-2e — absolute repeated instance pagination (slice 11, 2026-12-31)
+
+A repeated subform with an explicit `y` now paginates through the same
+instance-by-instance path as flow repeats: `PendingRepeat`/`PendingFragment`
+carry the instance's `y_offset`, so continuation pages/columns restart at
+`area.y + y_offset` instead of the area top.  Individual instances whose
+children carry an explicit `y` stay atomic as before.
+Test `absolute_repeated_instances_paginate_and_keep_their_offset`: five 20pt
+instances at y=10pt in a 100pt area place four on page 1 (y 10/30/50/70) and
+the fifth at y=10 on page 2; xfa 202+ passed.
+
 ### XFA-2e — static table row pagination (slice 6, 2026-11-30)
 
 Commit `9494131`.  A static table that does not fit the remaining body height
@@ -1445,7 +1456,6 @@ animated GIF render the first frame, matching pdfium's frame-0 decode.
 
 ### Remaining XFA-2 backlog
 
-- XFA-2e pagination inside an absolutely positioned repeated instance
 - XFA-2f metric parity for the remaining XFA typefaces (Myriad/Minion mapped)
 - XFA image coverage now spans painter and writer for JPEG/PNG/BMP/GIF/TIFF
   (see `xfa-image-writer-design.md`); PNG has no CMYK encoding and inline

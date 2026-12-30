@@ -396,10 +396,11 @@ unsupported, `--qa-strict` exit 0; the v2 duplicate-source map still resolves
   T-TYPE-1b intentionally changes layout output (禁则/扩框/unsupported) from
   the T-MAP-1 base.  "Byte-identical" in T-MAP-1 is per-task against its own
   base, not cumulative.
-- Limitation: the vertical heuristic catches only single-glyph CJK columns;
-  a vertical run set as multi-glyph lines without `vertical` font flags still
-  reflows horizontally.  Punctuation compression is still open; kerning/
-  shaping output is T-TYPE-1b2 (closed for one-to-one runs).
+- Vertical CJK detection covers both single-glyph columns and multi-glyph
+  lines whose glyph origins stack on one x column (three or more CJK glyphs
+  total; `vertical_cjk_detection_handles_multi_glyph_stacked_lines`).
+  Punctuation compression is opt-in via `--punctuation-compression`;
+  kerning/shaping output is T-TYPE-1b2 (closed for one-to-one runs).
 
 ### T-MAP-1 — translation map v2 (P2 — CLOSED)
 
@@ -523,8 +524,11 @@ no continuation at all.
 - T-TYPE-1b2 (P3, CLOSED 2026-11-29): rustybuzz shaping now reaches the
   writer: a plain one-to-one line is painted as a TJ array whose adjustments
   put every glyph on its shaped advance.  Ligatures and complex scripts still
-  paint unshaped (measurement-only until shaped GIDs); punctuation
-  compression (0.5 em) is still deferred.
+  paint unshaped (measurement-only until shaped GIDs); 0.5 em closing-punctuation
+  compression is available opt-in through `torcular translate
+  --punctuation-compression` (`OverlayText.punctuation_compression` emits the
+  TJ adjustment after each compressed punctuation glyph; measurement subtracts
+  the same 0.5 em).
 
 ## Closure rule
 

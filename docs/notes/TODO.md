@@ -131,7 +131,7 @@
 - [ ] 为 wasm 签名路径增加 PKCS#12 身份与证书链选择的宿主 JS callback。
 
 ### XFA 与动态表单
-- [ ] 实现 XFA-2e 绝对定位 repeated instance 内部跨页分页。
+- [x] 实现 XFA-2e 绝对定位 repeated instance 内部跨页分页（显式 `y` 的 repeated subform 按实例跨页，续页保持同一 `y` 偏移；`absolute_repeated_instances_paginate_and_keep_their_offset`）。
 - [x] 补齐 XFA-2e 嵌套 repeat、实例内拆分及跨页表格表头重复（嵌套 repeat 按父实例数据作用域绑定；实例按直接子项边界拆分；`<overflow leader="...">` 跨页/列重复表头行；测试 `nested_repeats_bind_each_parent_instance`、`repeated_instance_splits_at_direct_child_boundaries`、`table_repeats_its_overflow_leader_row_on_each_page`）。
 - [x] 补齐剩余 XFA typeface（Myriad/Minion 之外）的度量别名（Times New Roman 粗体/PS-Bold 键 → Liberation Serif，XFA page gate 35 页均值 0.00524692→0.00524245，基线零回归）。
 - [x] 支持 XFA-2f 多列布局列内 item/fixed-h 拆分（body 多列流中表格按行、重复实例按直接子项边界跨列拆分，续排保留相对起始列的 x 偏移；`table_splits_between_columns_at_row_boundaries`、`repeated_instance_splits_between_columns_at_child_boundaries`、`repeated_instances_continue_in_the_next_column`）。
@@ -143,8 +143,8 @@
 - [x] 处理 XFA 多页 TIFF/动画 GIF 仅首帧的既有边界（明确记录为限制：多页 TIFF 与动画 GIF 保持取首帧，与 pdfium frame-0 一致，见 `p3-gaps.md`、`xfa-image-writer-design.md`）。
 
 ### 翻译、排版与抽取
-- [ ] 实现 0.5 em 标点压缩（punctuation compression）。
-- [ ] 扩展竖排检测以支持未带 `vertical` 标志的多字形竖排行。
+- [x] 实现 0.5 em 标点压缩（punctuation compression；`torcular translate --punctuation-compression` 在测量中按收尾标点扣 0.5 em，write `OverlayText.punctuation_compression` 用 TJ 调整把 CJK 标点步进减 500/1000 em；测试 `punctuation_compression_halves_closing_punctuation_advance` 与 `punctuation_compression_emits_a_half_em_tj_adjustment`）。
+- [x] 扩展竖排检测以支持未带 `vertical` 标志的多字形竖排行（同一 x 列中按 origin 竖直堆叠的多字形 CJK 行按字形数累计，≥3 个 CJK 字形即判竖排；`vertical_cjk_detection_handles_multi_glyph_stacked_lines`）。
 - [x] 将 `tools/tex-formula-render.py` 接入 `PlaceholderRender::Formula` 并完成公式渲染门控（`translate-dual --tex-formula` 调用 `--check` ink/空白门控并把 PNG 嵌入 region bbox；公式段以 `PlaceholderRender::Formula(latex)` 保留；`translate_analysis` 正反例覆盖，失败不产出 PDF）。
 - [ ] 补齐 pdfblood 的 pdfplumber 兼容开关。
 - [x] 完成外部 OCR provider 的最终宿主接入约定与 CDM 公式质量门控（约定见 `docs/notes/analysis-import.md`「外部 OCR / 公式 provider 的最终宿主约定」：OCR 结果写 `LayoutAnalysis` regions/lines/latex/formula_png，公式经 TeX 渲染 ink 门控或宿主 PNG 校验后嵌入，失败闭合）。

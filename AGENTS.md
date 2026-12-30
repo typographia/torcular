@@ -151,7 +151,9 @@ the page and the tail continues at the top of the next one with the instance x,
 width and data binding.  A table/repeat/subform child is atomic and is never
 split recursively; an instance whose children carry an explicit `y` is
 absolutely positioned and stays whole (placed alone with a warning when it is
-taller than the page).  Tables split at row boundaries and repeated instances
+taller than the page).  A repeated subform with an explicit `y` still paginates
+instance by instance, and each continuation page keeps that `y` offset from the
+content area top.  Tables split at row boundaries and repeated instances
 split at direct-child boundaries in multi-column body flow too: a split keeps
 the instance offset relative to its starting column, so the continuation
 starts at the next column's left edge and only moves to the next page when
