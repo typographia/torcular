@@ -134,4 +134,4 @@ and a wasm build.
 - [x] PS VM/JIT 与 PubSec/JS/文本层剩余边缘收敛（bounded JIT/VM-only 与 PubSec 诊断边界）。
 - [x] Redaction/optimizer 深层边缘与加密输入单步重保护（含 linearization/optimizer 决策记录）。
 - [x] PDF/A 完整 veraPDF 边界记录、wasm 签名身份 callback 与 XFA/TIFF/FormCalc 剩余项闭合。
-- [x] 查看器跨线程取消完成；GUI-3、分发打包、常驻 fuzz ≥100h 与调研项记录为外部/opt-in 边界。
+- [x] 查看器跨线程取消与 GUI-3 连续视图 overlay/跨页选区完成；分发打包、常驻 fuzz ≥100h 与调研项记录为外部/opt-in 边界。

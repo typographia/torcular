@@ -20,7 +20,7 @@
 
 ## 剩余 / 非阻塞项（已收敛为决策边界）
 
-- [x] GUI-3：GPUI shell 为 opt-in 开发工具，非焦点页 overlay/跨页选区保持未实现；浏览器 viewer DOM overlay 覆盖。
+- [x] GUI-3：连续滚动视图非焦点页 overlay、跨页选区与焦点切换交互保持已实现（GPUI shell 仍为 opt-in）。
 - [x] PERF-8：DCT 缩放可选；cap 路径已使用 1/8 IDCT，更深缩放保留 1/8+box downsample。
 - [x] DIST-1：npm/原生打包资产就绪，发布需外部 registry 凭证（`npm whoami` ENEEDAUTH）。
 - [x] CJK 等价字体/替换字重/字体回退差异仍作为参考差异记录，不在本阶段重实现。

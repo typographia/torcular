@@ -150,7 +150,7 @@
 - [x] 完成外部 OCR provider 的最终宿主接入约定与 CDM 公式质量门控（约定见 `docs/notes/analysis-import.md`「外部 OCR / 公式 provider 的最终宿主约定」：OCR 结果写 `LayoutAnalysis` regions/lines/latex/formula_png，公式经 TeX 渲染 ink 门控或宿主 PNG 校验后嵌入，失败闭合）。
 
 ### 查看器、平台与运维
-- [x] 记录 GUI-3 边界（GPUI shell 为 opt-in 开发工具；非焦点页 overlay/跨页选区/焦点切换交互层保持未实现，浏览器 viewer 以 DOM overlay 覆盖）。
+- [x] 完成 GUI-3（连续滚动视图为所有可见页保留 ink/highlight/caret/selection overlay，跨页选区按页缓存文本并保持文档阅读顺序，焦点页切换不丢失交互层；`cross_page_selection_collects_both_pages_in_reading_order`）。
 - [x] 记录 PERF-8 决策（DCT 缩放可选；cap 路径已用 1/8 IDCT，更深缩放保留 1/8+box downsample，不追求逐字节一致）。
 - [x] 记录 Boa provider 决策（不引入 Boa 依赖；qjs/browser/host provider 已覆盖，符合轻量工具链偏好）。
 - [x] 完成 wasm worker 跨线程取消的宿主机/UI 绑定（viewer/worker `SharedArrayBuffer`+`Atomics` cancel 标志与 `renderTileWithCancel`/`renderRegionWithCancel`、无隔离回退 deadline；见 web README 与 archive 记录）。

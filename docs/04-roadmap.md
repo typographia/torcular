@@ -42,7 +42,7 @@
 - [x] `torcular-web` 常驻句柄、tile/worker/OffscreenCanvas、文本层、查看器交互与 WebGL2/WebGPU 合成器。
 - [x] wasm32 no-C/no-thread 核心、wasm 体积预算、SDK 类型与 T7 canonical manifest。
 - [x] 持续 fuzz、性能 lint、内存限制与多平台 native 构建验证。
-- [x] 常驻 fuzz 工具就绪（约 4.5h 记录；≥100h 需外部运行环境）、npm/原生分发资产就绪（需 registry 凭证）、GUI-3 记录为 opt-in 边界。
+- [x] 常驻 fuzz 工具就绪（约 4.5h 记录；≥100h 需外部运行环境）、npm/原生分发资产就绪（需 registry 凭证）、GUI-3 连续视图 overlay/跨页选区完成。
 
 ## M6 — Release
 - [x] CLI 稳定面（`info`/`layout`/`render`/`write`/`validate` 及编辑/翻译/XFA 子命令）。

@@ -112,7 +112,7 @@
 - [x] 完成外部 OCR provider 的最终宿主接入约定与 CDM 公式质量门控（见 `analysis-import.md`）。
 
 ### 查看器、平台与运维
-- [x] 记录 GUI-3 边界（GPUI shell 为 opt-in 开发工具，项目未实现该交互层；浏览器 viewer 以 DOM overlay 覆盖）。
+- [x] 完成 GUI-3（非焦点页 ink/highlight/caret/selection overlay、跨页选区与焦点切换保持交互层）。
 - [x] 记录 PERF-8 决策（可选；cap 路径已用 1/8 IDCT，更深缩放保留 1/8+box downsample）。
 - [x] 记录 Boa provider 决策（不引入 Boa 依赖；qjs/browser/host provider 覆盖）。
 - [x] 完成 wasm worker 跨线程取消的宿主机/UI 绑定（`SharedArrayBuffer`/`Atomics` cancel + deadline 回退）。

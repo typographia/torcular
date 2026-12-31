@@ -213,10 +213,10 @@ equal; this is the only Ghostscript differential exception.
   `{pkcs12, password?}` or `{keyPem, certPem, chainPem?}`;
   `SignOptions.chain_pem` embeds chain certificates in the CMS SignedData.  The
   wasm core still performs no file/certificate-store I/O.
-- **GUI-3**: the GPUI desktop shell remains an opt-in developer tool;
-  non-focused page overlays, cross-page selection and a persistent interaction
-  layer across focus switches are not implemented in this shell (the browser
-  viewer keeps its DOM overlay).
+- **GUI shell**: the GPUI desktop shell is an opt-in developer tool.  Its
+  continuous view keeps ink/highlight/caret/selection overlays on every visible
+  page and supports cross-page selection with page-specific text caches; the
+  focused page still owns widgets/links/find editing.
 - **PERF-8 DCT scaling**: optional; the cap path already uses 1/8 scaled IDCT;
   deeper scaling remains 1/8 + box downsample and is not byte-identical.
 - **Boa JS provider**: no Boa dependency is added (pure-Rust provider is
