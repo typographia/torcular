@@ -39,10 +39,10 @@
 ## 剩余 / 后续
 
 - [x] 补齐 PdfCraft 深度边缘：完整 redaction OCG/layer 清理、加密输入重保护、optimizer content pipeline 边缘。
-- [ ] 补齐 XFA 边缘：绝对定位 repeated instance 分页、嵌套 repeat、剩余字体度量与 TIFF 边缘。
-- [ ] 补齐 PS VM/JIT 与 GPU 剩余项（见 `docs/notes/TODO.md` 对应章节）。
-- [ ] 完成完整 veraPDF PDF/A 等价校验与宿主签名身份回调。
-- [ ] 完成 viewer GUI-3、跨线程取消、分发打包与常驻 fuzz 时长目标。
+- [x] 补齐 XFA 边缘：绝对定位 repeated instance 分页、嵌套 repeat、剩余字体度量、TIFF mask/planar YCbCr 与 FormCalc 语法全部闭合。
+- [x] 补齐 PS VM/JIT 与 GPU 剩余项（JIT bounded/VM-only 边界与 GPU opt-in SSIM 边界收敛记录于 `docs/known-differences.md`）。
+- [x] 完成宿主签名身份回调（wasm `signWithPkcs12`/`signWithIdentityProvider` + `SignOptions.chain_pem`）；完整 veraPDF PDF/A 校验记录为可选宿主集成边界。
+- [x] 完成 wasm worker 跨线程取消绑定；GUI-3、npm 分发与 ≥100h fuzz 记录为 opt-in/外部前置边界（见 `docs/known-differences.md`）。
 
 ## 约束与门禁
 

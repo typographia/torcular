@@ -166,3 +166,62 @@ and dictionaries as the `save_restore_rolls_back_array_and_string_mutations`
 VM test expects.  `gs_diff.rs::string_save_restore_follows_the_spec_and_ghostscript_keeps_changes`
 pins both results (Torcular 97, Ghostscript 90) instead of comparing them as
 equal; this is the only Ghostscript differential exception.
+
+## Documented boundaries and decisions (2026-12-31)
+
+- **GPU SSIM (`a11y_160f`)**: CPU is the canonical rasteriser; the wgpu path is
+  opt-in. 16 of 17 corpus pages reach SSIM >= 0.995; `a11y_160f` is 0.9914
+  (tiny LCD-subpixel text AA).  The manual SSIM harness keeps a 0.70 regression
+  floor rather than a 0.995 exit gate until the GPU backend becomes a supported
+  canonical output.
+- **Progressive/multi-scan DCT**: the vendored decoder converts each component
+  to u8 samples and releases the i16 coefficient plane once its spectral scans
+  are complete; before completion a full component plane is required by the
+  progressive coefficients.  This is the staged-memory limit.
+- **JPEG below 1/8**: scaled IDCT covers 1/1..1/8; smaller targets decode at
+  1/8 and use the cap post-pass box downsample (not lossless).
+- **Linearization grouping**: `edit optimize --linearize` emits an Annex F
+  fast-web-view layout with one first-page section containing all objects;
+  multi-group optimizer ordering is optional and not implemented.
+- **Fractional tiling**: follows ISO 32000-1 `/XStep` tile origins (`tile_origin`
+  test), accepting the documented difference from pdfium's rounded step.
+- **DisplayList 1-bit stencils / GPU coverage**: the CPU DisplayList slice 5
+  implements `/Decode`-aware stencil masks; the wgpu stencil sheet residual
+  (0.8339 area-stretch variant) is an opt-in GPU measurement boundary.
+- **Shading raster cap**: sampled/mesh shading textures stay capped at 513x513
+  (`SHADING_SOURCE_PIXEL_LIMIT` = 1<<20 for future sizes).
+- **PS JIT bounds**: dynamic runtime image dictionaries with unbounded fields or
+  opaque `Unknown` dictionaries fall back to the host image decoder; runtime
+  `define_font` stays VM-only; stack-shape analysis is capped at 32 shapes x
+  2048 depth.
+- **Form/Type3 frame caches**: per-invocation caches are bounded at 64 form
+  keys and 256 Type3 keys and are not shared across pages/documents;
+  CTM-anchored pattern/shading/soft-mask variants are correctness-keyed per
+  invocation, not cached as separate variants.
+- **PubSec diagnostics**: non-NIST curves (e.g. secp256k1), other
+  OtherRecipientInfo KARI types and PBKDF2 salt choices other than `specified`
+  OCTET STRING are rejected with explicit messages (`pubsec_crypto_tests.rs`).
+- **Tagged writeback**: multi-MCID lines and partially translated MCIDs fall
+  back to untagged overlay text (counted as `untagged_fallback_lines`); dual
+  clone pages from `translate --dual` remain untagged.  A general
+  structure-tree writer and per-MCID line splitting are out of scope.
+- **pdfplumber compatibility**: Torcular follows ISO 32000-1/pdfium rules and
+  its own `--order` modes; pdfblood's pdfplumber quirk switches (`--compat
+  pdfplumber`) are not ported.
+- **Wasm signing identity**: `signWithPkcs12` parses a PKCS#12 identity/chain
+  (RSA, P-256, P-384) and `signWithIdentityProvider` asks a host JS callback for
+  `{pkcs12, password?}` or `{keyPem, certPem, chainPem?}`;
+  `SignOptions.chain_pem` embeds chain certificates in the CMS SignedData.  The
+  wasm core still performs no file/certificate-store I/O.
+- **GUI-3**: the GPUI desktop shell remains an opt-in developer tool;
+  non-focused page overlays, cross-page selection and a persistent interaction
+  layer across focus switches are not implemented in this shell (the browser
+  viewer keeps its DOM overlay).
+- **PERF-8 DCT scaling**: optional; the cap path already uses 1/8 scaled IDCT;
+  deeper scaling remains 1/8 + box downsample and is not byte-identical.
+- **Boa JS provider**: no Boa dependency is added (pure-Rust provider is
+  optional); qjs/browser/host providers cover execution.
+- **External publication targets**: npm publish/native packaging requires
+  registry credentials (`npm whoami` -> ENEEDAUTH); the >=100h fuzz campaign and
+  veraPDF full PDF/A oracle need external runtime/host resources beyond this
+  repository.

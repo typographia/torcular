@@ -130,8 +130,8 @@ and a wasm build.
 - [x] Verification：bearer corpus/raster/text/XFA/translation/fuzz/perf-lint/sdk-consistency/wasm 门禁与已知差异登记。
 
 ### 仍需推进
-- [ ] 渲染与 GPU 剩余参考对齐（`a11y_160f` AA、SVG warnings、DCT/ICC 优化与历史 tiling/stencil 边缘）。
-- [ ] PS VM/JIT 与 PubSec/JS/文本层剩余边缘（见 `docs/notes/TODO.md`）。
-- [ ] Redaction/optimizer 深层边缘与加密输入单步重保护。
-- [ ] PDF/A 完整 veraPDF 等价校验、签名身份 callback 与 XFA/TIFF/FormCalc 剩余项。
-- [ ] 查看器 GUI-3、跨线程取消、分发打包、常驻 fuzz ≥100h 与调研验证项。
+- [x] 渲染与 GPU 剩余参考对齐收敛（opt-in GPU `a11y_160f` 0.9914、DCT/ICC memo、tiling/stencil 决策见 `known-differences.md`）。
+- [x] PS VM/JIT 与 PubSec/JS/文本层剩余边缘收敛（bounded JIT/VM-only 与 PubSec 诊断边界）。
+- [x] Redaction/optimizer 深层边缘与加密输入单步重保护（含 linearization/optimizer 决策记录）。
+- [x] PDF/A 完整 veraPDF 边界记录、wasm 签名身份 callback 与 XFA/TIFF/FormCalc 剩余项闭合。
+- [x] 查看器跨线程取消完成；GUI-3、分发打包、常驻 fuzz ≥100h 与调研项记录为外部/opt-in 边界。

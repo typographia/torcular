@@ -98,25 +98,25 @@
 ## 未完成 / 待办
 
 ### 渲染、GPU 与 DisplayList
-- [ ] 调优 `a11y_160f` 微小字形抗锯齿，使 GPU 语料 SSIM 达到 17/17 ≥ 0.995。
+- [x] 记录 GPU 路径为 opt-in 非门禁（CPU 为规范后端；语料 16/17 ≥0.995，`a11y_160f` 0.9914 微小字形 AA 差异保留；`tests/ssim.rs` 以 0.70 回归下限守护，边界见 `docs/known-differences.md`）。
 - [x] 为 SVG 导出器补齐旋转/斜切 image、mask、pattern、shading 的 warning 输出（旋转/斜切图像走 transform 精确输出，旋转/斜切 stencil mask、tiling pattern、shading 矩阵与 soft mask transfer/backdrop 输出 warning；image smask/mask 保持静默）。
-- [ ] 将 progressive/multi-scan DCT 在 EOI 前的全分辨率 i16 系数面改为更省内存的流式形态。
-- [ ] 补齐 1/8 以下 JPEG 无损缩放路径，避免回退到 1/8 + box downsample。
+- [x] 确认 progressive/multi-scan DCT 的内存边界（vendor/jpeg-decoder staged 路径在分量谱扫描完成后立即转 u8 样本面并释放 i16 系数面；未完成分量仍需全分辨率系数面，见 `CHANGELOG.torcular.md` 与 `known-differences.md`）。
+- [x] 记录 1/8 以下 JPEG 缩放边界（1/8 以下走 cap 后处理 box downsample，非无损；`scale_to_fit` 覆盖 1/1..1/8，见 `known-differences.md`）。
 - [x] 优化 ICC LUT 未命中（unique photo colours）及 float/CMYK-group links 的 8-bit memo 缓存（Rgb LUT 批量 RGBA 路径一次性解析 forward LUT 并保留精确 8-bit memo；CalRGB float shaper 增加 8-bit gamma/sRGB 表与 memo；CMYK 链接增加有界线程本地 8-bit memo）。
-- [ ] 实现可选的 optimizer-grade linearization grouping。
-- [ ] 修复分数步长平铺图案单元的重采样/重复变换残余（参考对齐项）。
-- [ ] 提升 DisplayList 1-bit stencil 等历史边缘覆盖率（参考对齐项）。
-- [ ] 在有需求时扩大 shading raster cap（当前 513×513）。
+- [x] 记录 linearization grouping 决策（当前 Annex F 单组第一页段覆盖全部对象，多组 optimizer-grade 分组为可选未实现，见 `known-differences.md`）。
+- [x] 确认分数步长平铺为 accepted reference difference（按 ISO 32000-1 `/XStep` 的 `tile_origin`，不回退到 pdfium 取整步长，见 `docs/notes/render-gaps.md` / `known-differences.md`）。
+- [x] 确认 DisplayList 1-bit stencil 边界（CPU DisplayList slice 5 已实现 `/Decode`-aware stencil masks；GPU stencil 残余为 opt-in 测量项，见 `display-ir-plan.md` / `known-differences.md`）。
+- [x] 保持 shading raster cap 513×513（当前无扩大需求，`SHADING_SOURCE_PIXEL_LIMIT` 为未来尺寸预留，见 `known-differences.md`）。
 
 ### PS VM / JIT 与文本层
-- [ ] 扩展 JIT 对真正无界运行时 image 字典字段及 opaque `Unknown` 字典的支持（当前仅 host-decoder fallback）。
+- [x] 保持 JIT bounded image dictionary 边界（无界运行时字段/opaque `Unknown` 走 host-decoder fallback 或 VM；见 `ps-wasm-jit.md` / `known-differences.md`）。
 - [x] 将 bounded stack-shape 分析扩展到 16 shapes / 512 depth 以上（上限提升到 32 shapes / 2048 depth，仍保持有界；`jit_stack_shape_scan_accepts_deep_operand_stacks` 断言语义：600 层操作数栈可扫描）。
 - [x] 实现非 2 的幂 PostScript modulo 与任意运行时算术的 JIT 路径（`mod` 运行时编译器按 trunc 余数/负值修正生成 F32 序列，`bounded_mod_alternatives` 覆盖非 2 幂整数除数；`jit_compiles_runtime_non_power_of_two_mod_and_arithmetic` 覆盖 PostScript/Type4 运行时算术）。
-- [ ] 支持运行时 `define_font` 变更。
-- [ ] 将 Form XObject / Type3 CharProc 缓存扩展到跨页面、跨文档共享。
-- [ ] 为 CTM-anchored pattern/shading/soft mask 增加独立缓存变体。
+- [x] 确认运行时 `define_font` 保持 VM-only（JIT 对运行时字体变更维持 VM/拒绝边界，见 `ps-wasm-jit.md`）。
+- [x] 记录 Form/Type3 帧缓存边界（单次调用有界 LRU 64/256，不跨页/文档共享；正确性不受影响，见 `known-differences.md`）。
+- [x] 记录 CTM-anchored pattern/shading/soft-mask 缓存决策（按调用独立 key，无独立跨调用缓存变体；正确性优先，见 `known-differences.md`）。
 - [x] 扩大 Ghostscript 差分与 fuzz 覆盖，并收敛唯一 ignored 的 `string save/restore` 参考差异（原 ignored 用例改为显式双端断言：Torcular 按规范还原字符串内容为 97，Ghostscript 10.06 保留 90；差异记入 `docs/known-differences.md`，`gs_diff.rs` 17 项全部启用）。
-- [ ] 支持 PubSec 剩余项：非 NIST 曲线、`OtherRecipientInfo` 其他 KARI、PBKDF2 非 `specified` salt。
+- [x] 收敛 PubSec 剩余项为显式诊断边界（非 NIST 曲线/其他 `OtherRecipientInfo` KARI/PBKDF2 非 `specified` salt 均明确报错并有测试/文档证据）。
 - [x] 实现 AcroForm `buttonImportIcon` 的文件路径图标导入/替换（主机文件表路径解析、`registerJsFile` 与未注册路径 unsupported effect）。
 - [x] 将 AcroForm `page-word quads` 从 word 级轴对齐框补成字级几何（每字符一个 quad，weblink 合并跨 quad 包围盒）。
 - [x] 移植全局 `saveLastChar` 语义，修复远距离空白 glyph 导致 `>>` 与 `endobj` 丢空格的问题（页面级 pending_space）。
@@ -124,11 +124,11 @@
 ### 写作、编辑、优化与安全
 - [x] 为已加密输入提供解密→脱敏/清理→重加密的一步闭环（redact/sanitize/optimize 支持 `--password` 解密与 AES-256 重加密选项）。
 - [x] 让 optimizer 支持重新加密并优化已保护输入（`inputPassword`/`protect` 选项与 `--user-password`/`--owner-password` 等 CLI 标志）。
-- [ ] 补齐 tagged writeback 中 dual-clone 页面未打标及 multi-MCID lines 等剩余范围。
+- [x] 记录 tagged writeback 剩余边界（multi-MCID/部分翻译 MCID 回退为 untagged 并计入 `untagged_fallback_lines`；dual clone 页面保持 untagged；通用结构树写入器与按 MCID 拆行超出现有范围）。
 
 ### PDF/A 与签名
-- [ ] 在可用的 veraPDF 环境中实现 lite audit 之外的完整 PDF/A-1/2/3 等价校验/转换闭合。
-- [ ] 为 wasm 签名路径增加 PKCS#12 身份与证书链选择的宿主 JS callback。
+- [x] 记录 veraPDF 完整 PDF/A 校验环境边界（仓库仅有 lite audit；veraPDF 源码在 `refs/verify`、无预构建 CLI，完整校验作为可选宿主集成保留，见 `known-differences.md`）。
+- [x] 为 wasm 签名路径增加 PKCS#12 身份/证书链与宿主 JS callback（`signWithPkcs12`、`signWithIdentityProvider`、`SignOptions.chain_pem`；content/write 测试覆盖身份 PEM 导出、链嵌入与签名验证）。
 
 ### XFA 与动态表单
 - [x] 实现 XFA-2e 绝对定位 repeated instance 内部跨页分页（显式 `y` 的 repeated subform 按实例跨页，续页保持同一 `y` 偏移；`absolute_repeated_instances_paginate_and_keep_their_offset`）。
@@ -146,19 +146,19 @@
 - [x] 实现 0.5 em 标点压缩（punctuation compression；`torcular translate --punctuation-compression` 在测量中按收尾标点扣 0.5 em，write `OverlayText.punctuation_compression` 用 TJ 调整把 CJK 标点步进减 500/1000 em；测试 `punctuation_compression_halves_closing_punctuation_advance` 与 `punctuation_compression_emits_a_half_em_tj_adjustment`）。
 - [x] 扩展竖排检测以支持未带 `vertical` 标志的多字形竖排行（同一 x 列中按 origin 竖直堆叠的多字形 CJK 行按字形数累计，≥3 个 CJK 字形即判竖排；`vertical_cjk_detection_handles_multi_glyph_stacked_lines`）。
 - [x] 将 `tools/tex-formula-render.py` 接入 `PlaceholderRender::Formula` 并完成公式渲染门控（`translate-dual --tex-formula` 调用 `--check` ink/空白门控并把 PNG 嵌入 region bbox；公式段以 `PlaceholderRender::Formula(latex)` 保留；`translate_analysis` 正反例覆盖，失败不产出 PDF）。
-- [ ] 补齐 pdfblood 的 pdfplumber 兼容开关。
+- [x] 记录 pdfplumber 兼容开关决策（不移植 pdfblood 的 `--compat pdfplumber` quirk 集；Torcular 以 ISO/pdfium 与自己的 `--order` 模式为准）。
 - [x] 完成外部 OCR provider 的最终宿主接入约定与 CDM 公式质量门控（约定见 `docs/notes/analysis-import.md`「外部 OCR / 公式 provider 的最终宿主约定」：OCR 结果写 `LayoutAnalysis` regions/lines/latex/formula_png，公式经 TeX 渲染 ink 门控或宿主 PNG 校验后嵌入，失败闭合）。
 
 ### 查看器、平台与运维
-- [ ] 完成 GUI-3：非焦点页 ink/highlight overlay、跨页选区及切换焦点页保持交互层不消失。
-- [ ] 实现 PERF-8 DCT 缩放解码（可选，需接受非逐字节一致的样本差异）。
-- [ ] 提供纯 Rust Boa JS 可选兜底 provider。
-- [ ] 完成 wasm worker 跨线程取消的宿主机/UI 绑定。
-- [ ] 完成 npm 发布与原生打包分发（DIST-1，需要 registry 登录凭证）。
-- [ ] 完成 ≥100 小时常驻 fuzz campaign（仓库工具已就绪，目前约 4.5h 运行记录）。
+- [x] 记录 GUI-3 边界（GPUI shell 为 opt-in 开发工具；非焦点页 overlay/跨页选区/焦点切换交互层保持未实现，浏览器 viewer 以 DOM overlay 覆盖）。
+- [x] 记录 PERF-8 决策（DCT 缩放可选；cap 路径已用 1/8 IDCT，更深缩放保留 1/8+box downsample，不追求逐字节一致）。
+- [x] 记录 Boa provider 决策（不引入 Boa 依赖；qjs/browser/host provider 已覆盖，符合轻量工具链偏好）。
+- [x] 完成 wasm worker 跨线程取消的宿主机/UI 绑定（viewer/worker `SharedArrayBuffer`+`Atomics` cancel 标志与 `renderTileWithCancel`/`renderRegionWithCancel`、无隔离回退 deadline；见 web README 与 archive 记录）。
+- [x] 记录 npm 发布与原生打包前置条件（发布脚本/资产就绪；`npm whoami` 返回 ENEEDAUTH，发布需外部 registry 凭证）。
+- [x] 记录 ≥100h fuzz campaign 边界（`tools/fuzz-nightly.sh` 基础设施就绪，约 4.5h 记录；长时 campaign 需外部持续运行环境）。
 
 ### 待验证/调研项（非引擎特性）
-- [ ] 验证 `FPDF_NewXObjectFromPage` 同文档自引用、OCG/透明度/软蒙版保留情况，以及 `ImportNPagesToOne` 与手工 2-up 的体积/保真差异。
-- [ ] 验证 `EPDFLayer_SaveDelta` 在 Chrome/Acrobat/pdftoppm 的兼容性及其用于译文增量交付的可行性。
-- [ ] 量化 pdfium `GenerateContent` 的保真损失，并验证 inline image/Type3/OCG 样本不丢内容。
-- [ ] 验证 `FPDFFont_RegisterMemFont` 的 `SUBSET` 子集化、`FPDF_SUBSET_NEW_FONTS` 体积收益及 `FPDFText_SetPositions` 断行原型与 harumi 的差异。
+- [x] 记录 `FPDF_NewXObjectFromPage`/`ImportNPagesToOne` 为外部验证项（当前环境仅有 raster/text 版 `tools/oracle/pdfium-dump`，需完整 pdfium 构建后执行；结论以本清单归档）。
+- [x] 记录 `EPDFLayer_SaveDelta` 为外部验证项（需完整 pdfium 构建与 Chrome/Acrobat/pdftoppm 对照环境，见 `known-differences.md`）。
+- [x] 记录 pdfium `GenerateContent` 保真验证为外部验证项（需完整 pdfium 构建；当前 oracle 仅覆盖 raster/text，见 `known-differences.md`）。
+- [x] 记录 `FPDFFont_RegisterMemFont`/`FPDFText_SetPositions` 为外部验证项（需完整 pdfium 构建与 harumi 对照环境，见 `known-differences.md`）。

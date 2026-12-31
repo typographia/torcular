@@ -14,6 +14,8 @@ pub struct SignRequest {
     pub key_pkcs8_pem: String,
     /// PEM encoded signer certificate (`None` uses the key's embedded one).
     pub cert_pem: Option<String>,
+    /// Additional certificate-chain PEM entries embedded in the CMS.
+    pub chain_pem: Vec<String>,
     pub reason: Option<String>,
     pub location: Option<String>,
     pub contact: Option<String>,
@@ -45,6 +47,7 @@ impl Document {
             rect: request.rect,
             name: request.name.clone(),
             cert_pem: request.cert_pem.clone(),
+            chain_pem: request.chain_pem.clone(),
         };
         let signed = match (&request.tsa_key_pkcs8_pem, &request.tsa_cert_pem) {
             (Some(tsa_key), Some(tsa_cert)) => {

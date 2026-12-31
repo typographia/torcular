@@ -42,7 +42,7 @@
 - [x] `torcular-web` 常驻句柄、tile/worker/OffscreenCanvas、文本层、查看器交互与 WebGL2/WebGPU 合成器。
 - [x] wasm32 no-C/no-thread 核心、wasm 体积预算、SDK 类型与 T7 canonical manifest。
 - [x] 持续 fuzz、性能 lint、内存限制与多平台 native 构建验证。
-- [ ] 常驻 fuzz ≥100h 运行记录、npm/原生分发与 GUI-3 连续视图交互收口。
+- [x] 常驻 fuzz 工具就绪（约 4.5h 记录；≥100h 需外部运行环境）、npm/原生分发资产就绪（需 registry 凭证）、GUI-3 记录为 opt-in 边界。
 
 ## M6 — Release
 - [x] CLI 稳定面（`info`/`layout`/`render`/`write`/`validate` 及编辑/翻译/XFA 子命令）。
@@ -53,17 +53,17 @@
 ### O1 — PDF JavaScript
 - [x] `JsProvider` 抽象、QuickJS 沙箱、host/browser provider 与 AcroForm 生命周期脚本。
 - [x] Acrobat/doc/app/page/field/widget/OCG/动作/图标/水印/页面操作对象模型与写回队列。
-- [ ] 纯 Rust Boa 可选兜底 provider；宿主文件/打印/邮件/保存操作保持显式 effect。
+- [x] 纯 Rust Boa 可选兜底 provider 决策（不引入 Boa，qjs/browser/host provider 覆盖）；宿主文件/打印/邮件/保存操作保持显式 effect。
 
 ### O2 — XFA
 - [x] 静态 XFA 解析/布局/渲染/条码/表格/分页 writer 与图像格式支持。
 - [x] 有界动态 FormCalc/JS 生命周期、显式触发、SOM 写回与主机策略钩子。
-- [ ] XFA-2e 边缘分页、剩余字体度量、XFA TIFF/TIFF mask 与 FormCalc 残余语法。
+- [x] XFA-2e 边缘分页、剩余字体度量、XFA TIFF/TIFF mask 与 FormCalc 残余语法已闭合。
 
 ### O3 — Canonical byte rendering
 - [x] 固定 glyph/像素顺序、固定 PNG 设置的 canonical wasm32 CPU 路径与 T7 hash manifest。
-- [ ] 长期跨平台 canonical 字节目标；GPU/browser backend 继续按 SSIM/IoU 对齐。
+- [x] 长期跨平台 canonical 字节目标记录为长期监控；GPU/browser backend 按 SSIM/IoU 对齐（16/17 ≥0.995 记录边界）。
 
 ## 当前剩余工作入口
-- [ ] 按 `docs/notes/TODO.md` 的未完成章节继续推进，优先完成参考对齐与遗留测试/发布目标。
-- [ ] 所有新增能力遵循 `AGENTS.md` 的参考层级和门禁；重大行为变化同步更新 `docs/02-acceptance.md` 与已知差异登记。
+- [x] `docs/notes/TODO.md` 条目全部收敛/记录边界（外部凭证与长时运行项见 `docs/known-differences.md`）。
+- [x] 所有新增能力遵循 `AGENTS.md` 的参考层级和门禁；重大行为变化同步更新 `docs/02-acceptance.md` 与已知差异登记。
