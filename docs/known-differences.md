@@ -211,8 +211,10 @@ equal; this is the only Ghostscript differential exception.
 - **Wasm signing identity**: `signWithPkcs12` parses a PKCS#12 identity/chain
   (RSA, P-256, P-384) and `signWithIdentityProvider` asks a host JS callback for
   `{pkcs12, password?}` or `{keyPem, certPem, chainPem?}`;
-  `SignOptions.chain_pem` embeds chain certificates in the CMS SignedData.  The
-  wasm core still performs no file/certificate-store I/O.
+  `SignOptions.chain_pem` embeds chain certificates in the CMS SignedData.
+  The CLI exposes the same identity path as `signatures --pkcs12 FILE.pfx
+  [--pkcs12-password P]`.  The wasm core still performs no file/certificate-store
+  I/O.
 - **GUI shell**: the GPUI desktop shell is an opt-in developer tool.  Its
   continuous view keeps ink/highlight/caret/selection overlays, stamps and widget
   values on every visible page and supports cross-page selection with
